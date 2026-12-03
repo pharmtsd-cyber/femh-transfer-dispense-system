@@ -33,6 +33,27 @@ function bindAddDrugMaster() {
             return;
         }
 
+        // 預覽自動生成的藥品代碼並跳出再次確認視窗
+        const previewInvCode = "P" + priceCode.replace(/\*/g, "8").replace(/\+/g, "9");
+        const confirmRes = await Swal.fire({
+            icon: 'question',
+            title: '請再次確認新增藥品資料',
+            html: `
+                <div class="text-start p-3 bg-light border rounded" style="font-size: 0.95rem; line-height: 1.7;">
+                    <div><strong>批價代碼：</strong><span class="font-monospace">${API.escapeHtml(priceCode)}</span></div>
+                    <div><strong>自動生成藥品代碼：</strong><span class="font-monospace text-primary fw-bold">${API.escapeHtml(previewInvCode)}</span></div>
+                    <div><strong>藥品名稱：</strong>${API.escapeHtml(drugName)}</div>
+                    <div><strong>預設藥檔狀態：</strong>0</div>
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: '確認新增',
+            cancelButtonText: '返回修改',
+            confirmButtonColor: '#0d6efd'
+        });
+
+        if (!confirmRes.isConfirmed) return;
+
         try {
             const res = await API.post("addDrugMaster", {
                 price_code: priceCode,
