@@ -1,30 +1,11 @@
 // js/modules_extra.js
 window.initExtraModules = function() {
-    bindDrugMasterEvents();
+    window.initDrugMasterModule?.();
     bindCtrlListSetupEvents();
     bindExportEvents();
     renderCtrlListSetupTable();
     window.initUnitSetupModule?.();
-    window.initDrugMasterModule?.();
 };
-
-// 1. 藥品主檔臨時維護
-function bindDrugMasterEvents() {
-    document.getElementById('addDrugMasterBtn')?.addEventListener('click', async () => {
-        const priceCode = (document.getElementById('newPriceCode')?.value || '').trim().toUpperCase();
-        const drugName = (document.getElementById('newDrugName')?.value || '').trim();
-        if (!priceCode || !drugName) { alert("請輸入批價代碼與藥品名稱"); return; }
-        try {
-            const res = await API.post("addDrugMaster", { price_code: priceCode, drug_name: drugName });
-            window.realDrugDB.unshift(res);
-            alert(`✅ 新增成功！\n批價代碼：${res.price_code}\n自動生成藥品代碼：${res.inv_code}`);
-            document.getElementById('newPriceCode').value = '';
-            document.getElementById('newDrugName').value = '';
-        } catch (err) {
-            alert("❌ 新增失敗：" + err.message);
-        }
-    });
-}
 
 // 2. 管制藥清單建置 + 點藥列印
 function bindCtrlListSetupEvents() {
