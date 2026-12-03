@@ -169,55 +169,73 @@ window.openCtrlDrugImageModal = async function(invCode) {
     const item = (window.allCtrlDrugsDB || []).find(d => d.inv_code === invCode);
     if (!item) return;
 
-    let selectedDataUrl = item.image_url || "";
+    let selectedBase64 = "";
+    let selectedMime = "image/jpeg";
+    const currentImgUrl = item.image_url || "";
 
-    await Swal.fire({
-        title: `🖼️ 藥品圖片（${API.escapeHtml(item.inv_code)}）`,
+    const res = await Swal.fire({
+        title: `🖼️ 上傳藥品圖片至 R2（${API.escapeHtml(item.inv_code)}）`,
         html: `
             <div class="text-start">
                 <div class="mb-2 small text-muted">${API.escapeHtml(item.drug_name)}</div>
                 <input type="file" id="ctrlDrugImgFile" accept="image/*" class="form-control form-control-sm mb-2">
                 <div class="text-center border rounded p-2 bg-light">
-                    <img id="ctrlDrugImgPreview" src="${selectedDataUrl ? API.escapeHtml(selectedDataUrl) : ''}" style="max-height:200px;max-width:100%;${selectedDataUrl ? '' : 'display:none;'}">
-                    <div id="ctrlDrugImgEmpty" class="text-muted small py-3" style="${selectedDataUrl ? 'display:none;' : ''}">尚未上傳圖片</div>
+                    <img id="ctrlDrugImgPreview" src="${currentImgUrl ? API.escapeHtml(currentImgUrl) : ''}" style="max-height:200px;max-width:100%;${currentImgUrl ? '' : 'display:none;'}">
+                    <div id="ctrlDrugImgEmpty" class="text-muted small py-3" style="${currentImgUrl ? 'display:none;' : ''}">尚未上傳圖片</div>
                 </div>
             </div>
         `,
         showCancelButton: true,
-        confirmButtonText: '儲存圖片',
+        confirmButtonText: '上傳至 R2',
         cancelButtonText: '取消',
         didOpen: () => {
             const fileInput = document.getElementById('ctrlDrugImgFile');
             fileInput?.addEventListener('change', (e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
+                if (file.size > 5 * 1024 * 1024) {
+                    Swal.showValidationMessage('圖片檔案不可超過 5MB');
+                    return;
+                }
+                selectedMime = file.type || "image/jpeg";
                 const reader = new FileReader();
                 reader.onload = () => {
-                    selectedDataUrl = reader.result;
+                    const resultStr = String(reader.result || "");
+                    const parts = resultStr.split(",");
+                    selectedBase64 = parts.length > 1 ? parts[1] : resultStr;
+
                     const img = document.getElementById('ctrlDrugImgPreview');
                     const empty = document.getElementById('ctrlDrugImgEmpty');
-                    if (img) { img.src = selectedDataUrl; img.style.display = 'inline-block'; }
+                    if (img) { img.src = resultStr; img.style.display = 'inline-block'; }
                     if (empty) empty.style.display = 'none';
                 };
                 reader.readAsDataURL(file);
             });
         },
-        preConfirm: () => selectedDataUrl
-    }).then(async (res) => {
-        if (!res.isConfirmed) return;
-        try {
-            await API.post("updateCtrlDrugImage", {
-                inv_code: item.inv_code,
-                image_url: res.value,
-                operator_id: window.currentUser?.empId || "",
-                operator_name: window.currentUser?.name || ""
-            });
-            await reloadCtrlDrugsAll();
-            await Swal.fire({ icon: 'success', title: '已更新藥品圖片', timer: 1200, showConfirmButton: false });
-        } catch (err) {
-            await Swal.fire('圖片儲存失敗', err.message, 'error');
+        preConfirm: () => {
+            if (!selectedBase64) {
+                Swal.showValidationMessage('請先選擇要上傳的圖片檔案');
+                return false;
+            }
+            return { image_base64: selectedBase64, mime_type: selectedMime };
         }
     });
+
+    if (!res.isConfirmed || !res.value) return;
+
+    try {
+        await API.post("updateCtrlDrugImage", {
+            inv_code: item.inv_code,
+            image_base64: res.value.image_base64,
+            mime_type: res.value.mime_type,
+            operator_id: window.currentUser?.empId || "",
+            operator_name: window.currentUser?.name || ""
+        });
+        await reloadCtrlDrugsAll();
+        await Swal.fire({ icon: 'success', title: '已上傳至 R2', timer: 1200, showConfirmButton: false });
+    } catch (err) {
+        await Swal.fire('上傳失敗', err.message, 'error');
+    }
 };
 
 window.openCtrlDrugBarcodesModal = async function(invCode) {
