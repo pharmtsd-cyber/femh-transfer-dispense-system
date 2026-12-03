@@ -325,29 +325,31 @@
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                             <h5 class="text-danger fw-bold mb-0">🚨 管制藥清單建置</h5>
                             <div class="d-flex align-items-center gap-2">
-                                <small class="text-muted">拖曳 ☰ 把手調整順序，排完請按儲存排序</small>
+                                <small class="text-muted">可拖曳 ☰ 或輸入數字排序（自動往後 +1），排完請按儲存排序</small>
                                 <button type="button" class="btn btn-sm btn-success fw-bold" id="saveCtrlDrugOrderBtn">
                                     💾 儲存排序
                                 </button>
                             </div>
                         </div>
+
                         <div class="position-relative mb-3">
                             <input type="text" class="form-control" id="ctrlSetupSearch" placeholder="從藥品主檔搜尋批價代碼、藥品代碼或藥名加入管制藥清單..." autocomplete="off">
                             <div id="ctrl-setup-autocomplete" class="autocomplete-items shadow w-100"></div>
                         </div>
+
                         <div class="table-responsive">
                             <table class="table table-bordered table-hover table-sm text-center align-middle">
                                 <thead class="table-danger">
                                     <tr>
                                         <th style="width: 9%;">藥品代碼</th>
                                         <th style="width: 9%;">批價代碼</th>
-                                        <th>藥品名稱</th>
-                                        <th style="width: 7%;">排序</th>
+                                        <th>目前顯示藥品名稱</th>
+                                        <th style="width: 11%;">排序（拖拉／數字）</th>
                                         <th style="width: 9%;">藥檔狀態</th>
-                                        <th style="width: 16%;">啟用／關檔時間</th>
+                                        <th style="width: 15%;">啟用／關檔時間</th>
                                         <th style="width: 14%;">修改時間／人員</th>
-                                        <th style="width: 8%;">圖片</th>
-                                        <th style="width: 18%;">條碼與藥名版本</th>
+                                        <th style="width: 12%;">已建條碼</th>
+                                        <th style="width: 15%;">版本與條碼彈窗</th>
                                     </tr>
                                 </thead>
                                 <tbody id="ctrlSetupTableBody"></tbody>
