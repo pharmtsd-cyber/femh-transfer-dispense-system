@@ -3,6 +3,7 @@ window.realUserDB = [];
 window.realDrugDB = [];
 window.ctrlDrugDB = [];
 window.allCtrlDrugsDB = [];
+window.allCtrlBarcodesDB = [];
 window.sysParamsDB = [];
 window.transferUnitsDB = [];
 window.currentUser = {};
@@ -75,17 +76,22 @@ async function fetchSystemData() {
             API.get("getTransferUnits")
         ]);
 
-        window.realUserDB = users.map(u => ({
+        const ctrlPayload = Array.isArray(ctrlDrugs)
+            ? { drugs: ctrlDrugs, allBarcodes: [] }
+            : (ctrlDrugs || {});
+
+        window.realUserDB = (users || []).map(u => ({
             ...u,
             empId: u.user_id,
             isSupervisor: u.mgmt_role === '單位主管' || u.is_admin === '是',
             isSmartMgmt: (u.department || '').includes('管理') || (u.department || '').includes('藥庫')
         }));
-        window.realDrugDB = drugs;
-        window.allCtrlDrugsDB = ctrlDrugs;
-        window.ctrlDrugDB = ctrlDrugs.filter(d => d.status === '啟用');
-        window.sysParamsDB = sysParams;
-        window.transferUnitsDB = units;
+        window.realDrugDB = drugs || [];
+        window.allCtrlDrugsDB = ctrlPayload.drugs || [];
+        window.allCtrlBarcodesDB = ctrlPayload.allBarcodes || [];
+        window.ctrlDrugDB = window.allCtrlDrugsDB.filter(d => d.status === '可用' || d.status === '啟用');
+        window.sysParamsDB = sysParams || [];
+        window.transferUnitsDB = units || [];
 
         populateStationAndTransferSelects();
 
