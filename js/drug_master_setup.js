@@ -28,6 +28,11 @@ function bindAddDrugMaster() {
             return;
         }
 
+        if (priceCode.length !== 6) {
+            await Swal.fire('格式錯誤', `批價代碼必須為 6 位數（目前輸入 ${priceCode.length} 碼）`, 'warning');
+            return;
+        }
+
         const dupLocal = (window.realDrugDB || []).find(
             d => (d.price_code || '').trim().toUpperCase() === priceCode
         );
