@@ -1,75 +1,58 @@
 // js/ctrl_list_setup.js
 window.initCtrlListSetupModule = function() {
-    ensureCtrlSetupHeaderButton();
-    bindCtrlListSetupToolbar();
+    removeExtraNewCtrlDrugBtn();
+    bindCtrlListSetupSearch();
     window.renderCtrlListSetupTable();
 };
 
-function ensureCtrlSetupHeaderButton() {
-    const container = document.getElementById('content-ctrl-list-setup');
-    if (!container || document.getElementById('openNewCtrlDrugModalBtn')) return;
-    const headerRow = container.querySelector('.d-flex.justify-content-between, .d-flex');
-    if (headerRow) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'openNewCtrlDrugModalBtn';
-        btn.className = 'btn btn-sm btn-danger fw-bold ms-auto';
-        btn.innerHTML = '➕ 彈窗新增管制藥';
-        headerRow.appendChild(btn);
-    }
+function removeExtraNewCtrlDrugBtn() {
+    document.getElementById('openNewCtrlDrugModalBtn')?.remove();
 }
 
-function bindCtrlListSetupToolbar() {
-    const newBtn = document.getElementById('openNewCtrlDrugModalBtn');
-    if (newBtn && newBtn.dataset.bound !== '1') {
-        newBtn.dataset.bound = '1';
-        newBtn.addEventListener('click', openCreateCtrlDrugModal);
-    }
-
+function bindCtrlListSetupSearch() {
     const searchInput = document.getElementById('ctrlSetupSearch');
     const listDiv = document.getElementById('ctrl-setup-autocomplete');
-    if (searchInput && listDiv && searchInput.dataset.bound !== '1') {
-        searchInput.dataset.bound = '1';
+    if (!searchInput || !listDiv || searchInput.dataset.bound === '1') return;
+    searchInput.dataset.bound = '1';
 
-        searchInput.addEventListener('input', (e) => {
-            const val = e.target.value.toUpperCase().trim();
-            listDiv.innerHTML = '';
-            if (!val) return;
+    searchInput.addEventListener('input', (e) => {
+        const val = e.target.value.toUpperCase().trim();
+        listDiv.innerHTML = '';
+        if (!val) return;
 
-            const matches = (window.realDrugDB || []).filter(d =>
-                (d.price_code || '').toUpperCase().includes(val) ||
-                (d.inv_code || '').toUpperCase().includes(val) ||
-                (d.drug_name || '').toUpperCase().includes(val)
-            ).slice(0, 15);
+        const matches = (window.realDrugDB || []).filter(d =>
+            (d.price_code || '').toUpperCase().includes(val) ||
+            (d.inv_code || '').toUpperCase().includes(val) ||
+            (d.drug_name || '').toUpperCase().includes(val)
+        ).slice(0, 15);
 
-            if (!matches.length) {
-                listDiv.innerHTML = '<div class="text-muted small">查無符合的藥品主檔</div>';
-                return;
-            }
+        if (!matches.length) {
+            listDiv.innerHTML = '<div class="text-muted small">查無符合的藥品主檔</div>';
+            return;
+        }
 
-            matches.forEach(d => {
-                const item = document.createElement('div');
-                item.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code)}) - ${API.escapeHtml(d.drug_name)}`;
-                item.addEventListener('click', async () => {
-                    listDiv.innerHTML = '';
-                    searchInput.value = '';
-                    await tryAddCtrlDrugWithCheck({
-                        price_code: d.price_code,
-                        inv_code: d.inv_code,
-                        drug_name: d.drug_name,
-                        sort_order: 999
-                    });
-                });
-                listDiv.appendChild(item);
-            });
-        });
-
-        document.addEventListener('click', (e) => {
-            if (e.target !== searchInput && !listDiv.contains(e.target)) {
+        matches.forEach(d => {
+            const item = document.createElement('div');
+            item.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code)}) - ${API.escapeHtml(d.drug_name)}`;
+            item.addEventListener('click', async () => {
                 listDiv.innerHTML = '';
-            }
+                searchInput.value = '';
+                await tryAddCtrlDrugWithCheck({
+                    price_code: d.price_code,
+                    inv_code: d.inv_code,
+                    drug_name: d.drug_name,
+                    sort_order: 999
+                });
+            });
+            listDiv.appendChild(item);
         });
-    }
+    });
+
+    document.addEventListener('click', (e) => {
+        if (e.target !== searchInput && !listDiv.contains(e.target)) {
+            listDiv.innerHTML = '';
+        }
+    });
 }
 
 async function tryAddCtrlDrugWithCheck({ price_code, inv_code, drug_name, sort_order }) {
@@ -91,7 +74,7 @@ async function tryAddCtrlDrugWithCheck({ price_code, inv_code, drug_name, sort_o
 
     const confirmRes = await Swal.fire({
         icon: 'question',
-        title: '確認建立管制藥品項？',
+        title: '是否要新增這個管制藥品項？',
         html: `
             <div class="text-start p-3 bg-light border rounded" style="font-size: 0.95rem; line-height: 1.7;">
                 <div><strong>藥品代碼：</strong><span class="font-monospace fw-bold">${API.escapeHtml(cleanInv)}</span></div>
@@ -101,7 +84,7 @@ async function tryAddCtrlDrugWithCheck({ price_code, inv_code, drug_name, sort_o
             </div>
         `,
         showCancelButton: true,
-        confirmButtonText: '確認建檔',
+        confirmButtonText: '確認新增',
         cancelButtonText: '取消',
         confirmButtonColor: '#dc3545'
     });
@@ -128,42 +111,6 @@ async function tryAddCtrlDrugWithCheck({ price_code, inv_code, drug_name, sort_o
     }
 }
 
-async function openCreateCtrlDrugModal() {
-    const res = await Swal.fire({
-        title: '➕ 新增管制藥品項',
-        html: `
-            <div class="text-start">
-                <label class="form-label small fw-bold">批價代碼 (6碼，選填或輸入後自動生成藥品代碼)</label>
-                <input type="text" id="modalNewCtrlPrice" class="form-control form-control-sm mb-2" maxlength="6" placeholder="例如：EBUPR3">
-                <label class="form-label small fw-bold">藥品代碼 (未填則依批價代碼自動產生 P...)</label>
-                <input type="text" id="modalNewCtrlInv" class="form-control form-control-sm mb-2" placeholder="例如：PEBUPR3">
-                <label class="form-label small fw-bold">藥品名稱 *</label>
-                <input type="text" id="modalNewCtrlName" class="form-control form-control-sm" placeholder="輸入藥品名稱">
-            </div>
-        `,
-        showCancelButton: true,
-        confirmButtonText: '下一步確認',
-        cancelButtonText: '取消',
-        preConfirm: () => {
-            const p = (document.getElementById('modalNewCtrlPrice')?.value || '').trim().toUpperCase();
-            let inv = (document.getElementById('modalNewCtrlInv')?.value || '').trim().toUpperCase();
-            const name = (document.getElementById('modalNewCtrlName')?.value || '').trim();
-            if (!inv && p) {
-                inv = "P" + p.replace(/\*/g, "8").replace(/\+/g, "9");
-            }
-            if (!inv || !name) {
-                Swal.showValidationMessage('請填寫藥品代碼（或批價代碼）與藥品名稱');
-                return false;
-            }
-            return { price_code: p, inv_code: inv, drug_name: name, sort_order: 999 };
-        }
-    });
-
-    if (res.isConfirmed && res.value) {
-        await tryAddCtrlDrugWithCheck(res.value);
-    }
-}
-
 async function reloadCtrlDrugsAll() {
     const data = await API.get("getCtrlDrugs");
     const payload = Array.isArray(data) ? { drugs: data, allBarcodes: [] } : (data || {});
@@ -174,7 +121,7 @@ async function reloadCtrlDrugsAll() {
 }
 
 window.renderCtrlListSetupTable = function() {
-    ensureCtrlSetupHeaderButton();
+    removeExtraNewCtrlDrugBtn();
     const tbody = document.getElementById('ctrlSetupTableBody');
     if (!tbody) return;
     const list = window.allCtrlDrugsDB || [];
