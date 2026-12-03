@@ -1,5 +1,6 @@
 // js/drug_master_setup.js
 let selectedEditDrug = null;
+let drugEditFocusIdx = -1;
 
 window.initDrugMasterModule = function() {
     bindAddDrugMaster();
@@ -7,25 +8,31 @@ window.initDrugMasterModule = function() {
 };
 
 function bindAddDrugMaster() {
-    const btn = document.getElementById('addDrugMasterBtn');
-    if (!btn || btn.dataset.bound === '1') return;
-    btn.dataset.bound = '1';
+    const oldBtn = document.getElementById('addDrugMasterBtn');
+    if (!oldBtn) return;
 
-    btn.addEventListener('click', async () => {
-        const priceCode = (document.getElementById('newPriceCode')?.value || '').trim().toUpperCase();
-        const drugName = (document.getElementById('newDrugName')?.value || '').trim();
+    const btn = oldBtn.cloneNode(true);
+    oldBtn.parentNode.replaceChild(btn, oldBtn);
+
+    btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        const priceInput = document.getElementById('newPriceCode');
+        const nameInput = document.getElementById('newDrugName');
+        const priceCode = (priceInput?.value || '').trim().toUpperCase();
+        const drugName = (nameInput?.value || '').trim();
 
         if (!priceCode || !drugName) {
-            Swal.fire('提醒', '請輸入批價代碼與藥品名稱', 'warning');
+            await Swal.fire('提醒', '請輸入批價代碼與藥品名稱', 'warning');
             return;
         }
 
-        // 前端先比對既有清單是否已有相同批價代碼
         const dupLocal = (window.realDrugDB || []).find(
             d => (d.price_code || '').trim().toUpperCase() === priceCode
         );
         if (dupLocal) {
-            Swal.fire({
+            await Swal.fire({
                 icon: 'warning',
                 title: '批價代碼重複，無須建檔',
                 html: `批價代碼 <strong>${API.escapeHtml(priceCode)}</strong> 已存在於藥品主檔：<br><span class="text-muted">${API.escapeHtml(dupLocal.inv_code)} - ${API.escapeHtml(dupLocal.drug_name)}</span>`
@@ -33,7 +40,6 @@ function bindAddDrugMaster() {
             return;
         }
 
-        // 預覽自動生成的藥品代碼並跳出再次確認視窗
         const previewInvCode = "P" + priceCode.replace(/\*/g, "8").replace(/\+/g, "9");
         const confirmRes = await Swal.fire({
             icon: 'question',
@@ -54,31 +60,59 @@ function bindAddDrugMaster() {
 
         if (!confirmRes.isConfirmed) return;
 
+        btn.disabled = true;
         try {
             const res = await API.post("addDrugMaster", {
                 price_code: priceCode,
                 drug_name: drugName
             });
+            window.realDrugDB = window.realDrugDB || [];
             window.realDrugDB.unshift(res);
-            document.getElementById('newPriceCode').value = '';
-            document.getElementById('newDrugName').value = '';
-            Swal.fire({
+            if (priceInput) priceInput.value = '';
+            if (nameInput) nameInput.value = '';
+            await Swal.fire({
                 icon: 'success',
                 title: '新增成功',
                 html: `批價代碼：<strong>${API.escapeHtml(res.price_code)}</strong><br>自動生成藥品代碼：<strong>${API.escapeHtml(res.inv_code)}</strong><br>藥檔狀態：0`
             });
         } catch (err) {
             if (err.message.includes('已存在') || err.message.includes('409')) {
-                Swal.fire({
+                await Swal.fire({
                     icon: 'warning',
                     title: '批價代碼重複，無須建檔',
                     text: `批價代碼 ${priceCode} 已存在於藥品主檔。`
                 });
             } else {
-                Swal.fire('新增失敗', err.message, 'error');
+                await Swal.fire('新增失敗', err.message, 'error');
             }
+        } finally {
+            btn.disabled = false;
         }
     });
+}
+
+function selectDrugForEdit(drug, searchInput, listDiv, formDiv) {
+    selectedEditDrug = drug;
+    drugEditFocusIdx = -1;
+    if (listDiv) listDiv.innerHTML = '';
+    if (searchInput) searchInput.value = '';
+    const priceEl = document.getElementById('editDrugPriceCode');
+    const invEl = document.getElementById('editDrugInvCode');
+    const nameEl = document.getElementById('editDrugNameInput');
+    if (priceEl) priceEl.value = drug.price_code || '';
+    if (invEl) invEl.value = drug.inv_code || '';
+    if (nameEl) nameEl.value = drug.drug_name || '';
+    formDiv?.classList.remove('hidden');
+    nameEl?.focus();
+}
+
+function updateDrugEditActive(items) {
+    if (!items || !items.length) return;
+    items.forEach(el => el.classList.remove('autocomplete-active'));
+    if (drugEditFocusIdx >= items.length) drugEditFocusIdx = 0;
+    if (drugEditFocusIdx < 0) drugEditFocusIdx = items.length - 1;
+    items[drugEditFocusIdx].classList.add('autocomplete-active');
+    items[drugEditFocusIdx].scrollIntoView({ block: 'nearest' });
 }
 
 function bindEditDrugMaster() {
@@ -90,9 +124,11 @@ function bindEditDrugMaster() {
 
     if (searchInput && listDiv && searchInput.dataset.bound !== '1') {
         searchInput.dataset.bound = '1';
+
         searchInput.addEventListener('input', (e) => {
             const val = e.target.value.toUpperCase().trim();
             listDiv.innerHTML = '';
+            drugEditFocusIdx = -1;
             if (!val) return;
 
             const matches = (window.realDrugDB || []).filter(d =>
@@ -108,24 +144,35 @@ function bindEditDrugMaster() {
 
             matches.forEach(drug => {
                 const item = document.createElement('div');
+                item.className = 'drug-edit-option';
                 item.innerHTML = `<strong>${API.escapeHtml(drug.price_code)}</strong> / <span class="text-primary fw-bold">${API.escapeHtml(drug.inv_code)}</span> - ${API.escapeHtml(drug.drug_name)}`;
-                item.addEventListener('click', () => {
-                    selectedEditDrug = drug;
-                    listDiv.innerHTML = '';
-                    searchInput.value = '';
-                    document.getElementById('editDrugPriceCode').value = drug.price_code || '';
-                    document.getElementById('editDrugInvCode').value = drug.inv_code || '';
-                    document.getElementById('editDrugNameInput').value = drug.drug_name || '';
-                    formDiv?.classList.remove('hidden');
-                    document.getElementById('editDrugNameInput')?.focus();
-                });
+                item.addEventListener('click', () => selectDrugForEdit(drug, searchInput, listDiv, formDiv));
                 listDiv.appendChild(item);
             });
+        });
+
+        searchInput.addEventListener('keydown', (e) => {
+            const items = Array.from(listDiv.querySelectorAll('.drug-edit-option'));
+            if (!items.length) return;
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                drugEditFocusIdx++;
+                updateDrugEditActive(items);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                drugEditFocusIdx--;
+                updateDrugEditActive(items);
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                const targetIdx = drugEditFocusIdx >= 0 ? drugEditFocusIdx : 0;
+                items[targetIdx]?.click();
+            }
         });
 
         document.addEventListener('click', (e) => {
             if (e.target !== searchInput && !listDiv.contains(e.target)) {
                 listDiv.innerHTML = '';
+                drugEditFocusIdx = -1;
             }
         });
     }
@@ -135,7 +182,8 @@ function bindEditDrugMaster() {
         cancelBtn.addEventListener('click', () => {
             selectedEditDrug = null;
             formDiv?.classList.add('hidden');
-            document.getElementById('editDrugNameInput').value = '';
+            const nameEl = document.getElementById('editDrugNameInput');
+            if (nameEl) nameEl.value = '';
         });
     }
 
@@ -143,23 +191,23 @@ function bindEditDrugMaster() {
         saveBtn.dataset.bound = '1';
         saveBtn.addEventListener('click', async () => {
             if (!selectedEditDrug) return;
-            const newName = (document.getElementById('editDrugNameInput')?.value || '').trim();
+            const nameEl = document.getElementById('editDrugNameInput');
+            const newName = (nameEl?.value || '').trim();
             if (!newName) {
-                Swal.fire('提醒', '藥品名稱不可為空', 'warning');
+                await Swal.fire('提醒', '藥品名稱不可為空', 'warning');
                 return;
             }
 
+            saveBtn.disabled = true;
             try {
                 const res = await API.post("updateDrugMasterName", {
                     price_code: selectedEditDrug.price_code,
                     drug_name: newName
                 });
 
-                // 同步更新前端主檔快取；已存檔的歷史紀錄不會被回溯改寫
                 const target = (window.realDrugDB || []).find(d => d.price_code === selectedEditDrug.price_code);
                 if (target) target.drug_name = res.drug_name;
 
-                // 同步管制藥清單顯示名稱（若該藥品也在管制藥清單中）
                 (window.allCtrlDrugsDB || []).forEach(c => {
                     if (c.price_code === selectedEditDrug.price_code) c.drug_name = res.drug_name;
                 });
@@ -169,13 +217,16 @@ function bindEditDrugMaster() {
 
                 formDiv?.classList.add('hidden');
                 selectedEditDrug = null;
-                Swal.fire({
+                if (nameEl) nameEl.value = '';
+                await Swal.fire({
                     icon: 'success',
                     title: '已更新藥品名稱',
                     text: '主檔名稱已更新，歷史調劑/調撥紀錄仍保留當時名稱。'
                 });
             } catch (err) {
-                Swal.fire('更新失敗', err.message, 'error');
+                await Swal.fire('更新失敗', err.message, 'error');
+            } finally {
+                saveBtn.disabled = false;
             }
         });
     }
