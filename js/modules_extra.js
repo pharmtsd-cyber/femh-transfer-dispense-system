@@ -8,13 +8,11 @@ window.initExtraModules = function() {
     renderUnitSetupTable();
 };
 
-// 1. 藥品主檔臨時維護
 function bindDrugMasterEvents() {
     document.getElementById('addDrugMasterBtn')?.addEventListener('click', async () => {
         const priceCode = document.getElementById('newPriceCode').value.trim().toUpperCase();
         const drugName = document.getElementById('newDrugName').value.trim();
         if (!priceCode || !drugName) { alert("請輸入批價代碼與藥品名稱"); return; }
-
         try {
             const res = await API.post("addDrugMaster", { price_code: priceCode, drug_name: drugName });
             window.realDrugDB.unshift(res);
@@ -27,7 +25,6 @@ function bindDrugMasterEvents() {
     });
 }
 
-// 2. 管制藥清單建置 + 點藥列印
 function bindCtrlListSetupEvents() {
     const searchInput = document.getElementById('ctrlSetupSearch');
     const listDiv = document.getElementById('ctrl-setup-autocomplete');
@@ -36,24 +33,18 @@ function bindCtrlListSetupEvents() {
             const val = e.target.value.toUpperCase().trim();
             listDiv.innerHTML = '';
             if (!val) return;
-            const matches = window.realDrugDB.filter(d =>
-                (d.price_code || '').toUpperCase().includes(val) ||
-                (d.inv_code || '').toUpperCase().includes(val) ||
-                (d.drug_name || '').toUpperCase().includes(val)
-            ).slice(0, 15);
-
-            matches.forEach(d => {
+            window.realDrugDB.filter(d =>
+                d.price_code.toUpperCase().includes(val) ||
+                d.inv_code.toUpperCase().includes(val) ||
+                d.drug_name.toUpperCase().includes(val)
+            ).slice(0, 15).forEach(d => {
                 const item = document.createElement('div');
                 item.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code)}) - ${API.escapeHtml(d.drug_name)}`;
                 item.addEventListener('click', async () => {
                     listDiv.innerHTML = '';
                     searchInput.value = '';
                     await API.post("saveCtrlDrug", {
-                        price_code: d.price_code,
-                        inv_code: d.inv_code,
-                        drug_name: d.drug_name,
-                        sort_order: 999,
-                        status: "啟用"
+                        price_code: d.price_code, inv_code: d.inv_code, drug_name: d.drug_name, sort_order: 999, status: "啟用"
                     });
                     window.allCtrlDrugsDB = await API.get("getCtrlDrugs");
                     window.ctrlDrugDB = window.allCtrlDrugsDB.filter(x => x.status === '啟用');
@@ -91,8 +82,7 @@ function bindCtrlListSetupEvents() {
 window.renderCtrlListSetupTable = function() {
     const tbody = document.getElementById('ctrlSetupTableBody');
     if (!tbody) return;
-    const list = window.allCtrlDrugsDB || [];
-    tbody.innerHTML = list.map(d => `
+    tbody.innerHTML = (window.allCtrlDrugsDB || []).map(d => `
         <tr>
             <td class="fw-bold">${API.escapeHtml(d.inv_code)}</td>
             <td>${API.escapeHtml(d.price_code)}</td>
@@ -116,14 +106,12 @@ window.updateCtrlDrugMeta = async function(invCode, sortOrder, status) {
     renderCtrlListSetupTable();
 };
 
-// 3. 調撥單位維護
 function bindUnitSetupEvents() {
     document.getElementById('addUnitBtn')?.addEventListener('click', async () => {
         const unit_name = document.getElementById('newUnitName').value.trim();
         const unit_category = document.getElementById('newUnitCategory').value;
         const sort_order = parseInt(document.getElementById('newUnitSort').value || '999', 10);
         if (!unit_name) { alert("請輸入單位名稱"); return; }
-
         try {
             await API.post("saveTransferUnit", { unit_name, unit_category, sort_order, status: "啟用" });
             document.getElementById('newUnitName').value = '';
@@ -145,11 +133,10 @@ window.renderUnitSetupTable = async function() {
             <td><span class="badge bg-secondary">${API.escapeHtml(u.unit_category)}</span></td>
             <td class="fw-bold">${API.escapeHtml(u.unit_name)}</td>
             <td>${u.sort_order}</td>
-            <td>${u.status}</td>
+            <td>${API.escapeHtml(u.status)}</td>
         </tr>`).join('');
 };
 
-// 4. 調劑/調撥紀錄匯出 (CSV) 與 單日 inv_code 統計總量
 function bindExportEvents() {
     const today = new Date().toISOString().split('T')[0];
     if (document.getElementById('expStartDate')) document.getElementById('expStartDate').value = today;
