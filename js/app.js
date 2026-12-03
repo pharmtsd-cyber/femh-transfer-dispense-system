@@ -1,0 +1,212 @@
+// js/app.js
+window.realUserDB = [];
+window.realDrugDB = [];
+window.ctrlDrugDB = [];
+window.sysParamsDB = [];
+window.transferUnitsDB = [];
+window.currentUser = {};
+window.workMode = 'personal';
+window.ctrlSystemStatus = 'LOCKED_PRE';
+
+document.addEventListener('DOMContentLoaded', async () => {
+    bindBaseUIEvents();
+    await fetchSystemData();
+});
+
+function bindBaseUIEvents() {
+    const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
+    const sidebarMenu = document.getElementById('sidebarMenu');
+    if (sidebarToggleBtn && sidebarMenu) {
+        sidebarToggleBtn.addEventListener('click', () => sidebarMenu.classList.toggle('sidebar-collapsed'));
+    }
+
+    const stationSelect = document.getElementById('stationSelect');
+    if (stationSelect) {
+        stationSelect.addEventListener('change', (e) => {
+            localStorage.setItem('workStation', e.target.value);
+            applyTheme(e.target.value);
+        });
+    }
+
+    const modeSwitch = document.getElementById('workModeSwitch');
+    if (modeSwitch) {
+        modeSwitch.addEventListener('change', (e) => {
+            window.workMode = e.target.checked ? 'public' : 'personal';
+            document.body.classList.toggle('mode-public', e.target.checked);
+            document.getElementById('workModeLabel').innerText = e.target.checked ? '🌍 公用機台模式' : '🔒 個人鎖定模式';
+            if (typeof window.applyTransWorkModeChange === 'function') window.applyTransWorkModeChange();
+            if (typeof window.applyCtrlWorkModeChange === 'function') window.applyCtrlWorkModeChange();
+            if (typeof window.applyCtrlRetWorkModeChange === 'function') window.applyCtrlRetWorkModeChange();
+        });
+    }
+
+    document.getElementById('loginBtn')?.addEventListener('click', handleLogin);
+    document.getElementById('pwdInput')?.addEventListener('keypress', (e) => { if (e.key === 'Enter') handleLogin(); });
+    document.getElementById('logoutBtn')?.addEventListener('click', () => location.reload());
+
+    document.querySelectorAll('#mainTabs .nav-link').forEach(tab => {
+        tab.addEventListener('click', (e) => {
+            e.preventDefault();
+            switchTab(e.currentTarget.dataset.tab);
+        });
+    });
+}
+
+function applyTheme(station) {
+    document.body.className = window.workMode === 'public' ? 'mode-public' : '';
+    if (station.includes('門診')) document.body.classList.add('theme-opd');
+    else if (station.includes('急診')) document.body.classList.add('theme-er');
+    else if (station.includes('住院')) document.body.classList.add('theme-ipd');
+    else if (station.includes('調配')) document.body.classList.add('theme-prep');
+    else document.body.classList.add('theme-store');
+}
+
+async function fetchSystemData() {
+    const loginBtn = document.getElementById('loginBtn');
+    if (loginBtn) { loginBtn.disabled = true; loginBtn.innerText = "載入系統主檔中..."; }
+
+    try {
+        const [users, drugs, ctrlDrugs, sysParams, units] = await Promise.all([
+            API.get("getUsers"),
+            API.get("getDrugs"),
+            API.get("getCtrlDrugs"),
+            API.get("getSysParams"),
+            API.get("getTransferUnits")
+        ]);
+
+        window.realUserDB = users.map(u => ({
+            ...u,
+            empId: u.user_id,
+            isSupervisor: u.mgmt_role === '單位主管' || u.is_admin === '是',
+            isSmartMgmt: (u.department || '').includes('管理') || (u.department || '').includes('藥庫')
+        }));
+        window.realDrugDB = drugs;
+        window.ctrlDrugDB = ctrlDrugs.filter(d => d.status === '啟用');
+        window.allCtrlDrugsDB = ctrlDrugs;
+        window.sysParamsDB = sysParams;
+        window.transferUnitsDB = units;
+
+        populateStationAndTransferSelects();
+
+        if (loginBtn) { loginBtn.disabled = false; loginBtn.innerText = "登入驗證"; }
+    } catch (err) {
+        alert("系統資料載入失敗：" + err.message);
+        if (loginBtn) loginBtn.innerText = "載入失敗";
+    }
+}
+
+// 動態填入：登入頁(僅藥學部) 與 調撥單位(依 藥學部/護理部/其他單位 分群)
+window.populateStationAndTransferSelects = function() {
+    const stationSelect = document.getElementById('stationSelect');
+    const pharmacyUnits = window.transferUnitsDB.filter(u => u.unit_category === '藥學部');
+
+    if (stationSelect) {
+        stationSelect.innerHTML = pharmacyUnits.length
+            ? pharmacyUnits.map(u => `<option value="${API.escapeHtml(u.unit_name)}">${API.escapeHtml(u.unit_name)}</option>`).join('')
+            : '<option value="門診藥局">門診藥局</option>';
+
+        const savedStation = localStorage.getItem('workStation');
+        if (savedStation && Array.from(stationSelect.options).some(o => o.value === savedStation)) {
+            stationSelect.value = savedStation;
+        }
+        applyTheme(stationSelect.value);
+    }
+
+    // 填入調撥流向 (撥出/撥入) 與 紀錄篩選
+    const categories = ['藥學部', '護理部', '其他單位'];
+    const buildOptGroupHtml = (includeAll = false) => {
+        let html = includeAll ? '<option value="全部">全部單位</option>' : '';
+        categories.forEach(cat => {
+            const list = window.transferUnitsDB.filter(u => u.unit_category === cat);
+            if (list.length > 0) {
+                html += `<optgroup label="── ${cat} ──">`;
+                list.forEach(u => {
+                    html += `<option value="${API.escapeHtml(u.unit_name)}">${API.escapeHtml(u.unit_name)}</option>`;
+                });
+                html += `</optgroup>`;
+            }
+        });
+        return html;
+    };
+
+    ['outDept', 'inDept'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = buildOptGroupHtml(false);
+    });
+    ['transHistOutDept', 'transHistInDept'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = buildOptGroupHtml(true);
+    });
+};
+
+async function handleLogin() {
+    const empId = (document.getElementById('empIdInput')?.value || "").trim().toUpperCase();
+    const password = (document.getElementById('pwdInput')?.value || "").trim();
+    const station = document.getElementById('stationSelect')?.value || "門診藥局";
+
+    if (!empId || !password) { alert("請輸入員工編號與密碼"); return; }
+
+    try {
+        const res = await API.post("login", { userId: empId, password });
+        const user = res.user;
+        localStorage.setItem('workStation', station);
+
+        const isSpecial = (user.mgmt_role === '單位主管' || user.is_admin === '是');
+        window.currentUser = {
+            empId: user.user_id,
+            name: user.name,
+            dept: user.department || "藥學部",
+            station,
+            isSpecial
+        };
+
+        document.getElementById('userNameDisplay').innerText = window.currentUser.name;
+        document.getElementById('userDeptDisplay').innerText = window.currentUser.dept;
+        document.getElementById('userRoleBadge').innerText = isSpecial ? "管理員" : "藥師";
+        document.getElementById('userStationBadge').innerText = `📍 ${station}`;
+
+        document.getElementById('headerUserInfo').classList.remove('hidden');
+        document.getElementById('loginSection').classList.add('hidden');
+        document.getElementById('sidebarToggleBtn')?.classList.remove('hidden');
+
+        // 初始化各模組
+        window.initOperatorAndDept?.();
+        window.initCtrlDrugSection?.();
+        window.initCtrlReturnSection?.();
+        window.initCtrlHandoverSection?.();
+        window.initExtraModules?.();
+
+        const wrapper = document.querySelector('.wrapper-container');
+        if (wrapper) {
+            wrapper.className = 'm-0 p-0 w-100';
+            wrapper.style.maxWidth = '100%';
+        }
+
+        document.getElementById('mainSection').classList.remove('hidden');
+        switchTab('transfer');
+    } catch (err) {
+        alert("❌ 登入失敗：" + err.message);
+    }
+}
+
+window.switchTab = function(tabName) {
+    document.querySelectorAll('#mainTabs .nav-link').forEach(t => t.classList.remove('active'));
+    document.querySelector(`#mainTabs .nav-link[data-tab="${tabName}"]`)?.classList.add('active');
+
+    document.querySelectorAll('.content-area > div[id^="content-"]').forEach(div => div.classList.add('hidden'));
+    document.getElementById(`content-${tabName}`)?.classList.remove('hidden');
+
+    if (tabName === 'ctrl-drug' || tabName === 'ctrl-return') {
+        const isLocked = window.ctrlSystemStatus !== 'OPEN';
+        ['1', '2'].forEach(n => {
+            const lock = document.getElementById(`ctrlSystemLockOverlay${n}`);
+            const msg = document.getElementById(`ctrlLockMessage${n}`);
+            if (lock) lock.classList.toggle('hidden', !isLocked);
+            if (msg) {
+                msg.innerText = window.ctrlSystemStatus === 'LOCKED_POST'
+                    ? "⛔ 今日「當日結算交接」已完成，需先執行「開台交接」始可作業。"
+                    : "⚠️ 目前為關台狀態，請先執行「開台交接」。";
+            }
+        });
+    }
+};
