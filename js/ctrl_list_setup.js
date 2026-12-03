@@ -168,6 +168,35 @@ async function reloadCtrlDrugsAll() {
     window.renderCtrlListSetupTable();
 }
 
+// 排序輸入數字後，該列移至指定位置，其餘自動往後 +1
+window.applyCustomCtrlSortOrder = function(invCode, rawOrder) {
+    const tbody = document.getElementById('ctrlSetupTableBody');
+    if (!tbody) return;
+    const rows = Array.from(tbody.querySelectorAll('tr[data-inv-code]'));
+    const targetRow = rows.find(r => r.dataset.invCode === invCode);
+    if (!targetRow) return;
+
+    const others = rows.filter(r => r !== targetRow);
+    let desiredPos = parseInt(rawOrder, 10);
+    if (isNaN(desiredPos) || desiredPos < 1) desiredPos = 1;
+    if (desiredPos > rows.length) desiredPos = rows.length;
+
+    const insertIdx = desiredPos - 1;
+    if (insertIdx >= others.length) {
+        tbody.appendChild(targetRow);
+    } else {
+        tbody.insertBefore(targetRow, others[insertIdx]);
+    }
+    refreshCtrlRowOrderInputs(tbody);
+};
+
+function refreshCtrlRowOrderInputs(tbody) {
+    Array.from(tbody.querySelectorAll('tr[data-inv-code]')).forEach((tr, i) => {
+        const input = tr.querySelector('.ctrl-order-input');
+        if (input) input.value = i + 1;
+    });
+}
+
 window.renderCtrlListSetupTable = function() {
     removeExtraNewCtrlDrugBtn();
     ensureSaveCtrlOrderButton();
@@ -179,19 +208,29 @@ window.renderCtrlListSetupTable = function() {
         const statusVal = (d.status === '關檔' || d.status === '停用') ? '關檔' : '可用';
         const verCount = Array.isArray(d.versions) ? d.versions.length : 0;
         const imgCount = Array.isArray(d.images) ? d.images.length : (d.image_url ? 1 : 0);
-        const bcCount = Array.isArray(d.barcodes) ? d.barcodes.length : 0;
+        const barcodes = Array.isArray(d.barcodes) ? d.barcodes : [];
         const updater = d.updated_by_name ? `${d.updated_by_name} (${d.updated_by_id || ''})` : '-';
 
+        const barcodeBadgesHtml = barcodes.length
+            ? barcodes.map(b => `<span class="badge bg-light text-dark border font-monospace me-1 mb-1">${API.escapeHtml(b.barcode)}</span>`).join('')
+            : '<span class="text-muted small">無條碼</span>';
+
         return `
-            <tr draggable="true" data-inv-code="${API.escapeHtml(d.inv_code)}" class="${statusVal === '關檔' ? 'table-secondary text-muted' : ''}" style="cursor: grab;">
+            <tr draggable="true" data-inv-code="${API.escapeHtml(d.inv_code)}" class="${statusVal === '關檔' ? 'table-secondary text-muted' : ''}">
                 <td class="fw-bold font-monospace">${API.escapeHtml(d.inv_code)}</td>
                 <td class="font-monospace">${API.escapeHtml(d.price_code || '-')}</td>
                 <td class="text-start fw-bold">
                     ${d.image_url ? `<img src="${API.escapeHtml(d.image_url)}" alt="圖" style="width:28px;height:28px;object-fit:cover;border-radius:4px;" class="me-1 border">` : ''}
                     ${API.escapeHtml(d.drug_name)}
                 </td>
-                <td class="text-secondary fw-bold" title="拖拉調整順序">
-                    ☰ <span class="ctrl-order-badge small text-muted">#${d.sort_order ?? (idx + 1)}</span>
+                <td>
+                    <div class="d-flex align-items-center justify-content-center gap-1">
+                        <span class="text-secondary fw-bold" style="cursor:grab;" title="拖拉調整順序">☰</span>
+                        <input type="number" min="1" class="form-control form-control-sm text-center ctrl-order-input"
+                            style="width:58px;"
+                            value="${d.sort_order ?? (idx + 1)}"
+                            onchange="applyCustomCtrlSortOrder('${API.escapeHtml(d.inv_code)}', this.value)">
+                    </div>
                 </td>
                 <td>
                     <select class="form-select form-select-sm"
@@ -208,6 +247,7 @@ window.renderCtrlListSetupTable = function() {
                     <div class="font-monospace">${API.escapeHtml(d.updated_at || '-')}</div>
                     <div>${API.escapeHtml(updater)}</div>
                 </td>
+                <td class="text-start">${barcodeBadgesHtml}</td>
                 <td>
                     <div class="d-flex flex-wrap gap-1 justify-content-center">
                         <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" style="font-size:0.75rem;"
@@ -220,23 +260,16 @@ window.renderCtrlListSetupTable = function() {
                         </button>
                         <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:0.75rem;"
                             onclick="openCtrlDrugBarcodesModal('${API.escapeHtml(d.inv_code)}')">
-                            🏷️ 多組條碼 (${bcCount})
+                            🏷️ 多組條碼 (${barcodes.length})
                         </button>
                     </div>
                 </td>
             </tr>
         `;
-    }).join('') || '<tr><td colspan="8" class="text-muted py-4">尚無管制藥清單資料</td></tr>';
+    }).join('') || '<tr><td colspan="9" class="text-muted py-4">尚無管制藥清單資料</td></tr>';
 
     bindCtrlDragAndDrop(tbody);
 };
-
-function refreshCtrlRowOrderBadges(tbody) {
-    Array.from(tbody.querySelectorAll('tr[data-inv-code]')).forEach((tr, i) => {
-        const badge = tr.querySelector('.ctrl-order-badge');
-        if (badge) badge.textContent = `#${i + 1}`;
-    });
-}
 
 function bindCtrlDragAndDrop(tbody) {
     const rows = tbody.querySelectorAll('tr[draggable="true"]');
@@ -248,7 +281,7 @@ function bindCtrlDragAndDrop(tbody) {
         row.addEventListener('dragend', () => {
             row.classList.remove('table-active');
             draggedCtrlRow = null;
-            refreshCtrlRowOrderBadges(tbody);
+            refreshCtrlRowOrderInputs(tbody);
         });
         row.addEventListener('dragover', (e) => {
             e.preventDefault();
@@ -256,7 +289,7 @@ function bindCtrlDragAndDrop(tbody) {
             const rect = row.getBoundingClientRect();
             const next = (e.clientY - rect.top) / (rect.bottom - rect.top) > 0.5;
             tbody.insertBefore(draggedCtrlRow, next ? row.nextSibling : row);
-            refreshCtrlRowOrderBadges(tbody);
+            refreshCtrlRowOrderInputs(tbody);
         });
     });
 }
@@ -278,6 +311,7 @@ window.updateCtrlMetaRow = async function(invCode, sortOrder, status) {
     }
 };
 
+// 彈窗 1：藥名版本（新增不同藥名版本 / 選擇顯示版本 / 編輯 / 刪除）
 window.openCtrlDrugNameVersionModal = async function(invCode) {
     const item = (window.allCtrlDrugsDB || []).find(d => d.inv_code === invCode);
     if (!item) return;
@@ -288,19 +322,33 @@ window.openCtrlDrugNameVersionModal = async function(invCode) {
     const masterName = masterDrug?.drug_name || item.drug_name;
 
     const vers = Array.isArray(item.versions) ? item.versions : [];
-    const uniqueNames = Array.from(new Set([
-        item.drug_name,
-        ...vers.map(v => v.drug_name).filter(Boolean)
-    ].filter(Boolean)));
+    const verEntries = vers.length
+        ? vers.map(v => ({ id: v.id || 0, drug_name: v.drug_name }))
+        : Array.from(new Set([item.drug_name].filter(Boolean))).map((n, i) => ({ id: -(i + 1), drug_name: n }));
 
-    const verListHtml = uniqueNames.map((name, i) => `
-        <div class="form-check p-2 mb-1 border rounded ${name === item.drug_name ? 'bg-danger bg-opacity-10 border-danger' : 'bg-white'}">
-            <input class="form-check-input" type="radio" name="verNameChoice" id="verNameOpt_${i}" value="${API.escapeHtml(name)}" ${name === item.drug_name ? 'checked' : ''}>
-            <label class="form-check-label small fw-bold w-100" for="verNameOpt_${i}" style="cursor:pointer;">
-                ${API.escapeHtml(name)} ${name === item.drug_name ? '<span class="badge bg-danger ms-1">目前顯示</span>' : ''}
-            </label>
-        </div>
-    `).join('');
+    if (item.drug_name && !verEntries.some(e => e.drug_name === item.drug_name)) {
+        verEntries.unshift({ id: 0, drug_name: item.drug_name });
+    }
+
+    const verRowsHtml = verEntries.length
+        ? verEntries.map((v, idx) => {
+            const isCurrent = v.drug_name === item.drug_name;
+            return `
+                <div class="d-flex align-items-center justify-content-between p-2 mb-1 border rounded ${isCurrent ? 'bg-danger bg-opacity-10 border-danger' : 'bg-white'} gap-2">
+                    <div class="form-check mb-0 text-start flex-grow-1">
+                        <input class="form-check-input" type="radio" name="verNameChoice" id="verNameOpt_${idx}" value="${API.escapeHtml(v.drug_name)}" ${isCurrent ? 'checked' : ''}>
+                        <label class="form-check-label small fw-bold" for="verNameOpt_${idx}" style="cursor:pointer;">
+                            ${API.escapeHtml(v.drug_name)} ${isCurrent ? '<span class="badge bg-danger ms-1">目前顯示</span>' : ''}
+                        </label>
+                    </div>
+                    <div class="btn-group btn-group-sm">
+                        <button type="button" class="btn btn-outline-primary edit-ver-btn" data-ver-id="${v.id}" data-ver-name="${API.escapeHtml(v.drug_name)}">編輯</button>
+                        <button type="button" class="btn btn-outline-danger del-ver-btn" data-ver-id="${v.id}" data-ver-name="${API.escapeHtml(v.drug_name)}">刪除</button>
+                    </div>
+                </div>
+            `;
+        }).join('')
+        : '<div class="text-muted small py-2">尚無藥名版本</div>';
 
     const res = await Swal.fire({
         title: `📝 藥名版本管理（${API.escapeHtml(item.inv_code)}）`,
@@ -308,20 +356,20 @@ window.openCtrlDrugNameVersionModal = async function(invCode) {
             <div class="text-start">
                 <div class="p-2 mb-3 bg-light border rounded small">
                     <div class="mb-1"><strong>藥品主檔名稱：</strong><span class="text-primary">${API.escapeHtml(masterName)}</span></div>
-                    <label class="form-label small fw-bold mb-1">輸入／確認要存成新版本的藥品名稱：</label>
+                    <label class="form-label small fw-bold mb-1">新增／更新藥名版本：</label>
                     <div class="input-group input-group-sm">
                         <input type="text" id="newVerDrugNameInput" class="form-control" value="${API.escapeHtml(masterName)}">
                         <button type="button" class="btn btn-primary fw-bold" id="saveNewVerBtn">存成新版本並顯示</button>
                     </div>
-                    <div class="text-muted mt-1" style="font-size:0.75rem;">※ 若與現有不同，會存成一個新版本並更新目前顯示名稱；歷史紀錄仍保留當時藥名。</div>
+                    <div class="text-muted mt-1" style="font-size:0.75rem;">※ 若名稱不同會存成新版本並設為目前顯示；歷史紀錄仍保留當時藥名。</div>
                 </div>
-                <div class="small fw-bold mb-1">切換既有藥名版本：</div>
-                <div style="max-height:200px;overflow-y:auto;">${verListHtml}</div>
+                <div class="small fw-bold mb-1">選擇顯示版本／編輯／刪除：</div>
+                <div style="max-height:220px;overflow-y:auto;">${verRowsHtml}</div>
             </div>
         `,
-        width: '580px',
+        width: '620px',
         showCancelButton: true,
-        confirmButtonText: '切換至選定版本',
+        confirmButtonText: '套用選定顯示版本',
         cancelButtonText: '關閉',
         didOpen: () => {
             document.getElementById('saveNewVerBtn')?.addEventListener('click', async () => {
@@ -331,24 +379,75 @@ window.openCtrlDrugNameVersionModal = async function(invCode) {
                     return;
                 }
                 try {
-                    const out = await API.post("saveCtrlDrugNameVersion", {
+                    await API.post("saveCtrlDrugNameVersion", {
                         inv_code: item.inv_code,
                         drug_name: candidate,
                         save_as_new_version: true,
                         operator_id: window.currentUser?.empId || "",
                         operator_name: window.currentUser?.name || ""
                     });
-                    Swal.close();
                     await reloadCtrlDrugsAll();
-                    await Swal.fire({
-                        icon: 'success',
-                        title: out.created_new_version ? '已存成新藥名版本' : '已更新目前顯示藥名',
-                        timer: 1300,
-                        showConfirmButton: false
-                    });
+                    Swal.close();
+                    await window.openCtrlDrugNameVersionModal(item.inv_code);
                 } catch (err) {
                     Swal.showValidationMessage(err.message);
                 }
+            });
+
+            document.querySelectorAll('.edit-ver-btn').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                    const verId = btn.getAttribute('data-ver-id');
+                    const oldName = btn.getAttribute('data-ver-name') || '';
+                    const editAsk = await Swal.fire({
+                        title: '✏️ 編輯藥名版本',
+                        input: 'text',
+                        inputValue: oldName,
+                        showCancelButton: true,
+                        confirmButtonText: '儲存',
+                        cancelButtonText: '取消',
+                        inputValidator: (v) => (!v || !v.trim()) ? '藥品名稱不可為空' : null
+                    });
+                    if (!editAsk.isConfirmed || !editAsk.value) return;
+
+                    await API.post("manageCtrlDrugNameVersion", {
+                        sub_mode: "edit",
+                        inv_code: item.inv_code,
+                        version_id: verId,
+                        drug_name: editAsk.value.trim(),
+                        operator_id: window.currentUser?.empId || "",
+                        operator_name: window.currentUser?.name || ""
+                    });
+                    await reloadCtrlDrugsAll();
+                    await window.openCtrlDrugNameVersionModal(item.inv_code);
+                });
+            });
+
+            document.querySelectorAll('.del-ver-btn').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                    const verId = btn.getAttribute('data-ver-id');
+                    const verName = btn.getAttribute('data-ver-name') || '';
+                    const delAsk = await Swal.fire({
+                        icon: 'warning',
+                        title: '確認刪除此藥名版本？',
+                        text: verName,
+                        showCancelButton: true,
+                        confirmButtonText: '確認刪除',
+                        cancelButtonText: '取消',
+                        confirmButtonColor: '#dc3545'
+                    });
+                    if (!delAsk.isConfirmed) return;
+
+                    await API.post("manageCtrlDrugNameVersion", {
+                        sub_mode: "delete",
+                        inv_code: item.inv_code,
+                        version_id: verId,
+                        drug_name: verName,
+                        operator_id: window.currentUser?.empId || "",
+                        operator_name: window.currentUser?.name || ""
+                    });
+                    await reloadCtrlDrugsAll();
+                    await window.openCtrlDrugNameVersionModal(item.inv_code);
+                });
             });
         },
         preConfirm: () => {
@@ -359,20 +458,21 @@ window.openCtrlDrugNameVersionModal = async function(invCode) {
 
     if (!res.isConfirmed || !res.value) return;
     try {
-        await API.post("saveCtrlDrugNameVersion", {
+        await API.post("manageCtrlDrugNameVersion", {
+            sub_mode: "select",
             inv_code: item.inv_code,
             drug_name: res.value,
-            save_as_new_version: false,
             operator_id: window.currentUser?.empId || "",
             operator_name: window.currentUser?.name || ""
         });
         await reloadCtrlDrugsAll();
-        await Swal.fire({ icon: 'success', title: '已切換藥名版本', timer: 1200, showConfirmButton: false });
+        await Swal.fire({ icon: 'success', title: '已切換顯示藥名版本', timer: 1200, showConfirmButton: false });
     } catch (err) {
         await Swal.fire('切換失敗', err.message, 'error');
     }
 };
 
+// 彈窗 2：圖片版本（上傳新圖 / 選擇顯示版本 / 編輯備註 / 刪除）
 window.openCtrlDrugImageVersionModal = async function(invCode) {
     const item = (window.allCtrlDrugsDB || []).find(d => d.inv_code === invCode);
     if (!item) return;
@@ -382,18 +482,25 @@ window.openCtrlDrugImageVersionModal = async function(invCode) {
     const imgs = Array.isArray(item.images) ? item.images : [];
 
     const imgListHtml = imgs.length
-        ? imgs.map((im, idx) => `
-            <div class="d-flex align-items-center justify-content-between p-2 mb-2 border rounded ${im.image_url === item.image_url ? 'border-primary bg-primary bg-opacity-10' : 'bg-white'}">
-                <div class="d-flex align-items-center gap-2 text-start">
-                    <img src="${API.escapeHtml(im.image_url)}" style="width:44px;height:44px;object-fit:cover;border-radius:4px;" class="border">
-                    <div class="small">
-                        <div class="fw-bold">${API.escapeHtml(im.version_note || `圖片版本 #${idx + 1}`)} ${im.image_url === item.image_url ? '<span class="badge bg-primary">目前顯示</span>' : ''}</div>
-                        <div class="text-muted font-monospace" style="font-size:0.72rem;">${API.escapeHtml(im.created_at || '')} ${im.created_by_name ? '· ' + API.escapeHtml(im.created_by_name) : ''}</div>
+        ? imgs.map((im, idx) => {
+            const isCurrent = im.image_url === item.image_url;
+            return `
+                <div class="d-flex align-items-center justify-content-between p-2 mb-2 border rounded ${isCurrent ? 'border-primary bg-primary bg-opacity-10' : 'bg-white'} gap-2">
+                    <div class="d-flex align-items-center gap-2 text-start">
+                        <img src="${API.escapeHtml(im.image_url)}" style="width:44px;height:44px;object-fit:cover;border-radius:4px;" class="border">
+                        <div class="small">
+                            <div class="fw-bold">${API.escapeHtml(im.version_note || `圖片版本 #${idx + 1}`)} ${isCurrent ? '<span class="badge bg-primary">目前顯示</span>' : ''}</div>
+                            <div class="text-muted font-monospace" style="font-size:0.72rem;">${API.escapeHtml(im.created_at || '')} ${im.created_by_name ? '· ' + API.escapeHtml(im.created_by_name) : ''}</div>
+                        </div>
+                    </div>
+                    <div class="btn-group btn-group-sm">
+                        <button type="button" class="btn btn-outline-primary select-img-ver-btn" data-img-url="${API.escapeHtml(im.image_url)}">顯示此版</button>
+                        ${im.id ? `<button type="button" class="btn btn-outline-secondary edit-img-ver-btn" data-img-id="${im.id}" data-note="${API.escapeHtml(im.version_note || '')}">編輯</button>` : ''}
+                        ${im.id ? `<button type="button" class="btn btn-outline-danger del-img-ver-btn" data-img-id="${im.id}" data-img-url="${API.escapeHtml(im.image_url)}" data-key="${API.escapeHtml(im.object_key || '')}">刪除</button>` : ''}
                     </div>
                 </div>
-                <button type="button" class="btn btn-sm btn-outline-primary switch-img-ver-btn" data-img-url="${API.escapeHtml(im.image_url)}">切換顯示</button>
-            </div>
-        `).join('')
+            `;
+        }).join('')
         : '<div class="text-muted small py-2">尚無圖片版本</div>';
 
     await Swal.fire({
@@ -406,11 +513,11 @@ window.openCtrlDrugImageVersionModal = async function(invCode) {
                     <input type="text" id="modalImgNoteInput" class="form-control form-control-sm mb-2" placeholder="圖片版本備註（選填，如：新包裝、盒裝）">
                     <button type="button" class="btn btn-sm btn-success fw-bold w-100" id="modalUploadImgBtn">⬆️ 上傳並設為目前圖片</button>
                 </div>
-                <div class="small fw-bold mb-1">既有圖片版本（點選切換顯示）：</div>
-                <div style="max-height:220px;overflow-y:auto;">${imgListHtml}</div>
+                <div class="small fw-bold mb-1">既有圖片版本（選擇顯示／編輯／刪除）：</div>
+                <div style="max-height:230px;overflow-y:auto;">${imgListHtml}</div>
             </div>
         `,
-        width: '580px',
+        width: '620px',
         showConfirmButton: false,
         showCancelButton: true,
         cancelButtonText: '關閉',
@@ -447,37 +554,91 @@ window.openCtrlDrugImageVersionModal = async function(invCode) {
                         operator_id: window.currentUser?.empId || "",
                         operator_name: window.currentUser?.name || ""
                     });
-                    Swal.close();
                     await reloadCtrlDrugsAll();
-                    await Swal.fire({ icon: 'success', title: '已上傳新圖片版本', timer: 1200, showConfirmButton: false });
+                    Swal.close();
+                    await window.openCtrlDrugImageVersionModal(item.inv_code);
                 } catch (err) {
                     Swal.showValidationMessage(err.message);
                 }
             });
 
-            document.querySelectorAll('.switch-img-ver-btn').forEach((btn) => {
+            document.querySelectorAll('.select-img-ver-btn').forEach((btn) => {
                 btn.addEventListener('click', async () => {
                     const url = btn.getAttribute('data-img-url');
                     if (!url) return;
-                    try {
-                        await API.post("switchCtrlDrugImageVersion", {
-                            inv_code: item.inv_code,
-                            image_url: url,
-                            operator_id: window.currentUser?.empId || "",
-                            operator_name: window.currentUser?.name || ""
-                        });
-                        Swal.close();
-                        await reloadCtrlDrugsAll();
-                        await Swal.fire({ icon: 'success', title: '已切換圖片版本', timer: 1200, showConfirmButton: false });
-                    } catch (err) {
-                        Swal.showValidationMessage(err.message);
-                    }
+                    await API.post("manageCtrlDrugImageVersion", {
+                        sub_mode: "select",
+                        inv_code: item.inv_code,
+                        image_url: url,
+                        operator_id: window.currentUser?.empId || "",
+                        operator_name: window.currentUser?.name || ""
+                    });
+                    await reloadCtrlDrugsAll();
+                    Swal.close();
+                    await window.openCtrlDrugImageVersionModal(item.inv_code);
+                });
+            });
+
+            document.querySelectorAll('.edit-img-ver-btn').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                    const imgId = btn.getAttribute('data-img-id');
+                    const oldNote = btn.getAttribute('data-note') || '';
+                    const editAsk = await Swal.fire({
+                        title: '✏️ 編輯圖片版本備註',
+                        input: 'text',
+                        inputValue: oldNote,
+                        showCancelButton: true,
+                        confirmButtonText: '儲存',
+                        cancelButtonText: '取消'
+                    });
+                    if (!editAsk.isConfirmed) return;
+
+                    await API.post("manageCtrlDrugImageVersion", {
+                        sub_mode: "edit",
+                        inv_code: item.inv_code,
+                        image_id: imgId,
+                        version_note: (editAsk.value || '').trim(),
+                        operator_id: window.currentUser?.empId || "",
+                        operator_name: window.currentUser?.name || ""
+                    });
+                    await reloadCtrlDrugsAll();
+                    await window.openCtrlDrugImageVersionModal(item.inv_code);
+                });
+            });
+
+            document.querySelectorAll('.del-img-ver-btn').forEach((btn) => {
+                btn.addEventListener('click', async () => {
+                    const imgId = btn.getAttribute('data-img-id');
+                    const imgUrl = btn.getAttribute('data-img-url') || '';
+                    const objKey = btn.getAttribute('data-key') || '';
+                    const delAsk = await Swal.fire({
+                        icon: 'warning',
+                        title: '確認刪除此圖片版本？',
+                        showCancelButton: true,
+                        confirmButtonText: '確認刪除',
+                        cancelButtonText: '取消',
+                        confirmButtonColor: '#dc3545'
+                    });
+                    if (!delAsk.isConfirmed) return;
+
+                    await API.post("manageCtrlDrugImageVersion", {
+                        sub_mode: "delete",
+                        inv_code: item.inv_code,
+                        image_id: imgId,
+                        image_url: imgUrl,
+                        object_key: objKey,
+                        operator_id: window.currentUser?.empId || "",
+                        operator_name: window.currentUser?.name || ""
+                    });
+                    await reloadCtrlDrugsAll();
+                    await window.openCtrlDrugImageVersionModal(item.inv_code);
                 });
             });
         }
     });
 };
 
+// 彈窗 3：多組藥品條碼（新增 / 編輯 / 刪除 + 全庫重複提醒）
 window.openCtrlDrugBarcodesModal = async function(invCode) {
     const item = (window.allCtrlDrugsDB || []).find(d => d.inv_code === invCode);
     if (!item) return;
