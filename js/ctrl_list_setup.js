@@ -1,7 +1,10 @@
 // js/ctrl_list_setup.js
+let draggedCtrlRow = null;
+
 window.initCtrlListSetupModule = function() {
     removeExtraNewCtrlDrugBtn();
-    bindCtrlListSetupSearch();
+    ensureSaveCtrlOrderButton();
+    bindCtrlListSetupToolbar();
     window.renderCtrlListSetupTable();
 };
 
@@ -9,50 +12,95 @@ function removeExtraNewCtrlDrugBtn() {
     document.getElementById('openNewCtrlDrugModalBtn')?.remove();
 }
 
-function bindCtrlListSetupSearch() {
+function ensureSaveCtrlOrderButton() {
+    const container = document.getElementById('content-ctrl-list-setup');
+    if (!container || document.getElementById('saveCtrlDrugOrderBtn')) return;
+    const headerRow = container.querySelector('.d-flex.justify-content-between, .d-flex');
+    if (headerRow) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'saveCtrlDrugOrderBtn';
+        btn.className = 'btn btn-sm btn-success fw-bold ms-auto';
+        btn.innerHTML = '💾 儲存排序';
+        headerRow.appendChild(btn);
+    }
+}
+
+function bindCtrlListSetupToolbar() {
+    const saveOrderBtn = document.getElementById('saveCtrlDrugOrderBtn');
+    if (saveOrderBtn && saveOrderBtn.dataset.bound !== '1') {
+        saveOrderBtn.dataset.bound = '1';
+        saveOrderBtn.addEventListener('click', async () => {
+            const rows = Array.from(document.querySelectorAll('#ctrlSetupTableBody tr[data-inv-code]'));
+            const items = rows.map((tr, idx) => ({
+                inv_code: tr.dataset.invCode,
+                sort_order: idx + 1
+            }));
+            if (!items.length) {
+                await Swal.fire('提醒', '目前沒有可儲存排序的管制藥資料', 'info');
+                return;
+            }
+            saveOrderBtn.disabled = true;
+            try {
+                await API.post("reorderCtrlDrugs", {
+                    items,
+                    operator_id: window.currentUser?.empId || "",
+                    operator_name: window.currentUser?.name || ""
+                });
+                await reloadCtrlDrugsAll();
+                await Swal.fire({ icon: 'success', title: '管制藥排序已儲存', timer: 1200, showConfirmButton: false });
+            } catch (err) {
+                await Swal.fire('儲存排序失敗', err.message, 'error');
+            } finally {
+                saveOrderBtn.disabled = false;
+            }
+        });
+    }
+
     const searchInput = document.getElementById('ctrlSetupSearch');
     const listDiv = document.getElementById('ctrl-setup-autocomplete');
-    if (!searchInput || !listDiv || searchInput.dataset.bound === '1') return;
-    searchInput.dataset.bound = '1';
+    if (searchInput && listDiv && searchInput.dataset.bound !== '1') {
+        searchInput.dataset.bound = '1';
 
-    searchInput.addEventListener('input', (e) => {
-        const val = e.target.value.toUpperCase().trim();
-        listDiv.innerHTML = '';
-        if (!val) return;
-
-        const matches = (window.realDrugDB || []).filter(d =>
-            (d.price_code || '').toUpperCase().includes(val) ||
-            (d.inv_code || '').toUpperCase().includes(val) ||
-            (d.drug_name || '').toUpperCase().includes(val)
-        ).slice(0, 15);
-
-        if (!matches.length) {
-            listDiv.innerHTML = '<div class="text-muted small">查無符合的藥品主檔</div>';
-            return;
-        }
-
-        matches.forEach(d => {
-            const item = document.createElement('div');
-            item.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code)}) - ${API.escapeHtml(d.drug_name)}`;
-            item.addEventListener('click', async () => {
-                listDiv.innerHTML = '';
-                searchInput.value = '';
-                await tryAddCtrlDrugWithCheck({
-                    price_code: d.price_code,
-                    inv_code: d.inv_code,
-                    drug_name: d.drug_name,
-                    sort_order: 999
-                });
-            });
-            listDiv.appendChild(item);
-        });
-    });
-
-    document.addEventListener('click', (e) => {
-        if (e.target !== searchInput && !listDiv.contains(e.target)) {
+        searchInput.addEventListener('input', (e) => {
+            const val = e.target.value.toUpperCase().trim();
             listDiv.innerHTML = '';
-        }
-    });
+            if (!val) return;
+
+            const matches = (window.realDrugDB || []).filter(d =>
+                (d.price_code || '').toUpperCase().includes(val) ||
+                (d.inv_code || '').toUpperCase().includes(val) ||
+                (d.drug_name || '').toUpperCase().includes(val)
+            ).slice(0, 15);
+
+            if (!matches.length) {
+                listDiv.innerHTML = '<div class="text-muted small">查無符合的藥品主檔</div>';
+                return;
+            }
+
+            matches.forEach(d => {
+                const item = document.createElement('div');
+                item.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code)}) - ${API.escapeHtml(d.drug_name)}`;
+                item.addEventListener('click', async () => {
+                    listDiv.innerHTML = '';
+                    searchInput.value = '';
+                    await tryAddCtrlDrugWithCheck({
+                        price_code: d.price_code,
+                        inv_code: d.inv_code,
+                        drug_name: d.drug_name,
+                        sort_order: 999
+                    });
+                });
+                listDiv.appendChild(item);
+            });
+        });
+
+        document.addEventListener('click', (e) => {
+            if (e.target !== searchInput && !listDiv.contains(e.target)) {
+                listDiv.innerHTML = '';
+            }
+        });
+    }
 }
 
 async function tryAddCtrlDrugWithCheck({ price_code, inv_code, drug_name, sort_order }) {
@@ -122,11 +170,12 @@ async function reloadCtrlDrugsAll() {
 
 window.renderCtrlListSetupTable = function() {
     removeExtraNewCtrlDrugBtn();
+    ensureSaveCtrlOrderButton();
     const tbody = document.getElementById('ctrlSetupTableBody');
     if (!tbody) return;
     const list = window.allCtrlDrugsDB || [];
 
-    tbody.innerHTML = list.map(d => {
+    tbody.innerHTML = list.map((d, idx) => {
         const statusVal = (d.status === '關檔' || d.status === '停用') ? '關檔' : '可用';
         const verCount = Array.isArray(d.versions) ? d.versions.length : 0;
         const imgCount = Array.isArray(d.images) ? d.images.length : (d.image_url ? 1 : 0);
@@ -134,21 +183,19 @@ window.renderCtrlListSetupTable = function() {
         const updater = d.updated_by_name ? `${d.updated_by_name} (${d.updated_by_id || ''})` : '-';
 
         return `
-            <tr class="${statusVal === '關檔' ? 'table-secondary text-muted' : ''}">
+            <tr draggable="true" data-inv-code="${API.escapeHtml(d.inv_code)}" class="${statusVal === '關檔' ? 'table-secondary text-muted' : ''}" style="cursor: grab;">
                 <td class="fw-bold font-monospace">${API.escapeHtml(d.inv_code)}</td>
                 <td class="font-monospace">${API.escapeHtml(d.price_code || '-')}</td>
                 <td class="text-start fw-bold">
                     ${d.image_url ? `<img src="${API.escapeHtml(d.image_url)}" alt="圖" style="width:28px;height:28px;object-fit:cover;border-radius:4px;" class="me-1 border">` : ''}
                     ${API.escapeHtml(d.drug_name)}
                 </td>
-                <td>
-                    <input type="number" class="form-control form-control-sm text-center" style="width:62px;margin:auto"
-                        value="${d.sort_order}"
-                        onchange="updateCtrlMetaRow('${API.escapeHtml(d.inv_code)}', this.value, '${statusVal}')">
+                <td class="text-secondary fw-bold" title="拖拉調整順序">
+                    ☰ <span class="ctrl-order-badge small text-muted">#${d.sort_order ?? (idx + 1)}</span>
                 </td>
                 <td>
                     <select class="form-select form-select-sm"
-                        onchange="updateCtrlMetaRow('${API.escapeHtml(d.inv_code)}', ${d.sort_order}, this.value)">
+                        onchange="updateCtrlMetaRow('${API.escapeHtml(d.inv_code)}', ${d.sort_order ?? (idx + 1)}, this.value)">
                         <option value="可用" ${statusVal === '可用' ? 'selected' : ''}>可用</option>
                         <option value="關檔" ${statusVal === '關檔' ? 'selected' : ''}>關檔</option>
                     </select>
@@ -180,7 +227,39 @@ window.renderCtrlListSetupTable = function() {
             </tr>
         `;
     }).join('') || '<tr><td colspan="8" class="text-muted py-4">尚無管制藥清單資料</td></tr>';
+
+    bindCtrlDragAndDrop(tbody);
 };
+
+function refreshCtrlRowOrderBadges(tbody) {
+    Array.from(tbody.querySelectorAll('tr[data-inv-code]')).forEach((tr, i) => {
+        const badge = tr.querySelector('.ctrl-order-badge');
+        if (badge) badge.textContent = `#${i + 1}`;
+    });
+}
+
+function bindCtrlDragAndDrop(tbody) {
+    const rows = tbody.querySelectorAll('tr[draggable="true"]');
+    rows.forEach((row) => {
+        row.addEventListener('dragstart', () => {
+            draggedCtrlRow = row;
+            row.classList.add('table-active');
+        });
+        row.addEventListener('dragend', () => {
+            row.classList.remove('table-active');
+            draggedCtrlRow = null;
+            refreshCtrlRowOrderBadges(tbody);
+        });
+        row.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            if (!draggedCtrlRow || draggedCtrlRow === row) return;
+            const rect = row.getBoundingClientRect();
+            const next = (e.clientY - rect.top) / (rect.bottom - rect.top) > 0.5;
+            tbody.insertBefore(draggedCtrlRow, next ? row.nextSibling : row);
+            refreshCtrlRowOrderBadges(tbody);
+        });
+    });
+}
 
 window.updateCtrlMetaRow = async function(invCode, sortOrder, status) {
     const target = (window.allCtrlDrugsDB || []).find(d => d.inv_code === invCode);
