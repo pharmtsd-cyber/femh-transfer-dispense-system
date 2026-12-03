@@ -1,0 +1,29 @@
+/* css/style.css */
+:root { --theme-primary: #003366; --theme-hover: #00264d; }
+body.theme-opd { --theme-primary: #003366; --theme-hover: #00264d; }
+body.theme-er { --theme-primary: #842029; --theme-hover: #5c161d; }
+body.theme-ipd { --theme-primary: #0f5132; --theme-hover: #0a3622; }
+body.theme-prep { --theme-primary: #654321; --theme-hover: #4a3118; }
+body.theme-store { --theme-primary: #343a40; --theme-hover: #212529; }
+body { background-color: #f4f6f9; font-family: "Noto Sans TC", "Microsoft JhengHei", Arial, sans-serif; color: #333; }
+.hidden { display: none !important; }
+.academic-header { background-color: var(--theme-primary); color: #fff; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+.academic-card { border-radius: 6px; border: 1px solid #ced4da; background-color: #fff; }
+.academic-title { color: var(--theme-primary); font-weight: bold; }
+.academic-btn-primary { background-color: var(--theme-primary); color: #fff; border: none; }
+.text-theme { color: var(--theme-primary) !important; }
+.bg-theme { background-color: var(--theme-primary) !important; color: #fff !important; }
+.border-theme { border-color: var(--theme-primary) !important; }
+.btn-theme { background-color: var(--theme-primary) !important; border-color: var(--theme-primary) !important; color: #fff !important; }
+.table-theme th { background-color: var(--theme-primary) !important; color: #fff !important; }
+.autocomplete-items { position: absolute; border: 1px solid #ced4da; z-index: 1050; top: 100%; left: 0; right: 0; background-color: #fff; max-height: 250px; overflow-y: auto; }
+.autocomplete-items div { padding: 8px 10px; cursor: pointer; border-bottom: 1px solid #f1f1f1; }
+.autocomplete-items div:hover { background-color: #e9ecef; }
+body.mode-public .academic-header { background-color: #fd7e14 !important; }
+.academic-sidebar .nav-link { color: #495057; border-radius: 0.4rem; padding: 0.6rem 1rem; margin-bottom: 0.2rem; }
+.academic-sidebar .nav-link.active { background-color: var(--theme-primary) !important; color: #fff !important; font-weight: bold; }
+.lock-overlay { z-index: 1040; backdrop-filter: blur(5px); background-color: rgba(255, 255, 255, 0.88); }
+.sidebar-collapsed { width: 0 !important; padding: 0 !important; overflow: hidden !important; border: none !important; }
+@media (max-width: 767.98px) {
+    .academic-sidebar { width: 100% !important; height: auto !important; border-right: none !important; border-bottom: 1px solid #dee2e6; }
+}
