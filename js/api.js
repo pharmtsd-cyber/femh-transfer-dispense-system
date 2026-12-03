@@ -1,5 +1,5 @@
 // js/api.js
-const WORKER_API_URL = "https://您的-worker-網址.workers.dev";
+const WORKER_API_URL = "https://femh-transfer-dispense-api.femhpwise.com";
 
 window.API = {
     async get(action, params = {}) {
