@@ -1,95 +1,12 @@
 // js/modules_extra.js
 window.initExtraModules = function() {
     window.initDrugMasterModule?.();
-    bindCtrlListSetupEvents();
-    bindExportEvents();
-    renderCtrlListSetupTable();
+    window.initCtrlListSetupModule?.();
     window.initUnitSetupModule?.();
+    bindExportEvents();
 };
 
-// 2. 管制藥清單建置 + 點藥列印
-function bindCtrlListSetupEvents() {
-    const searchInput = document.getElementById('ctrlSetupSearch');
-    const listDiv = document.getElementById('ctrl-setup-autocomplete');
-    if (searchInput && listDiv) {
-        searchInput.addEventListener('input', (e) => {
-            const val = e.target.value.toUpperCase().trim();
-            listDiv.innerHTML = '';
-            if (!val) return;
-            window.realDrugDB.filter(d =>
-                (d.price_code || '').toUpperCase().includes(val) ||
-                (d.inv_code || '').toUpperCase().includes(val) ||
-                (d.drug_name || '').toUpperCase().includes(val)
-            ).slice(0, 15).forEach(d => {
-                const item = document.createElement('div');
-                item.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code)}) - ${API.escapeHtml(d.drug_name)}`;
-                item.addEventListener('click', async () => {
-                    listDiv.innerHTML = '';
-                    searchInput.value = '';
-                    await API.post("saveCtrlDrug", {
-                        price_code: d.price_code, inv_code: d.inv_code, drug_name: d.drug_name, sort_order: 999, status: "啟用"
-                    });
-                    window.allCtrlDrugsDB = await API.get("getCtrlDrugs");
-                    window.ctrlDrugDB = window.allCtrlDrugsDB.filter(x => x.status === '啟用');
-                    renderCtrlListSetupTable();
-                });
-                listDiv.appendChild(item);
-            });
-        });
-    }
-
-    document.getElementById('printCtrlChecklistBtn')?.addEventListener('click', () => {
-        const active = [...(window.ctrlDrugDB || [])].sort((a, b) => a.inv_code.localeCompare(b.inv_code));
-        const rowsHtml = active.map((d, i) => `
-            <tr>
-                <td>${i + 1}</td>
-                <td>${API.escapeHtml(d.inv_code)}</td>
-                <td>${API.escapeHtml(d.price_code)}</td>
-                <td style="text-align:left">${API.escapeHtml(d.drug_name)}</td>
-                <td></td><td></td>
-            </tr>`).join('');
-        const win = window.open('', '_blank');
-        win.document.write(`
-            <html><head><title>管制藥點藥對帳單</title>
-            <style>body{font-family:"Microsoft JhengHei",sans-serif;padding:20px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #333;padding:6px;text-align:center;font-size:13px}</style>
-            </head><body>
-            <h3>${API.escapeHtml(window.currentUser.station)} - 管制藥點藥對帳單 (${new Date().toLocaleDateString()})</h3>
-            <table><thead><tr><th>序</th><th>藥品代碼</th><th>批價代碼</th><th>藥品名稱</th><th>系統結存</th><th>實體盤點</th></tr></thead>
-            <tbody>${rowsHtml}</tbody></table></body></html>
-        `);
-        win.document.close();
-        win.print();
-    });
-}
-
-window.renderCtrlListSetupTable = function() {
-    const tbody = document.getElementById('ctrlSetupTableBody');
-    if (!tbody) return;
-    tbody.innerHTML = (window.allCtrlDrugsDB || []).map(d => `
-        <tr>
-            <td class="fw-bold">${API.escapeHtml(d.inv_code)}</td>
-            <td>${API.escapeHtml(d.price_code)}</td>
-            <td class="text-start">${API.escapeHtml(d.drug_name)}</td>
-            <td><input type="number" class="form-control form-control-sm text-center" style="width:80px;margin:auto" value="${d.sort_order}" onchange="updateCtrlDrugMeta('${API.escapeHtml(d.inv_code)}', this.value, '${API.escapeHtml(d.status)}')"></td>
-            <td>
-                <select class="form-select form-select-sm" onchange="updateCtrlDrugMeta('${API.escapeHtml(d.inv_code)}', ${d.sort_order}, this.value)">
-                    <option value="啟用" ${d.status === '啟用' ? 'selected' : ''}>啟用</option>
-                    <option value="停用" ${d.status === '停用' ? 'selected' : ''}>停用</option>
-                </select>
-            </td>
-        </tr>`).join('') || '<tr><td colspan="5" class="text-muted">尚無資料</td></tr>';
-};
-
-window.updateCtrlDrugMeta = async function(invCode, sortOrder, status) {
-    const target = (window.allCtrlDrugsDB || []).find(d => d.inv_code === invCode);
-    if (!target) return;
-    await API.post("saveCtrlDrug", { ...target, sort_order: parseInt(sortOrder, 10) || 999, status });
-    window.allCtrlDrugsDB = await API.get("getCtrlDrugs");
-    window.ctrlDrugDB = window.allCtrlDrugsDB.filter(x => x.status === '啟用');
-    renderCtrlListSetupTable();
-};
-
-// 3. 調劑/調撥紀錄匯出 (CSV) 與 單日 inv_code 統計總量
+// 調劑/調撥紀錄匯出 (CSV) 與 單日 inv_code 統計總量
 function bindExportEvents() {
     const today = new Date().toISOString().split('T')[0];
     if (document.getElementById('expStartDate')) document.getElementById('expStartDate').value = today;
