@@ -1,6 +1,6 @@
 // js/api.js
 // ⚠️ 部署後請將此網址改為您的 Cloudflare Worker 網址
-const WORKER_API_URL = "https://您的-worker-網址.workers.dev";
+const WORKER_API_URL = "https://femh-transfer-dispense-api.femhpwise.com/";
 
 window.API = {
     async get(action, params = {}) {
