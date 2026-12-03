@@ -30,66 +30,96 @@ function getCategoryBadgeStyle(categoryName) {
 }
 
 function bindUnitSetupEvents() {
-    document.getElementById('unitFilterCategory')?.addEventListener('change', (e) => {
-        const selectedCat = e.target.value;
-        const newCatSelect = document.getElementById('newUnitCategory');
-        if (newCatSelect && selectedCat !== '全部') {
-            newCatSelect.value = selectedCat;
-        }
-        renderUnitSetupTables();
-    });
-
-    document.getElementById('addCategoryBtn')?.addEventListener('click', async () => {
-        const catName = (document.getElementById('newCategoryName')?.value || '').trim();
-        if (!catName) { alert("請輸入類別名稱"); return; }
-        const maxSort = allCategoriesCache.reduce((m, c) => Math.max(m, parseInt(c.sort_order || 0, 10)), 0);
-        try {
-            await API.post("saveUnitCategory", {
-                category_name: catName,
-                sort_order: maxSort + 1,
-                status: "啟用"
-            });
-            document.getElementById('newCategoryName').value = '';
-            await refreshCategoriesAndSelects();
+    const filterEl = document.getElementById('unitFilterCategory');
+    if (filterEl && filterEl.dataset.bound !== '1') {
+        filterEl.dataset.bound = '1';
+        filterEl.addEventListener('change', (e) => {
+            const selectedCat = e.target.value;
+            const newCatSelect = document.getElementById('newUnitCategory');
+            if (newCatSelect && selectedCat !== '全部') {
+                newCatSelect.value = selectedCat;
+            }
             renderUnitSetupTables();
-        } catch (err) {
-            alert("❌ 新增類別失敗：" + err.message);
-        }
-    });
+        });
+    }
 
-    document.getElementById('addUnitBtn')?.addEventListener('click', async () => {
-        const unit_name = (document.getElementById('newUnitName')?.value || '').trim();
-        const unit_category = document.getElementById('newUnitCategory')?.value || '藥學部';
-        if (!unit_name) { alert("請輸入單位名稱"); return; }
-        const maxSort = allTransferUnitsCache.reduce((max, u) => Math.max(max, parseInt(u.sort_order || 0, 10)), 0);
-        try {
-            await API.post("saveTransferUnit", {
-                unit_name,
-                unit_category,
-                sort_order: maxSort + 1,
-                status: "啟用"
-            });
-            document.getElementById('newUnitName').value = '';
-            await refreshTransferUnitsAll();
-        } catch (err) {
-            alert("❌ 新增單位失敗：" + err.message);
-        }
-    });
+    const addCatBtn = document.getElementById('addCategoryBtn');
+    if (addCatBtn && addCatBtn.dataset.bound !== '1') {
+        addCatBtn.dataset.bound = '1';
+        addCatBtn.addEventListener('click', async () => {
+            const catInput = document.getElementById('newCategoryName');
+            const catName = (catInput?.value || '').trim();
+            if (!catName) {
+                await Swal.fire('提醒', '請輸入類別名稱', 'warning');
+                return;
+            }
+            const maxSort = allCategoriesCache.reduce((m, c) => Math.max(m, parseInt(c.sort_order || 0, 10)), 0);
+            try {
+                await API.post("saveUnitCategory", {
+                    category_name: catName,
+                    sort_order: maxSort + 1,
+                    status: "啟用"
+                });
+                if (catInput) catInput.value = '';
+                await refreshCategoriesAndSelects();
+                renderUnitSetupTables();
+                await Swal.fire({ icon: 'success', title: '已新增類別', timer: 1200, showConfirmButton: false });
+            } catch (err) {
+                await Swal.fire('新增類別失敗', err.message, 'error');
+            }
+        });
+    }
 
-    document.getElementById('saveUnitOrderBtn')?.addEventListener('click', async () => {
-        const rows = Array.from(document.querySelectorAll('#unitActiveGroupsContainer tr[data-unit-id]'));
-        const items = rows.map((tr, idx) => ({
-            id: parseInt(tr.dataset.unitId, 10),
-            sort_order: idx + 1
-        }));
-        try {
-            await API.post("reorderTransferUnits", { items });
-            alert("✅ 單位排序已儲存！");
-            await refreshTransferUnitsAll();
-        } catch (err) {
-            alert("❌ 儲存排序失敗：" + err.message);
-        }
-    });
+    const addUnitBtn = document.getElementById('addUnitBtn');
+    if (addUnitBtn && addUnitBtn.dataset.bound !== '1') {
+        addUnitBtn.dataset.bound = '1';
+        addUnitBtn.addEventListener('click', async () => {
+            const nameInput = document.getElementById('newUnitName');
+            const unit_name = (nameInput?.value || '').trim();
+            const unit_category = document.getElementById('newUnitCategory')?.value || '藥學部';
+            if (!unit_name) {
+                await Swal.fire('提醒', '請輸入單位名稱', 'warning');
+                return;
+            }
+            const maxSort = allTransferUnitsCache.reduce((max, u) => Math.max(max, parseInt(u.sort_order || 0, 10)), 0);
+            try {
+                await API.post("saveTransferUnit", {
+                    unit_name,
+                    unit_category,
+                    sort_order: maxSort + 1,
+                    status: "啟用"
+                });
+                if (nameInput) nameInput.value = '';
+                await refreshTransferUnitsAll();
+                await Swal.fire({ icon: 'success', title: '已新增單位', timer: 1200, showConfirmButton: false });
+            } catch (err) {
+                await Swal.fire('新增單位失敗', err.message, 'error');
+            }
+        });
+    }
+
+    const saveOrderBtn = document.getElementById('saveUnitOrderBtn');
+    if (saveOrderBtn && saveOrderBtn.dataset.bound !== '1') {
+        saveOrderBtn.dataset.bound = '1';
+        saveOrderBtn.addEventListener('click', async () => {
+            const rows = Array.from(document.querySelectorAll('#unitActiveGroupsContainer tr[data-unit-id]'));
+            const items = rows.map((tr, idx) => ({
+                id: parseInt(tr.dataset.unitId, 10),
+                sort_order: idx + 1
+            }));
+            if (!items.length) {
+                await Swal.fire('提醒', '目前沒有可儲存排序的啟用單位', 'info');
+                return;
+            }
+            try {
+                await API.post("reorderTransferUnits", { items });
+                await refreshTransferUnitsAll();
+                await Swal.fire({ icon: 'success', title: '單位排序已儲存', timer: 1200, showConfirmButton: false });
+            } catch (err) {
+                await Swal.fire('儲存排序失敗', err.message, 'error');
+            }
+        });
+    }
 }
 
 async function refreshCategoriesAndSelects() {
@@ -167,8 +197,9 @@ window.editUnitCategory = async function(id) {
         });
         await refreshCategoriesAndSelects();
         await refreshTransferUnitsAll();
+        await Swal.fire({ icon: 'success', title: '已更新類別名稱', timer: 1200, showConfirmButton: false });
     } catch (err) {
-        alert("❌ 修改類別失敗：" + err.message);
+        await Swal.fire('修改類別失敗', err.message, 'error');
     }
 };
 
@@ -185,7 +216,7 @@ window.toggleUnitCategoryStatus = async function(id, nextStatus) {
         await refreshCategoriesAndSelects();
         renderUnitSetupTables();
     } catch (err) {
-        alert("❌ 狀態更新失敗：" + err.message);
+        await Swal.fire('狀態更新失敗', err.message, 'error');
     }
 };
 
@@ -308,9 +339,11 @@ function bindDragAndDropRows(tbody) {
         row.addEventListener('dragover', (e) => {
             e.preventDefault();
             if (!draggedUnitRow || draggedUnitRow === row) return;
+            const targetTbody = row.parentElement;
+            if (!targetTbody) return;
             const rect = row.getBoundingClientRect();
             const next = (e.clientY - rect.top) / (rect.bottom - rect.top) > 0.5;
-            tbody.insertBefore(draggedUnitRow, next ? row.nextSibling : row);
+            targetTbody.insertBefore(draggedUnitRow, next ? row.nextSibling : row);
         });
     });
 }
@@ -360,8 +393,9 @@ window.editTransferUnit = async function(id) {
             status: unit.status
         });
         await refreshTransferUnitsAll();
+        await Swal.fire({ icon: 'success', title: '已更新單位', timer: 1200, showConfirmButton: false });
     } catch (err) {
-        alert("❌ 更新失敗：" + err.message);
+        await Swal.fire('更新失敗', err.message, 'error');
     }
 };
 
@@ -379,6 +413,6 @@ window.toggleTransferUnitStatus = async function(id, nextStatus) {
         });
         await refreshTransferUnitsAll();
     } catch (err) {
-        alert("❌ 狀態更新失敗：" + err.message);
+        await Swal.fire('狀態更新失敗', err.message, 'error');
     }
 };
