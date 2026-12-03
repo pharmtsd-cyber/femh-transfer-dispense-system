@@ -324,7 +324,12 @@
                     <div class="card academic-card p-3 p-md-4 bg-white">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                             <h5 class="text-danger fw-bold mb-0">🚨 管制藥清單建置</h5>
-                            <small class="text-muted">新增自動設為「可用」與啟用時間；切換「關檔」自動上關檔時間；支援圖片與多條碼</small>
+                            <div class="d-flex align-items-center gap-2">
+                                <small class="text-muted">拖曳 ☰ 把手調整順序，排完請按儲存排序</small>
+                                <button type="button" class="btn btn-sm btn-success fw-bold" id="saveCtrlDrugOrderBtn">
+                                    💾 儲存排序
+                                </button>
+                            </div>
                         </div>
                         <div class="position-relative mb-3">
                             <input type="text" class="form-control" id="ctrlSetupSearch" placeholder="從藥品主檔搜尋批價代碼、藥品代碼或藥名加入管制藥清單..." autocomplete="off">
