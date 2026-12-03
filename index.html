@@ -334,14 +334,64 @@
                     </div>
                 </div>
 
-                <!-- 藥品主檔臨時維護 -->
+                <!-- 藥品主檔維護（臨時新增 + 模糊篩選改名） -->
                 <div id="content-drug-master-add" class="hidden">
-                    <div class="card academic-card p-4 bg-white" style="max-width: 600px;">
-                        <h5 class="fw-bold border-bottom pb-2 mb-3">➕ 藥品主檔臨時新增</h5>
-                        <p class="small text-muted">輸入批價代碼與藥品名稱後，系統將自動生成藥品代碼（前面+P，*轉8，+轉9），預設狀態為 0。</p>
-                        <div class="mb-3"><label class="form-label fw-bold">批價代碼 (price_code)</label><input type="text" class="form-control" id="newPriceCode" placeholder="例如：IRE*D1"></div>
-                        <div class="mb-3"><label class="form-label fw-bold">藥品名稱 (drug_name)</label><input type="text" class="form-control" id="newDrugName" placeholder="輸入完整藥品名稱"></div>
-                        <button class="btn btn-primary fw-bold" id="addDrugMasterBtn">💾 新增至藥品主檔</button>
+                    <div class="row g-3">
+                        <!-- 左側：臨時新增品項 -->
+                        <div class="col-lg-6">
+                            <div class="card academic-card p-3 p-md-4 bg-white h-100">
+                                <h5 class="fw-bold border-bottom pb-2 mb-3">➕ 藥品主檔臨時新增</h5>
+                                <p class="small text-muted">
+                                    輸入批價代碼與藥品名稱後，系統將自動生成藥品代碼（前面+P，<code>*</code> 轉 <code>8</code>，<code>+</code> 轉 <code>9</code>），預設狀態為 <code>0</code>。若批價代碼已存在將警示不建檔。
+                                </p>
+                                <div class="mb-3">
+                                    <label class="form-label fw-bold">批價代碼 (price_code)</label>
+                                    <input type="text" class="form-control" id="newPriceCode" placeholder="例如：IRE*D1" autocomplete="off">
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label fw-bold">藥品名稱 (drug_name)</label>
+                                    <input type="text" class="form-control" id="newDrugName" placeholder="輸入完整藥品名稱" autocomplete="off">
+                                </div>
+                                <button class="btn btn-primary fw-bold" id="addDrugMasterBtn">💾 新增至藥品主檔</button>
+                            </div>
+                        </div>
+
+                        <!-- 右側：模糊篩選編輯現有主檔（僅可改藥品名稱，不可改代碼） -->
+                        <div class="col-lg-6">
+                            <div class="card academic-card p-3 p-md-4 bg-white h-100">
+                                <h5 class="fw-bold border-bottom pb-2 mb-3">✏️ 編輯現有藥品主檔名稱</h5>
+                                <p class="small text-muted">
+                                    使用模糊篩選呼叫現有主檔品項；因換廠更名時，僅可修改<strong>藥品名稱</strong>，<strong>批價代碼與藥品代碼不可更改</strong>。已存檔之歷史調劑/調撥紀錄會保留當時名稱。
+                                </p>
+
+                                <div class="position-relative mb-3">
+                                    <label class="form-label fw-bold small">🔍 模糊篩選藥品（批價代碼 / 藥品代碼 / 藥品名稱）</label>
+                                    <input type="text" class="form-control" id="editDrugMasterSearch" placeholder="輸入關鍵字篩選..." autocomplete="off">
+                                    <div id="edit-drug-master-autocomplete" class="autocomplete-items shadow w-100"></div>
+                                </div>
+
+                                <div id="editDrugMasterForm" class="p-3 bg-light border rounded hidden">
+                                    <div class="row g-2 mb-2">
+                                        <div class="col-sm-6">
+                                            <label class="form-label small fw-bold text-secondary mb-1">批價代碼 (不可更改)</label>
+                                            <input type="text" class="form-control form-control-sm bg-secondary bg-opacity-10 fw-bold" id="editDrugPriceCode" readonly>
+                                        </div>
+                                        <div class="col-sm-6">
+                                            <label class="form-label small fw-bold text-secondary mb-1">藥品代碼 (不可更改)</label>
+                                            <input type="text" class="form-control form-control-sm bg-secondary bg-opacity-10 fw-bold" id="editDrugInvCode" readonly>
+                                        </div>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label small fw-bold text-primary mb-1">藥品名稱 (可修改)</label>
+                                        <input type="text" class="form-control" id="editDrugNameInput" placeholder="輸入新的藥品名稱" autocomplete="off">
+                                    </div>
+                                    <div class="d-flex justify-content-end gap-2">
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" id="cancelEditDrugMasterBtn">取消</button>
+                                        <button type="button" class="btn btn-sm btn-success fw-bold" id="saveEditDrugMasterBtn">💾 儲存名稱修改</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
