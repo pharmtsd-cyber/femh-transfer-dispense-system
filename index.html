@@ -348,14 +348,86 @@
                 <!-- 調撥單位維護 -->
                 <div id="content-unit-setup" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
-                        <h5 class="fw-bold border-bottom pb-2 mb-3">🏥 調撥單位清單維護</h5>
-                        <div class="row g-2 mb-3">
-                            <div class="col-md-3"><select class="form-select" id="newUnitCategory"><option value="藥學部">藥學部</option><option value="護理部">護理部</option><option value="其他單位">其他單位</option></select></div>
-                            <div class="col-md-4"><input type="text" class="form-control" id="newUnitName" placeholder="單位名稱 (如：7A病房)"></div>
-                            <div class="col-md-2"><input type="number" class="form-control" id="newUnitSort" placeholder="排序" value="10"></div>
-                            <div class="col-md-3"><button class="btn btn-primary w-100" id="addUnitBtn">➕ 新增單位</button></div>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                            <h5 class="fw-bold mb-0">🏥 調撥單位清單維護</h5>
+                            <div class="d-flex align-items-center gap-2">
+                                <label class="small fw-bold text-secondary mb-0">單位類別篩選：</label>
+                                <select class="form-select form-select-sm border-theme fw-bold" id="unitFilterCategory" style="width: 150px;">
+                                    <option value="全部">全部類別</option>
+                                    <option value="藥學部">藥學部</option>
+                                    <option value="護理部">護理部</option>
+                                    <option value="其他單位">其他單位</option>
+                                </select>
+                            </div>
                         </div>
-                        <div class="table-responsive"><table class="table table-bordered table-sm text-center"><thead class="table-light"><tr><th>分類別</th><th>單位名稱</th><th>排序</th><th>狀態</th></tr></thead><tbody id="unitSetupTableBody"></tbody></table></div>
+
+                        <!-- 新增單位表單（不再填寫排序數字） -->
+                        <div class="row g-2 mb-4 p-3 bg-light border rounded align-items-end">
+                            <div class="col-md-3">
+                                <label class="form-label small fw-bold mb-1">單位類別</label>
+                                <select class="form-select form-select-sm" id="newUnitCategory">
+                                    <option value="藥學部">藥學部</option>
+                                    <option value="護理部">護理部</option>
+                                    <option value="其他單位">其他單位</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-bold mb-1">單位名稱</label>
+                                <input type="text" class="form-control form-control-sm" id="newUnitName" placeholder="輸入單位名稱 (如：7A病房、手術室)">
+                            </div>
+                            <div class="col-md-3">
+                                <button class="btn btn-primary btn-sm w-100 fw-bold" id="addUnitBtn">➕ 新增單位</button>
+                            </div>
+                        </div>
+
+                        <!-- 上方段落：停用清單 -->
+                        <div class="mb-4">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <h6 class="fw-bold text-secondary mb-0">🚫 停用單位清單（僅留檔，不參與調撥選單）</h6>
+                                <span class="badge bg-secondary" id="inactiveUnitCount">0 筆</span>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table table-bordered table-sm text-center align-middle mb-0">
+                                    <thead class="table-secondary">
+                                        <tr>
+                                            <th style="width: 15%;">類別</th>
+                                            <th>單位名稱</th>
+                                            <th style="width: 15%;">狀態</th>
+                                            <th style="width: 22%;">操作（可編輯／啟用）</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="unitInactiveTableBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- 下方段落：啟用清單（支援拖拉排序 + 存檔） -->
+                        <div>
+                            <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+                                <div>
+                                    <h6 class="fw-bold text-success mb-0">✅ 啟用單位清單（拖拉列即可調整順序，排完請按存檔）</h6>
+                                    <small class="text-muted">提示：拖曳左側 ☰ 把手上下移動，完成後點擊右側「儲存排序」。</small>
+                                </div>
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="badge bg-success" id="activeUnitCount">0 筆</span>
+                                    <button class="btn btn-success btn-sm fw-bold shadow-sm" id="saveUnitOrderBtn">💾 儲存排序</button>
+                                </div>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
+                                    <thead class="table-theme">
+                                        <tr>
+                                            <th style="width: 8%;">拖拉</th>
+                                            <th style="width: 15%;">類別</th>
+                                            <th>單位名稱</th>
+                                            <th style="width: 14%;">狀態</th>
+                                            <th style="width: 22%;">操作（可編輯／停用）</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="unitActiveTableBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
