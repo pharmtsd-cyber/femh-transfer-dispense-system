@@ -5,6 +5,7 @@ window.initExtraModules = function() {
     bindExportEvents();
     renderCtrlListSetupTable();
     window.initUnitSetupModule?.();
+    window.initDrugMasterModule?.();
 };
 
 // 1. 藥品主檔臨時維護
