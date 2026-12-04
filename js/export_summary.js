@@ -1,6 +1,7 @@
 // js/export_summary.js
 let rawExportTransactions = [];
 let filteredExportTransactions = [];
+let currentExportSummaryList = [];
 let hasInitializedExportFlowSelection = false;
 
 window.initExportSummaryModule = function() {
@@ -151,10 +152,12 @@ function renderExportFlowCheckboxes(rows) {
     });
 }
 
-// 依藥品代碼 (inv_code) 分類分段，每段內依流向排序，數量為單位視角正負整數
+// 分兩段 CSV：上段「依藥品代碼 (inv_code) 統計總量」、下段「明細清單」（數量依登入單位視角正負號）
 function printUnitPerspectiveCsv() {
-    const rows = filteredExportTransactions || [];
-    if (!rows.length) {
+    const detailRows = filteredExportTransactions || [];
+    const summaryRows = currentExportSummaryList || [];
+
+    if (!detailRows.length && !summaryRows.length) {
         Swal.fire('提醒', '目前篩選條件下無資料可列印 CSV', 'info');
         return;
     }
@@ -164,74 +167,64 @@ function printUnitPerspectiveCsv() {
         return `"${s.replace(/"/g, '""')}"`;
     };
 
-    const byDrug = new Map();
-    rows.forEach(r => {
-        const inv = r.inv_code || 'UNKNOWN';
-        if (!byDrug.has(inv)) {
-            byDrug.set(inv, {
-                inv_code: r.inv_code,
-                price_code: r.price_code || '',
-                drug_name: r.drug_name || '',
-                items: []
-            });
-        }
-        byDrug.get(inv).items.push(r);
+    const lines = [];
+
+    // 第一段：依藥品代碼 (inv_code) 統計總量
+    lines.push(["【依藥品代碼 (inv_code) 統計總量】"].map(escapeCell).join(","));
+    lines.push(["藥品代碼", "批價代碼", "藥品名稱", "筆數", "總數量(單位視角)"].map(escapeCell).join(","));
+    summaryRows.forEach(s => {
+        lines.push([
+            s.inv_code,
+            s.price_code || "",
+            s.drug_name || "",
+            s.tx_count,
+            s.total_qty
+        ].map(escapeCell).join(","));
     });
 
-    const sortedDrugs = Array.from(byDrug.values()).sort((a, b) =>
-        String(a.inv_code).localeCompare(String(b.inv_code))
-    );
-
-    const lines = [];
-    const myUnit = getCurrentUserUnitName();
-    lines.push([`調撥明細（視角單位：${myUnit || '全部'}）`].map(escapeCell).join(","));
     lines.push("");
 
-    sortedDrugs.forEach(drugGroup => {
-        lines.push(
-            [`【藥品代碼：${drugGroup.inv_code}｜批價代碼：${drugGroup.price_code}｜${drugGroup.drug_name}】`]
-                .map(escapeCell)
-                .join(",")
-        );
-        lines.push([
-            "流向", "時間", "撥出單位", "撥入單位", "藥品代碼", "批價代碼",
-            "藥品名稱", "數量(單位視角)", "管制藥", "操作藥師",
-            "紀錄狀態", "SAP狀態", "SAP原因", "作廢原因", "備註"
-        ].map(escapeCell).join(","));
+    // 第二段：明細清單（依流向排序，數量依登入單位視角正負號）
+    lines.push(["【明細清單】"].map(escapeCell).join(","));
+    lines.push([
+        "時間", "撥出單位", "撥入單位", "流向", "管制藥",
+        "工作站", "作業項目", "藥品代碼", "批價代碼", "藥品名稱",
+        "數量(單位視角)", "操作藥師", "紀錄狀態", "SAP狀態", "SAP原因", "作廢原因", "備註"
+    ].map(escapeCell).join(","));
 
-        const sortedItems = [...drugGroup.items].sort((a, b) => {
-            const flowA = `${a.out_dept || ''} -> ${a.in_dept || ''}`;
-            const flowB = `${b.out_dept || ''} -> ${b.in_dept || ''}`;
-            const cmp = flowA.localeCompare(flowB);
-            if (cmp !== 0) return cmp;
-            return String(a.created_at || '').localeCompare(String(b.created_at || ''));
-        });
-
-        sortedItems.forEach(item => {
-            const flowStr = `${item.out_dept || '-'} -> ${item.in_dept || '-'}`;
-            const signedQty = item.record_status === '已作廢' ? 0 : getSignedQtyForUnit(item);
-            lines.push([
-                flowStr,
-                item.created_at || "",
-                item.out_dept || "",
-                item.in_dept || "",
-                item.inv_code || "",
-                item.price_code || "",
-                item.drug_name || "",
-                signedQty,
-                item.is_ctrl ? "是" : "否",
-                item.operator_name || "",
-                item.record_status || "",
-                item.sap_status || "待處理",
-                item.sap_reason || "",
-                item.void_reason || "",
-                item.remark || ""
-            ].map(escapeCell).join(","));
-        });
-
-        lines.push("");
+    const sortedDetails = [...detailRows].sort((a, b) => {
+        const flowA = `${a.out_dept || ''} -> ${a.in_dept || ''}`;
+        const flowB = `${b.out_dept || ''} -> ${b.in_dept || ''}`;
+        const cmp = flowA.localeCompare(flowB);
+        if (cmp !== 0) return cmp;
+        return String(a.inv_code || '').localeCompare(String(b.inv_code || ''));
     });
 
+    sortedDetails.forEach(r => {
+        const flowStr = `${r.out_dept || '-'} -> ${r.in_dept || '-'}`;
+        const signedQty = r.record_status === '已作廢' ? 0 : getSignedQtyForUnit(r);
+        lines.push([
+            r.created_at || "",
+            r.out_dept || "",
+            r.in_dept || "",
+            flowStr,
+            r.is_ctrl ? "是" : "否",
+            r.station || "",
+            r.action_type || "",
+            r.inv_code || "",
+            r.price_code || "",
+            r.drug_name || "",
+            signedQty,
+            r.operator_name || "",
+            r.record_status || "",
+            r.sap_status || "待處理",
+            r.sap_reason || "",
+            r.void_reason || "",
+            r.remark || ""
+        ].map(escapeCell).join(","));
+    });
+
+    const myUnit = getCurrentUserUnitName();
     const bom = "\uFEFF";
     const blob = new Blob([bom + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
@@ -300,18 +293,6 @@ function bindExportSummaryEvents() {
         kwEl.addEventListener('input', applyExportFiltersAndRender);
     }
 
-    const selAllBtn = document.getElementById('expSelectAllBtn');
-    if (selAllBtn && selAllBtn.dataset.bound !== '1') {
-        selAllBtn.dataset.bound = '1';
-        selAllBtn.addEventListener('click', () => toggleAllExportVoidCheckboxes(true));
-    }
-
-    const deselAllBtn = document.getElementById('expDeselectAllBtn');
-    if (deselAllBtn && deselAllBtn.dataset.bound !== '1') {
-        deselAllBtn.dataset.bound = '1';
-        deselAllBtn.addEventListener('click', () => toggleAllExportVoidCheckboxes(false));
-    }
-
     const batchVoidBtn = document.getElementById('expBatchVoidBtn');
     if (batchVoidBtn && batchVoidBtn.dataset.bound !== '1') {
         batchVoidBtn.dataset.bound = '1';
@@ -369,7 +350,31 @@ function applyExportFiltersAndRender() {
     const totalBadge = document.getElementById('expPageTotalBadge');
     if (totalBadge) totalBadge.innerText = `共 ${filteredExportTransactions.length} 筆`;
 
+    rebuildExportSummaryList();
     renderExportGroupedView();
+}
+
+function rebuildExportSummaryList() {
+    const sumMap = new Map();
+    filteredExportTransactions.filter(r => r.record_status !== '已作廢').forEach(r => {
+        const key = r.inv_code || 'UNKNOWN';
+        if (!sumMap.has(key)) {
+            sumMap.set(key, {
+                inv_code: r.inv_code,
+                price_code: r.price_code,
+                drug_name: r.drug_name,
+                tx_count: 0,
+                total_qty: 0
+            });
+        }
+        const s = sumMap.get(key);
+        s.tx_count += 1;
+        s.total_qty += getSignedQtyForUnit(r);
+    });
+
+    currentExportSummaryList = Array.from(sumMap.values()).sort((a, b) =>
+        String(a.inv_code).localeCompare(String(b.inv_code))
+    );
 }
 
 function renderExportGroupedView() {
@@ -502,10 +507,6 @@ function renderExportGroupedView() {
                         <span class="badge bg-primary">${itemCount} 項</span>
                         <span class="badge bg-light text-dark border">${txTotalCount} 筆明細</span>
                     </div>
-                    <div class="d-flex gap-2 align-items-center">
-                        <button type="button" class="btn btn-sm btn-outline-danger py-0" onclick="toggleExpFlowCheckboxes('expFlowCard_${groupIdx}', true)">全選可作廢</button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary py-0" onclick="toggleExpFlowCheckboxes('expFlowCard_${groupIdx}', false)">全取</button>
-                    </div>
                 </div>
                 <div class="table-responsive" id="expFlowCard_${groupIdx}">
                     <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
@@ -542,22 +543,6 @@ window.onExpGroupCheckboxChange = function(groupCb) {
     });
     updateExportSelectedCount();
 };
-
-window.toggleExpFlowCheckboxes = function(flowCardId, checked) {
-    const card = document.getElementById(flowCardId);
-    if (!card) return;
-    card.querySelectorAll('.exp-group-checkbox, .exp-tx-checkbox').forEach(cb => {
-        cb.checked = checked;
-    });
-    updateExportSelectedCount();
-};
-
-function toggleAllExportVoidCheckboxes(checked) {
-    document.querySelectorAll('#expGroupedContainer .exp-group-checkbox, #expGroupedContainer .exp-tx-checkbox').forEach(cb => {
-        cb.checked = checked;
-    });
-    updateExportSelectedCount();
-}
 
 window.updateExportSelectedCount = function() {
     const count = document.querySelectorAll('#expGroupedContainer .exp-tx-checkbox:checked').length;
