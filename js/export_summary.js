@@ -80,7 +80,7 @@ function renderExportFlowCheckboxes(rows) {
     const prevChecked = getCheckedFlowSet();
     const flows = Array.from(new Set(
         rows
-            .filter(r => r.record_category === '調撥' && (r.out_dept || r.in_dept))
+            .filter(r => r.out_dept || r.in_dept)
             .map(r => `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`)
     )).sort();
 
@@ -133,13 +133,12 @@ function downloadSummaryAndDetailCsv() {
 
     // 區塊一：依藥品代碼 (inv_code) 統計總量
     lines.push(["【依藥品代碼 (inv_code) 統計總量】"].map(escapeCell).join(","));
-    lines.push(["藥品代碼", "批價代碼", "藥品名稱", "類別", "筆數", "總數量"].map(escapeCell).join(","));
+    lines.push(["藥品代碼", "批價代碼", "藥品名稱", "筆數", "總數量"].map(escapeCell).join(","));
     summaryRows.forEach(s => {
         lines.push([
             s.inv_code,
             s.price_code || "",
             s.drug_name || "",
-            s.record_category || "",
             s.tx_count,
             s.total_qty
         ].map(escapeCell).join(","));
@@ -151,16 +150,15 @@ function downloadSummaryAndDetailCsv() {
     // 區塊二：明細清單
     lines.push(["【明細清單】"].map(escapeCell).join(","));
     lines.push([
-        "時間", "類別", "撥出單位", "撥入單位", "流向", "管制藥",
+        "時間", "撥出單位", "撥入單位", "流向", "管制藥",
         "工作站", "作業項目", "藥品代碼", "批價代碼", "藥品名稱",
         "數量", "操作藥師", "紀錄狀態", "SAP狀態", "SAP原因", "備註"
     ].map(escapeCell).join(","));
 
     detailRows.forEach(r => {
-        const flow = r.record_category === '調撥' ? `${r.out_dept || '-'} -> ${r.in_dept || '-'}` : "";
+        const flow = `${r.out_dept || '-'} -> ${r.in_dept || '-'}`;
         lines.push([
             r.created_at,
-            r.record_category,
             r.out_dept || "",
             r.in_dept || "",
             flow,
@@ -183,7 +181,7 @@ function downloadSummaryAndDetailCsv() {
     const blob = new Blob([bom + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `藥品統計總量與明細_${getTaipeiTodayStr()}.csv`;
+    link.download = `調撥明細與統計_${getTaipeiTodayStr()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -233,7 +231,7 @@ function bindExportSummaryEvents() {
         searchBtn.addEventListener('click', fetchAndRenderExportSummary);
     }
 
-    ['expCategory', 'expIsCtrl', 'expSapStatus'].forEach(id => {
+    ['expIsCtrl', 'expSapStatus'].forEach(id => {
         const el = document.getElementById(id);
         if (el && el.dataset.bound !== '1') {
             el.dataset.bound = '1';
@@ -259,7 +257,7 @@ async function fetchAndRenderExportSummary() {
     const endDate = document.getElementById('expEndDate')?.value || '';
 
     try {
-        const rows = await API.get("getTransactions", { startDate, endDate, category: "全部", isCtrl: "全部" });
+        const rows = await API.get("getTransactions", { startDate, endDate, category: "調撥", isCtrl: "全部" });
         rawExportTransactions = Array.isArray(rows) ? rows : [];
         renderExportFlowCheckboxes(rawExportTransactions);
         applyExportFiltersAndRender();
@@ -269,17 +267,15 @@ async function fetchAndRenderExportSummary() {
 }
 
 function applyExportFiltersAndRender() {
-    const category = document.getElementById('expCategory')?.value || '全部';
     const keyword = (document.getElementById('expDrugKeyword')?.value || '').trim().toUpperCase();
     const isCtrl = document.getElementById('expIsCtrl')?.value || '全部';
     const sapStatus = document.getElementById('expSapStatus')?.value || '全部';
     const checkedFlows = getCheckedFlowSet();
 
     filteredExportTransactions = rawExportTransactions.filter(r => {
-        if (category !== '全部' && r.record_category !== category) return false;
         if (isCtrl !== '全部' && String(r.is_ctrl ? 1 : 0) !== isCtrl) return false;
 
-        if (r.record_category === '調撥' && checkedFlows) {
+        if (checkedFlows) {
             const rowFlow = `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`;
             if (!checkedFlows.has(rowFlow)) return false;
         }
@@ -327,29 +323,27 @@ function renderExportSummaryAndDetailTables() {
         return `
             <tr class="${isVoid ? 'table-secondary text-muted' : ''}">
                 <td class="font-monospace">${API.escapeHtml(r.created_at)}</td>
-                <td>${API.escapeHtml(r.record_category)}</td>
-                <td>${r.record_category === '調撥' ? `${API.escapeHtml(r.out_dept || '-')} ➔ ${API.escapeHtml(r.in_dept || '-')}` : '-'}</td>
+                <td>${API.escapeHtml(r.out_dept || '-')} ➔ ${API.escapeHtml(r.in_dept || '-')}</td>
                 <td>${r.is_ctrl ? '<span class="badge bg-danger">管制藥</span>' : '<span class="badge bg-secondary">非管制</span>'}</td>
                 <td class="fw-bold font-monospace">${API.escapeHtml(r.inv_code)}</td>
                 <td class="font-monospace">${API.escapeHtml(r.price_code || '-')}</td>
                 <td class="text-start">${API.escapeHtml(r.drug_name)}</td>
                 <td class="fw-bold">${r.quantity}</td>
                 <td>${API.escapeHtml(r.operator_name)}</td>
-                <td>${r.record_category === '調撥' ? getExportSapBadgeHtml(r.sap_status, r.sap_reason) : '-'}</td>
+                <td>${getExportSapBadgeHtml(r.sap_status, r.sap_reason)}</td>
                 <td>${statusActionHtml}</td>
             </tr>
         `;
-    }).join('') || '<tr><td colspan="11" class="text-muted py-3">查無資料</td></tr>';
+    }).join('') || '<tr><td colspan="10" class="text-muted py-3">查無資料</td></tr>';
 
     const sumMap = new Map();
     filteredExportTransactions.filter(r => r.record_status === '正常').forEach(r => {
-        const key = `${r.inv_code}__${r.record_category}`;
+        const key = r.inv_code;
         if (!sumMap.has(key)) {
             sumMap.set(key, {
                 inv_code: r.inv_code,
                 price_code: r.price_code,
                 drug_name: r.drug_name,
-                record_category: r.record_category,
                 tx_count: 0,
                 total_qty: 0
             });
@@ -367,11 +361,10 @@ function renderExportSummaryAndDetailTables() {
             <td class="fw-bold font-monospace">${API.escapeHtml(s.inv_code)}</td>
             <td class="font-monospace">${API.escapeHtml(s.price_code || '-')}</td>
             <td class="text-start">${API.escapeHtml(s.drug_name)}</td>
-            <td>${API.escapeHtml(s.record_category)}</td>
             <td>${s.tx_count}</td>
             <td class="fw-bold text-primary">${s.total_qty}</td>
         </tr>
-    `).join('') || '<tr><td colspan="6" class="text-muted py-3">無統計資料</td></tr>';
+    `).join('') || '<tr><td colspan="5" class="text-muted py-3">無統計資料</td></tr>';
 }
 
 window.voidExportDetailRow = async function(txId) {
