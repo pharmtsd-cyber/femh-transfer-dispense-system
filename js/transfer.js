@@ -229,3 +229,35 @@ window.voidRecentTransferRecord = async function(txId) {
         await Swal.fire('作廢失敗', err.message, 'error');
     }
 };
+
+function initTransferOperator() {
+    // 自動相容常見的操作藥師欄位 ID
+    const opEl = document.getElementById('transOperator')
+        || document.getElementById('operatorSelect')
+        || document.getElementById('transOperatorSelect');
+    if (!opEl) return;
+
+    if (opEl.tagName === 'SELECT') {
+        const users = window.realUserDB || [];
+        opEl.innerHTML = users.map(u =>
+            `<option value="${API.escapeHtml(u.empId)}">${API.escapeHtml(u.name)} (${API.escapeHtml(u.empId)})</option>`
+        ).join('');
+    }
+
+    window.applyTransWorkModeChange();
+}
+
+window.applyTransWorkModeChange = function() {
+    const opEl = document.getElementById('transOperator')
+        || document.getElementById('operatorSelect')
+        || document.getElementById('transOperatorSelect');
+    if (!opEl) return;
+
+    const myId = window.currentUser?.empId || '';
+    if (window.workMode === 'public') {
+        opEl.disabled = false;
+    } else {
+        if (myId) opEl.value = myId;
+        opEl.disabled = true;
+    }
+};
