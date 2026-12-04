@@ -476,12 +476,11 @@
                         <!-- 批次作廢操作列 -->
                         <div class="d-flex flex-wrap justify-content-between align-items-center p-2 mb-3 bg-white border border-danger rounded gap-2">
                             <div class="d-flex align-items-center gap-2">
-                                <button type="button" class="btn btn-sm btn-outline-dark" id="expSelectAllBtn">☑️ 全選</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" id="expDeselectAllBtn">⬜ 全取</button>
                                 <span class="small fw-bold text-danger" id="expSelectedCountLabel">已選 0 筆明細</span>
                             </div>
                             <div class="d-flex flex-wrap align-items-center gap-2">
-                                <input type="text" class="form-control form-control-sm" id="expBatchVoidReasonInput" value="輸入錯誤" placeholder="作廢理由（可修改，預設輸入錯誤）" style="width: 240px;">
+                                <label for="expBatchVoidReasonInput" class="small fw-bold text-dark mb-0">作廢理由：</label>
+                                <input type="text" class="form-control form-control-sm" id="expBatchVoidReasonInput" value="輸入錯誤" placeholder="輸入作廢理由（預設輸入錯誤）" style="width: 220px;">
                                 <button type="button" class="btn btn-sm btn-danger fw-bold" id="expBatchVoidBtn">🗑️ 批次作廢</button>
                             </div>
                         </div>
