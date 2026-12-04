@@ -409,7 +409,13 @@ window.openSingleSapEditModal = async function(txId, currentStatus, currentReaso
 function renderExportDetailView() {
     const detailBody = document.getElementById('expDetailBody');
     const summaryBody = document.getElementById('expSummaryBody');
+    const summaryBadge = document.getElementById('expSummaryCountBadge');
+    const detailBadge = document.getElementById('expDetailCountBadge');
     if (!detailBody || !summaryBody) return;
+
+    if (detailBadge) {
+        detailBadge.innerText = `${filteredExportTransactions.length} 項`;
+    }
 
     detailBody.innerHTML = filteredExportTransactions.map(r => `
         <tr class="${r.record_status === '已作廢' ? 'table-secondary text-muted' : ''}">
@@ -438,7 +444,12 @@ function renderExportDetailView() {
         s.total_qty += Number(r.quantity || 0);
     });
 
-    summaryBody.innerHTML = Array.from(sumMap.values()).map(s => `
+    const summaryList = Array.from(sumMap.values());
+    if (summaryBadge) {
+        summaryBadge.innerText = `${summaryList.length} 項`;
+    }
+
+    summaryBody.innerHTML = summaryList.map(s => `
         <tr>
             <td class="fw-bold">${API.escapeHtml(s.inv_code)}</td>
             <td>${API.escapeHtml(s.price_code)}</td>
