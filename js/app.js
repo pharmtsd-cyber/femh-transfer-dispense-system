@@ -9,6 +9,7 @@ window.transferUnitsDB = [];
 window.currentUser = {};
 window.workMode = 'personal';
 window.ctrlSystemStatus = 'LOCKED_PRE';
+
 let isLoggingIn = false;
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -26,11 +27,21 @@ function focusEmpIdInput() {
     }, 30);
 }
 
+function resetLoginInputsAndFocus() {
+    const empIdInput = document.getElementById('empIdInput');
+    const pwdInput = document.getElementById('pwdInput');
+    if (empIdInput) empIdInput.value = '';
+    if (pwdInput) pwdInput.value = '';
+    focusEmpIdInput();
+}
+
 function bindBaseUIEvents() {
     const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
     const sidebarMenu = document.getElementById('sidebarMenu');
     if (sidebarToggleBtn && sidebarMenu) {
-        sidebarToggleBtn.addEventListener('click', () => sidebarMenu.classList.toggle('sidebar-collapsed'));
+        sidebarToggleBtn.addEventListener('click', () => {
+            sidebarMenu.classList.toggle('sidebar-collapsed');
+        });
     }
 
     const stationSelect = document.getElementById('stationSelect');
@@ -47,7 +58,10 @@ function bindBaseUIEvents() {
         modeSwitch.addEventListener('change', (e) => {
             window.workMode = e.target.checked ? 'public' : 'personal';
             document.body.classList.toggle('mode-public', e.target.checked);
-            document.getElementById('workModeLabel').innerText = e.target.checked ? '🌍 公用機台模式' : '🔒 個人鎖定模式';
+            const modeLabel = document.getElementById('workModeLabel');
+            if (modeLabel) {
+                modeLabel.innerText = e.target.checked ? '🌍 公用機台模式' : '🔒 個人鎖定模式';
+            }
             window.applyTransWorkModeChange?.();
             window.applyCtrlWorkModeChange?.();
             window.applyCtrlRetWorkModeChange?.();
@@ -101,7 +115,10 @@ function applyTheme(station) {
 
 async function fetchSystemData() {
     const loginBtn = document.getElementById('loginBtn');
-    if (loginBtn) { loginBtn.disabled = true; loginBtn.innerText = "載入系統主檔中..."; }
+    if (loginBtn) {
+        loginBtn.disabled = true;
+        loginBtn.innerText = "載入系統主檔中...";
+    }
 
     try {
         const [users, drugs, ctrlDrugs, sysParams, units] = await Promise.all([
@@ -131,7 +148,10 @@ async function fetchSystemData() {
 
         populateStationAndTransferSelects();
 
-        if (loginBtn) { loginBtn.disabled = false; loginBtn.innerText = "登入驗證"; }
+        if (loginBtn) {
+            loginBtn.disabled = false;
+            loginBtn.innerText = "登入驗證";
+        }
     } catch (err) {
         alert("系統資料載入失敗：" + err.message);
         if (loginBtn) loginBtn.innerText = "載入失敗";
@@ -189,14 +209,6 @@ window.populateStationAndTransferSelects = function() {
     window.applyTransferDefaultDepts?.();
 };
 
-function resetLoginInputsAndFocus() {
-    const empIdInput = document.getElementById('empIdInput');
-    const pwdInput = document.getElementById('pwdInput');
-    if (empIdInput) empIdInput.value = '';
-    if (pwdInput) pwdInput.value = '';
-    focusEmpIdInput();
-}
-
 async function handleLogin() {
     if (isLoggingIn) return;
 
@@ -228,6 +240,8 @@ async function handleLogin() {
         const isAdmin = user.is_admin === '是';
         const isDrugMgmt = (user.department || '').includes('藥品管理組');
         const isSpecial = (user.mgmt_role === '單位主管' || isAdmin);
+        const canManageSap = isAdmin || isDrugMgmt;
+
         window.currentUser = {
             empId: user.user_id,
             name: user.name,
@@ -236,13 +250,18 @@ async function handleLogin() {
             isSpecial,
             isAdmin,
             isDrugMgmt,
-            canManageSap: isAdmin || isDrugMgmt
+            canManageSap
         };
 
         document.getElementById('userNameDisplay').innerText = window.currentUser.name;
         document.getElementById('userDeptDisplay').innerText = window.currentUser.dept;
         document.getElementById('userRoleBadge').innerText = isSpecial ? "管理員" : "藥師";
         document.getElementById('userStationBadge').innerText = `📍 ${station}`;
+
+        const navSapTab = document.getElementById('navSapSummaryTab');
+        if (navSapTab) {
+            navSapTab.classList.toggle('hidden', !canManageSap);
+        }
 
         document.getElementById('headerUserInfo').classList.remove('hidden');
         document.getElementById('loginSection').classList.add('hidden');
@@ -276,6 +295,10 @@ async function handleLogin() {
 }
 
 window.switchTab = function(tabName) {
+    if (tabName === 'export-summary' && !window.currentUser?.canManageSap) {
+        tabName = 'transfer';
+    }
+
     document.querySelectorAll('#mainTabs .nav-link').forEach(t => t.classList.remove('active'));
     document.querySelector(`#mainTabs .nav-link[data-tab="${tabName}"]`)?.classList.add('active');
 
@@ -299,9 +322,6 @@ window.switchTab = function(tabName) {
     if (tabName === 'ctrl-handover' || tabName === 'ctrl-handover-history') {
         window.fetchHandoverHistoryFromDB?.();
     }
-    if (tabName === 'transfer-history') {
-        window.fetchTransHistoryFromDB?.();
-    }
     if (tabName === 'ctrl-history') {
         window.fetchCtrlHistoryFromDB?.();
     }
@@ -309,3 +329,6 @@ window.switchTab = function(tabName) {
         window.initExportSummaryView?.();
     }
 };
+```[cite: 4, 13]
+
+還有哪個檔案或功能要接著調整嗎？
