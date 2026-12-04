@@ -1,14 +1,34 @@
 // js/export_summary.js
 let rawExportTransactions = [];
 let filteredExportTransactions = [];
+let currentExportSummaryList = [];
+let hasInitializedExportFlowSelection = false;
 
 window.initExportSummaryModule = function() {
+    setExportDatesToToday();
     bindExportSummaryEvents();
 };
 
 window.initExportSummaryView = async function() {
+    const startEl = document.getElementById('expStartDate');
+    const endEl = document.getElementById('expEndDate');
+    if (startEl && endEl && !startEl.value && !endEl.value) {
+        setExportDatesToToday();
+    }
     await fetchAndRenderExportSummary();
 };
+
+function getTaipeiTodayStr() {
+    return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
+}
+
+function setExportDatesToToday() {
+    const today = getTaipeiTodayStr();
+    const startEl = document.getElementById('expStartDate');
+    const endEl = document.getElementById('expEndDate');
+    if (startEl) startEl.value = today;
+    if (endEl) endEl.value = today;
+}
 
 function getExportSapBadgeHtml(status, reason) {
     if (status === '已輸入SAP') {
@@ -20,23 +40,165 @@ function getExportSapBadgeHtml(status, reason) {
     return `<span class="badge bg-secondary">待處理</span>`;
 }
 
-function populateExportFlowOptions(rows) {
-    const select = document.getElementById('expFlowFilter');
-    if (!select) return;
-    const prev = select.value || '全部';
+function isFlowRelatedToCurrentUser(flowStr) {
+    const station = (window.currentUser?.station || '').trim();
+    const dept = (window.currentUser?.dept || '').trim();
+    const keywords = [station, dept].filter(Boolean);
+    if (!keywords.length) return true;
+    return keywords.some(kw => flowStr.includes(kw));
+}
+
+function getCheckedFlowSet() {
+    const checks = Array.from(document.querySelectorAll('#expFlowCheckboxContainer .exp-flow-cb'));
+    if (!checks.length) return null;
+    return new Set(checks.filter(cb => cb.checked).map(cb => cb.value));
+}
+
+function setFlowCheckboxesByMode(mode) {
+    const checks = Array.from(document.querySelectorAll('#expFlowCheckboxContainer .exp-flow-cb'));
+    if (!checks.length) return;
+
+    if (mode === 'all') {
+        checks.forEach(cb => { cb.checked = true; });
+    } else if (mode === 'none') {
+        checks.forEach(cb => { cb.checked = false; });
+    } else {
+        const matched = checks.filter(cb => isFlowRelatedToCurrentUser(cb.value));
+        if (matched.length > 0) {
+            checks.forEach(cb => { cb.checked = isFlowRelatedToCurrentUser(cb.value); });
+        } else {
+            checks.forEach(cb => { cb.checked = true; });
+        }
+    }
+    applyExportFiltersAndRender();
+}
+
+function renderExportFlowCheckboxes(rows) {
+    const container = document.getElementById('expFlowCheckboxContainer');
+    if (!container) return;
+
+    const prevChecked = getCheckedFlowSet();
     const flows = Array.from(new Set(
-        rows.filter(r => r.record_category === '調撥' && (r.out_dept || r.in_dept))
+        rows
+            .filter(r => r.record_category === '調撥' && (r.out_dept || r.in_dept))
             .map(r => `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`)
     )).sort();
 
-    select.innerHTML = '<option value="全部">全部流向</option>' +
-        flows.map(f => `<option value="${API.escapeHtml(f)}">${API.escapeHtml(f)}</option>`).join('');
-    if (Array.from(select.options).some(o => o.value === prev)) {
-        select.value = prev;
+    if (!flows.length) {
+        container.innerHTML = '<span class="text-muted small">目前查詢區間無調撥流向</span>';
+        return;
     }
+
+    container.innerHTML = flows.map((flow, idx) => {
+        const cbId = `expFlowCb_${idx}`;
+        let checked = false;
+        if (!hasInitializedExportFlowSelection) {
+            checked = isFlowRelatedToCurrentUser(flow);
+        } else if (prevChecked) {
+            checked = prevChecked.has(flow);
+        } else {
+            checked = true;
+        }
+
+        return `
+            <div class="form-check form-check-inline m-0">
+                <input class="form-check-input exp-flow-cb" type="checkbox" id="${cbId}" value="${API.escapeHtml(flow)}" ${checked ? 'checked' : ''}>
+                <label class="form-check-label small" for="${cbId}" style="cursor:pointer;">${API.escapeHtml(flow)}</label>
+            </div>
+        `;
+    }).join('');
+
+    hasInitializedExportFlowSelection = true;
+
+    container.querySelectorAll('.exp-flow-cb').forEach(cb => {
+        cb.addEventListener('change', applyExportFiltersAndRender);
+    });
+}
+
+function downloadSummaryAndDetailCsv() {
+    const detailRows = filteredExportTransactions || [];
+    const summaryRows = currentExportSummaryList || [];
+
+    if (!detailRows.length && !summaryRows.length) {
+        Swal.fire('提醒', '目前篩選條件下無資料可匯出', 'info');
+        return;
+    }
+
+    const escapeCell = (val) => {
+        const s = val === null || val === undefined ? "" : String(val);
+        return `"${s.replace(/"/g, '""')}"`;
+    };
+
+    const lines = [];
+
+    // 區塊一：依藥品代碼 (inv_code) 統計總量
+    lines.push(["【依藥品代碼 (inv_code) 統計總量】"].map(escapeCell).join(","));
+    lines.push(["藥品代碼", "批價代碼", "藥品名稱", "類別", "筆數", "總數量"].map(escapeCell).join(","));
+    summaryRows.forEach(s => {
+        lines.push([
+            s.inv_code,
+            s.price_code || "",
+            s.drug_name || "",
+            s.record_category || "",
+            s.tx_count,
+            s.total_qty
+        ].map(escapeCell).join(","));
+    });
+
+    // 間隔空列
+    lines.push("");
+
+    // 區塊二：明細清單
+    lines.push(["【明細清單】"].map(escapeCell).join(","));
+    lines.push([
+        "時間", "類別", "撥出單位", "撥入單位", "流向", "管制藥",
+        "工作站", "作業項目", "藥品代碼", "批價代碼", "藥品名稱",
+        "數量", "操作藥師", "紀錄狀態", "SAP狀態", "SAP原因", "備註"
+    ].map(escapeCell).join(","));
+
+    detailRows.forEach(r => {
+        const flow = r.record_category === '調撥' ? `${r.out_dept || '-'} -> ${r.in_dept || '-'}` : "";
+        lines.push([
+            r.created_at,
+            r.record_category,
+            r.out_dept || "",
+            r.in_dept || "",
+            flow,
+            r.is_ctrl ? "是" : "否",
+            r.station || "",
+            r.action_type || "",
+            r.inv_code || "",
+            r.price_code || "",
+            r.drug_name || "",
+            r.quantity,
+            r.operator_name || "",
+            r.record_status || "",
+            r.sap_status || "待處理",
+            r.sap_reason || "",
+            r.remark || ""
+        ].map(escapeCell).join(","));
+    });
+
+    const bom = "\uFEFF";
+    const blob = new Blob([bom + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `藥品統計總量與明細_${getTaipeiTodayStr()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
 }
 
 function bindExportSummaryEvents() {
+    const todayBtn = document.getElementById('expTodayBtn');
+    if (todayBtn && todayBtn.dataset.bound !== '1') {
+        todayBtn.dataset.bound = '1';
+        todayBtn.addEventListener('click', () => {
+            setExportDatesToToday();
+            fetchAndRenderExportSummary();
+        });
+    }
+
     const allBtn = document.getElementById('expAllHistoryBtn');
     if (allBtn && allBtn.dataset.bound !== '1') {
         allBtn.dataset.bound = '1';
@@ -47,15 +209,22 @@ function bindExportSummaryEvents() {
         });
     }
 
-    const todayBtn = document.getElementById('expTodayBtn');
-    if (todayBtn && todayBtn.dataset.bound !== '1') {
-        todayBtn.dataset.bound = '1';
-        todayBtn.addEventListener('click', () => {
-            const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
-            document.getElementById('expStartDate').value = today;
-            document.getElementById('expEndDate').value = today;
-            fetchAndRenderExportSummary();
-        });
+    const flowDefaultBtn = document.getElementById('expFlowDefaultBtn');
+    if (flowDefaultBtn && flowDefaultBtn.dataset.bound !== '1') {
+        flowDefaultBtn.dataset.bound = '1';
+        flowDefaultBtn.addEventListener('click', () => setFlowCheckboxesByMode('default'));
+    }
+
+    const flowAllBtn = document.getElementById('expFlowSelectAllBtn');
+    if (flowAllBtn && flowAllBtn.dataset.bound !== '1') {
+        flowAllBtn.dataset.bound = '1';
+        flowAllBtn.addEventListener('click', () => setFlowCheckboxesByMode('all'));
+    }
+
+    const flowClearBtn = document.getElementById('expFlowClearAllBtn');
+    if (flowClearBtn && flowClearBtn.dataset.bound !== '1') {
+        flowClearBtn.dataset.bound = '1';
+        flowClearBtn.addEventListener('click', () => setFlowCheckboxesByMode('none'));
     }
 
     const searchBtn = document.getElementById('expSearchBtn');
@@ -64,7 +233,7 @@ function bindExportSummaryEvents() {
         searchBtn.addEventListener('click', fetchAndRenderExportSummary);
     }
 
-    ['expCategory', 'expFlowFilter', 'expIsCtrl', 'expSapStatus'].forEach(id => {
+    ['expCategory', 'expIsCtrl', 'expSapStatus'].forEach(id => {
         const el = document.getElementById(id);
         if (el && el.dataset.bound !== '1') {
             el.dataset.bound = '1';
@@ -81,23 +250,7 @@ function bindExportSummaryEvents() {
     const csvBtn = document.getElementById('expDownloadCsvBtn');
     if (csvBtn && csvBtn.dataset.bound !== '1') {
         csvBtn.dataset.bound = '1';
-        csvBtn.addEventListener('click', () => {
-            const rows = filteredExportTransactions || [];
-            if (!rows.length) {
-                Swal.fire('提醒', '目前篩選條件下無資料可匯出', 'info');
-                return;
-            }
-            API.downloadCSV(
-                `藥品調劑調撥紀錄_${new Date().toISOString().slice(0, 10)}.csv`,
-                ["時間", "類別", "撥出單位", "撥入單位", "管制藥", "工作站", "作業項目", "藥品代碼", "批價代碼", "藥品名稱", "數量", "操作藥師", "紀錄狀態", "SAP狀態", "SAP原因", "備註"],
-                rows.map(r => [
-                    r.created_at, r.record_category, r.out_dept || "", r.in_dept || "",
-                    r.is_ctrl ? "是" : "否", r.station, r.action_type, r.inv_code,
-                    r.price_code, r.drug_name, r.quantity, r.operator_name,
-                    r.record_status, r.sap_status || "待處理", r.sap_reason || "", r.remark || ""
-                ])
-            );
-        });
+        csvBtn.addEventListener('click', downloadSummaryAndDetailCsv);
     }
 }
 
@@ -108,7 +261,7 @@ async function fetchAndRenderExportSummary() {
     try {
         const rows = await API.get("getTransactions", { startDate, endDate, category: "全部", isCtrl: "全部" });
         rawExportTransactions = Array.isArray(rows) ? rows : [];
-        populateExportFlowOptions(rawExportTransactions);
+        renderExportFlowCheckboxes(rawExportTransactions);
         applyExportFiltersAndRender();
     } catch (err) {
         Swal.fire('查詢失敗', err.message, 'error');
@@ -117,17 +270,19 @@ async function fetchAndRenderExportSummary() {
 
 function applyExportFiltersAndRender() {
     const category = document.getElementById('expCategory')?.value || '全部';
-    const flowFilter = document.getElementById('expFlowFilter')?.value || '全部';
     const keyword = (document.getElementById('expDrugKeyword')?.value || '').trim().toUpperCase();
     const isCtrl = document.getElementById('expIsCtrl')?.value || '全部';
     const sapStatus = document.getElementById('expSapStatus')?.value || '全部';
+    const checkedFlows = getCheckedFlowSet();
 
     filteredExportTransactions = rawExportTransactions.filter(r => {
         if (category !== '全部' && r.record_category !== category) return false;
         if (isCtrl !== '全部' && String(r.is_ctrl ? 1 : 0) !== isCtrl) return false;
 
-        const rowFlow = `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`;
-        if (flowFilter !== '全部' && rowFlow !== flowFilter) return false;
+        if (r.record_category === '調撥' && checkedFlows) {
+            const rowFlow = `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`;
+            if (!checkedFlows.has(rowFlow)) return false;
+        }
 
         const rowSap = r.sap_status || '待處理';
         if (sapStatus !== '全部' && rowSap !== sapStatus) return false;
@@ -204,10 +359,10 @@ function renderExportSummaryAndDetailTables() {
         s.total_qty += Number(r.quantity || 0);
     });
 
-    const summaryList = Array.from(sumMap.values());
-    if (summaryBadge) summaryBadge.innerText = `${summaryList.length} 項`;
+    currentExportSummaryList = Array.from(sumMap.values());
+    if (summaryBadge) summaryBadge.innerText = `${currentExportSummaryList.length} 項`;
 
-    summaryBody.innerHTML = summaryList.map(s => `
+    summaryBody.innerHTML = currentExportSummaryList.map(s => `
         <tr>
             <td class="fw-bold font-monospace">${API.escapeHtml(s.inv_code)}</td>
             <td class="font-monospace">${API.escapeHtml(s.price_code || '-')}</td>
