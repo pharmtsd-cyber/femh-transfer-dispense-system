@@ -11,6 +11,7 @@ window.initTransferModule = function() {
     bindTransferDeptEvents();
     bindTransferModeAndKeyboardEvents();
     bindTransferDaySwitchEvents();
+    resetTransferModeToBarcode();
     window.applyTransferDefaultDepts?.();
     window.applyTransWorkModeChange?.();
     window.loadRecentTwoDaysTransfers?.();
@@ -427,22 +428,15 @@ function bindTransferModeAndKeyboardEvents() {
 // 4. 公用模式游標回操作藥師；個人模式游標回刷條碼或手動搜尋框
 window.onTransferSubmittedSuccess = async function() {
     window.applyTransferDefaultDepts?.();
+    resetTransferModeToBarcode();
 
     const isPublic = window.workMode === 'public';
     setTransferOperatorDefault(isPublic);
 
     const remarkEl = document.getElementById('remarkInput');
     const barcodeEl = document.getElementById('barcodeInput');
-    const drugSearchEl = document.getElementById('drugSearchInput');
-    const qtyEl = document.getElementById('manualQtyInput');
-    const qtySec = document.getElementById('manualQtySection');
     if (remarkEl) remarkEl.value = '';
     if (barcodeEl) barcodeEl.value = '';
-    if (drugSearchEl) drugSearchEl.value = '';
-    if (qtyEl) qtyEl.value = '';
-    if (qtySec) qtySec.classList.add('hidden');
-    selectedTransferDrug = null;
-    window.selectedTransferDrug = null;
 
     await window.loadRecentTwoDaysTransfers?.();
 
@@ -450,7 +444,7 @@ window.onTransferSubmittedSuccess = async function() {
         if (isPublic) {
             document.getElementById('operatorSearchInput')?.focus();
         } else {
-            focusTransferDrugInput();
+            document.getElementById('barcodeInput')?.focus();
         }
     }, 60);
 };
@@ -563,3 +557,23 @@ window.voidRecentTransferRecord = async function(txId) {
         await Swal.fire('作廢失敗', err.message, 'error');
     }
 };
+
+function resetTransferModeToBarcode() {
+    const modeBarcode = document.getElementById('modeBarcode');
+    const modeManual = document.getElementById('modeManual');
+    const barcodeSec = document.getElementById('barcodeSection');
+    const manualSec = document.getElementById('manualSection');
+    const qtySec = document.getElementById('manualQtySection');
+    const qtyInput = document.getElementById('manualQtyInput');
+    const drugSearchInput = document.getElementById('drugSearchInput');
+
+    if (modeBarcode) modeBarcode.checked = true;
+    if (modeManual) modeManual.checked = false;
+    barcodeSec?.classList.remove('hidden');
+    manualSec?.classList.add('hidden');
+    qtySec?.classList.add('hidden');
+    if (qtyInput) qtyInput.value = '';
+    if (drugSearchInput) drugSearchInput.value = '';
+    selectedTransferDrug = null;
+    window.selectedTransferDrug = null;
+}
