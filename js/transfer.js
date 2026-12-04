@@ -231,33 +231,83 @@ window.voidRecentTransferRecord = async function(txId) {
 };
 
 function initTransferOperator() {
-    // 自動相容常見的操作藥師欄位 ID
-    const opEl = document.getElementById('transOperator')
-        || document.getElementById('operatorSelect')
-        || document.getElementById('transOperatorSelect');
-    if (!opEl) return;
-
-    if (opEl.tagName === 'SELECT') {
-        const users = window.realUserDB || [];
-        opEl.innerHTML = users.map(u =>
-            `<option value="${API.escapeHtml(u.empId)}">${API.escapeHtml(u.name)} (${API.escapeHtml(u.empId)})</option>`
-        ).join('');
-    }
-
+    bindTransferOperatorEvents();
     window.applyTransWorkModeChange();
 }
 
-window.applyTransWorkModeChange = function() {
-    const opEl = document.getElementById('transOperator')
-        || document.getElementById('operatorSelect')
-        || document.getElementById('transOperatorSelect');
-    if (!opEl) return;
-
+function setTransferOperatorToDefault() {
+    const inputEl = document.getElementById('operatorSearchInput');
+    const displayEl = document.getElementById('operatorNameDisplay');
+    const myName = window.currentUser?.name || '';
     const myId = window.currentUser?.empId || '';
-    if (window.workMode === 'public') {
-        opEl.disabled = false;
-    } else {
-        if (myId) opEl.value = myId;
-        opEl.disabled = true;
-    }
+
+    window.selectedTransferOperator = myId ? { empId: myId, name: myName } : null;
+    if (inputEl) inputEl.value = myId ? `${myName} (${myId})` : '';
+    if (displayEl) displayEl.textContent = myId ? `目前：${myName} (${myId})` : '';
+}
+
+window.applyTransWorkModeChange = function() {
+    const inputEl = document.getElementById('operatorSearchInput');
+    const resetBtn = document.getElementById('resetOperatorBtn');
+    const listDiv = document.getElementById('operator-autocomplete-list');
+
+    setTransferOperatorToDefault();
+
+    const isPublic = window.workMode === 'public';
+    if (inputEl) inputEl.disabled = !isPublic;
+    if (resetBtn) resetBtn.disabled = !isPublic;
+    if (!isPublic && listDiv) listDiv.innerHTML = '';
 };
+
+function bindTransferOperatorEvents() {
+    const inputEl = document.getElementById('operatorSearchInput');
+    const resetBtn = document.getElementById('resetOperatorBtn');
+    const listDiv = document.getElementById('operator-autocomplete-list');
+    const displayEl = document.getElementById('operatorNameDisplay');
+
+    if (resetBtn && resetBtn.dataset.bound !== '1') {
+        resetBtn.dataset.bound = '1';
+        resetBtn.addEventListener('click', () => {
+            setTransferOperatorToDefault();
+            if (listDiv) listDiv.innerHTML = '';
+        });
+    }
+
+    if (inputEl && listDiv && inputEl.dataset.bound !== '1') {
+        inputEl.dataset.bound = '1';
+        inputEl.addEventListener('input', (e) => {
+            if (window.workMode !== 'public') return;
+            const q = e.target.value.trim().toUpperCase();
+            listDiv.innerHTML = '';
+            if (!q) return;
+
+            const matches = (window.realUserDB || []).filter(u =>
+                (u.user_id || '').toUpperCase().includes(q) ||
+                (u.name || '').toUpperCase().includes(q)
+            ).slice(0, 15);
+
+            if (!matches.length) {
+                listDiv.innerHTML = '<div class="text-muted small">查無符合的藥師</div>';
+                return;
+            }
+
+            matches.forEach(u => {
+                const item = document.createElement('div');
+                item.innerHTML = `<strong>${API.escapeHtml(u.name)}</strong> (${API.escapeHtml(u.user_id)})`;
+                item.addEventListener('click', () => {
+                    window.selectedTransferOperator = { empId: u.user_id, name: u.name };
+                    inputEl.value = `${u.name} (${u.user_id})`;
+                    if (displayEl) displayEl.textContent = `目前：${u.name} (${u.user_id})`;
+                    listDiv.innerHTML = '';
+                });
+                listDiv.appendChild(item);
+            });
+        });
+
+        document.addEventListener('click', (e) => {
+            if (e.target !== inputEl && !listDiv.contains(e.target)) {
+                listDiv.innerHTML = '';
+            }
+        });
+    }
+}
