@@ -329,6 +329,3 @@ window.switchTab = function(tabName) {
         window.initExportSummaryView?.();
     }
 };
-```[cite: 4, 13]
-
-還有哪個檔案或功能要接著調整嗎？
