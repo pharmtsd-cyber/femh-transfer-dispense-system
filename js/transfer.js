@@ -434,30 +434,48 @@ function resolveDrugFromBarcode(rawCode) {
     const clean = (rawCode || '').trim().toUpperCase();
     if (!clean) return { drug: null, qty: 1 };
 
-    // 若條碼以批價代碼或藥品代碼開頭，或符合多組條碼表
-    const bcMatch = (window.allCtrlBarcodesDB || []).find(b => (b.barcode || '').trim().toUpperCase() === clean);
+    // 1. 先比對多組條碼表完整字串
+    const bcMatch = (window.allCtrlBarcodesDB || []).find(
+        b => (b.barcode || '').trim().toUpperCase() === clean
+    );
     if (bcMatch) {
-        const byInv = (window.realDrugDB || []).find(d => (d.inv_code || '').toUpperCase() === (bcMatch.inv_code || '').toUpperCase());
+        const byInv = (window.realDrugDB || []).find(
+            d => (d.inv_code || '').toUpperCase() === (bcMatch.inv_code || '').toUpperCase()
+        );
         if (byInv) return { drug: byInv, qty: 1 };
     }
 
-    // 常見藥袋條碼格式：前 6 碼為批價代碼，後面可能帶數量或序號（例如 EBUPR3001 或 EBUPR3|2）
-    const pipeParts = clean.split('|');
-    const codePart = pipeParts[0].trim();
-    const pipeQty = pipeParts[1] ? parseInt(pipeParts[1], 10) : NaN;
+    // 2. 支援以 ; 或 | 或空白分隔的條碼（例如 025601;IPARA0;71013;1;...）
+    const tokens = clean.split(/[;|,\s]+/).map(t => t.trim()).filter(Boolean);
+    const candidates = tokens.length ? tokens : [clean];
 
-    let drug = (window.realDrugDB || []).find(d =>
-        (d.price_code || '').toUpperCase() === codePart ||
-        (d.inv_code || '').toUpperCase() === codePart
-    );
-
-    if (!drug && codePart.length >= 6) {
-        const prefix6 = codePart.substring(0, 6);
-        drug = (window.realDrugDB || []).find(d => (d.price_code || '').toUpperCase() === prefix6);
+    // 優先比對完整符合 price_code 或 inv_code 的區段
+    for (const tok of candidates) {
+        const exact = (window.realDrugDB || []).find(
+            d => (d.price_code || '').trim().toUpperCase() === tok ||
+                 (d.inv_code || '').trim().toUpperCase() === tok
+        );
+        if (exact) {
+            const parsedQty = tokens.length >= 4 ? parseInt(tokens[3], 10) : NaN;
+            return {
+                drug: exact,
+                qty: !isNaN(parsedQty) && parsedQty > 0 ? parsedQty : 1
+            };
+        }
     }
 
-    const qty = !isNaN(pipeQty) && pipeQty > 0 ? pipeQty : 1;
-    return { drug: drug || null, qty };
+    // 若單一字串無分隔符，嘗試前 6 碼或去 P 開頭比對
+    const first = candidates[0];
+    const prefix6 = first.length >= 6 ? first.substring(0, 6) : first;
+    const prefixMatch = (window.realDrugDB || []).find(
+        d => (d.price_code || '').trim().toUpperCase() === prefix6 ||
+             (d.inv_code || '').trim().toUpperCase() === first
+    );
+    if (prefixMatch) {
+        return { drug: prefixMatch, qty: 1 };
+    }
+
+    return { drug: null, qty: 1 };
 }
 
 async function submitTransferLog({ drug, quantity, inputMode, rawBarcode }) {
@@ -673,22 +691,24 @@ window.voidRecentTransferRecord = async function(txId) {
         icon: 'warning',
         title: '確認作廢此筆調撥紀錄？',
         input: 'text',
-        inputLabel: '請輸入作廢原因（作廢後僅留檔不刪除）',
-        inputPlaceholder: '例如：單位選錯、數量輸入錯誤',
+        inputLabel: '作廢原因（非必填，預設為「輸入錯誤」，作廢後僅留檔不刪除）',
+        inputValue: '輸入錯誤',
+        inputPlaceholder: '輸入錯誤',
         showCancelButton: true,
         confirmButtonText: '確認作廢',
         cancelButtonText: '取消',
-        confirmButtonColor: '#dc3545',
-        inputValidator: (v) => (!v || !v.trim()) ? '請填寫作廢原因' : null
+        confirmButtonColor: '#dc3545'
     });
 
-    if (!ask.isConfirmed || !ask.value) return;
+    if (!ask.isConfirmed) return;
+
+    const finalReason = (ask.value ?? '').trim() || '輸入錯誤';
 
     try {
         await API.post("updateTransactionStatus", {
             id: txId,
             mode: "void",
-            reason: ask.value.trim(),
+            reason: finalReason,
             operator_id: window.currentUser?.empId || "",
             operator_name: window.currentUser?.name || ""
         });
