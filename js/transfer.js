@@ -1,178 +1,230 @@
 // js/transfer.js
-let transferList = [];
-let tempManualDrug = null;
+let transferSelectedDay = 'today'; // 'today' | 'yesterday'
+let recentTwoDaysCache = [];
 
-document.addEventListener('DOMContentLoaded', () => {
-    document.getElementById('operatorSearchInput')?.addEventListener('input', handleTransOpSearch);
-    document.getElementById('resetOperatorBtn')?.addEventListener('click', () => {
-        if (window.currentUser) setTransOperator(window.currentUser.empId, window.currentUser.name);
-    });
-    document.getElementById('modeBarcode')?.addEventListener('change', toggleTransMode);
-    document.getElementById('modeManual')?.addEventListener('change', toggleTransMode);
-    document.getElementById('barcodeInput')?.addEventListener('keypress', handleTransBarcode);
-    document.getElementById('drugSearchInput')?.addEventListener('input', handleTransFuzzy);
-    document.getElementById('manualQtyInput')?.addEventListener('keypress', handleTransManualQty);
-});
-
-window.initOperatorAndDept = function() {
-    if (!window.currentUser) return;
-    setTransOperator(window.currentUser.empId, window.currentUser.name);
-    const outDept = document.getElementById('outDept');
-    const inDept = document.getElementById('inDept');
-    if (outDept) outDept.value = '藥品管理組';
-    if (inDept && window.currentUser.station) inDept.value = window.currentUser.station;
-    loadTodayTransfers();
+window.initTransferModule = function() {
+    ensureTransferAlertElement();
+    bindTransferDeptEvents();
+    bindTransferDaySwitchEvents();
+    window.applyTransferDefaultDepts?.();
+    window.loadRecentTwoDaysTransfers?.();
 };
 
-function setTransOperator(id, name) {
-    window.currentOperator = { empId: id, name };
-    const disp = document.getElementById('operatorNameDisplay');
-    if (disp) disp.innerText = id ? `${name} (${id})` : '未指定';
+function ensureTransferAlertElement() {
+    if (document.getElementById('transferDeptAlertBox')) return;
+    const inDeptEl = document.getElementById('inDept');
+    const host = inDeptEl?.closest('.row') || inDeptEl?.parentElement;
+    if (!host) return;
+    const box = document.createElement('div');
+    box.id = 'transferDeptAlertBox';
+    box.className = 'alert alert-warning py-2 px-3 small mt-2 mb-0 hidden';
+    box.setAttribute('role', 'alert');
+    host.appendChild(box);
 }
 
-function handleTransOpSearch(e) {
-    const val = e.target.value.toUpperCase().trim();
-    const list = document.getElementById('operator-autocomplete-list');
-    list.innerHTML = '';
-    if (!val) return;
-    window.realUserDB.filter(u => u.empId.includes(val) || u.name.includes(val)).slice(0, 10).forEach(u => {
-        const div = document.createElement('div');
-        div.innerHTML = `<strong>${API.escapeHtml(u.empId)}</strong> - ${API.escapeHtml(u.name)}`;
-        div.addEventListener('click', () => {
-            setTransOperator(u.empId, u.name);
-            list.innerHTML = '';
-            document.getElementById('operatorSearchInput').value = '';
-        });
-        list.appendChild(div);
-    });
+function getTransferDefaultPair() {
+    const station = window.currentUser?.station || document.getElementById('stationSelect')?.value || '門診藥局';
+    const isDrugMgmt = station.includes('藥品管理組');
+    if (isDrugMgmt) {
+        return { outDept: '藥品管理組', inDept: '藥品管理組' };
+    }
+    return { outDept: '藥品管理組', inDept: station };
 }
 
-function toggleTransMode() {
-    const isBarcode = document.getElementById('modeBarcode').checked;
-    document.getElementById('barcodeSection').classList.toggle('hidden', !isBarcode);
-    document.getElementById('manualSection').classList.toggle('hidden', isBarcode);
-    document.getElementById('manualQtySection').classList.add('hidden');
+function ensureOptionExists(selectEl, value) {
+    if (!selectEl || !value) return;
+    const exists = Array.from(selectEl.options).some(o => o.value === value);
+    if (!exists) {
+        const opt = document.createElement('option');
+        opt.value = value;
+        opt.textContent = value;
+        selectEl.appendChild(opt);
+    }
 }
 
-window.applyTransWorkModeChange = function() {
-    if (window.workMode === 'public') setTransOperator('', '');
-    else if (window.currentUser) setTransOperator(window.currentUser.empId, window.currentUser.name);
+window.applyTransferDefaultDepts = function() {
+    const outEl = document.getElementById('outDept');
+    const inEl = document.getElementById('inDept');
+    const { outDept, inDept } = getTransferDefaultPair();
+
+    ensureOptionExists(outEl, outDept);
+    ensureOptionExists(inEl, inDept);
+
+    if (outEl) outEl.value = outDept;
+    if (inEl) inEl.value = inDept;
+
+    updateTransferDeptAlert();
 };
 
-async function handleTransBarcode(e) {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const raw = this.value.trim();
-    this.value = '';
-    if (!raw) return;
-    const parts = raw.split(';');
-    if (parts.length < 4) { alert("❌ 條碼格式錯誤"); return; }
+function updateTransferDeptAlert() {
+    const alertBox = document.getElementById('transferDeptAlertBox');
+    if (!alertBox) return;
 
-    const priceCode = parts[1].toUpperCase();
-    const drug = window.realDrugDB.find(d => d.price_code.toUpperCase() === priceCode);
-    if (!drug) { alert(`❌ 查無批價代碼 ${priceCode}，請先至「藥品主檔維護」新增`); return; }
+    const outVal = document.getElementById('outDept')?.value || '';
+    const inVal = document.getElementById('inDept')?.value || '';
+    const { outDept, inDept } = getTransferDefaultPair();
 
-    let parsedDate = "";
-    if (parts.length >= 5 && parts[4].length >= 9) {
-        const dStr = parts[4].substring(1, 9);
-        if (!isNaN(dStr)) parsedDate = `${dStr.substring(0,4)}-${dStr.substring(4,6)}-${dStr.substring(6,8)}`;
+    const warnings = [];
+    if (outVal && inVal && outVal === inVal) {
+        warnings.push('⛔ 撥出單位與撥入單位不可相同，此筆調撥無法成立。');
+    }
+    if (outVal !== outDept || inVal !== inDept) {
+        warnings.push(`⚠️ 目前選擇與預設值不同（預設撥出：${outDept}、預設撥入：${inDept}），請再次確認。`);
     }
 
-    await submitTransfer({
-        mode: '條碼', raw, patientNo: parts[0], prescribeNo: parts[2], prescribeDate: parsedDate,
-        price_code: drug.price_code, inv_code: drug.inv_code, drug_name: drug.drug_name,
-        quantity: Math.abs(parseInt(parts[3], 10) || 1)
-    });
+    if (warnings.length) {
+        alertBox.innerHTML = warnings.map(w => `<div>${API.escapeHtml(w)}</div>`).join('');
+        alertBox.classList.remove('hidden');
+        alertBox.classList.toggle('alert-danger', outVal === inVal);
+        alertBox.classList.toggle('alert-warning', outVal !== inVal);
+    } else {
+        alertBox.innerHTML = '';
+        alertBox.classList.add('hidden');
+    }
 }
 
-function handleTransFuzzy(e) {
-    const val = e.target.value.toUpperCase().trim();
-    const list = document.getElementById('autocomplete-list');
-    list.innerHTML = '';
-    if (!val) return;
-    window.realDrugDB.filter(d =>
-        d.price_code.toUpperCase().includes(val) ||
-        d.inv_code.toUpperCase().includes(val) ||
-        d.drug_name.toUpperCase().includes(val)
-    ).slice(0, 15).forEach(d => {
-        const div = document.createElement('div');
-        div.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code)}) - ${API.escapeHtml(d.drug_name)}`;
-        div.addEventListener('click', () => {
-            tempManualDrug = d;
-            list.innerHTML = '';
-            e.target.value = '';
-            document.getElementById('manualSelectedDrug').innerText = `${d.inv_code} - ${d.drug_name}`;
-            document.getElementById('manualQtySection').classList.remove('hidden');
-            document.getElementById('manualQtyInput').focus();
+function bindTransferDeptEvents() {
+    const outEl = document.getElementById('outDept');
+    const inEl = document.getElementById('inDept');
+
+    if (outEl && outEl.dataset.bound !== '1') {
+        outEl.dataset.bound = '1';
+        outEl.addEventListener('change', updateTransferDeptAlert);
+    }
+    if (inEl && inEl.dataset.bound !== '1') {
+        inEl.dataset.bound = '1';
+        inEl.addEventListener('change', updateTransferDeptAlert);
+    }
+
+    const submitBtn = document.getElementById('submitTransferBtn');
+    if (submitBtn && submitBtn.dataset.bound !== '1') {
+        submitBtn.dataset.bound = '1';
+        submitBtn.addEventListener('click', async (e) => {
+            const outVal = document.getElementById('outDept')?.value || '';
+            const inVal = document.getElementById('inDept')?.value || '';
+            if (outVal && inVal && outVal === inVal) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                await Swal.fire('無法成立', '撥出單位與撥入單位相同，請重新選擇。', 'error');
+            }
+        }, true);
+    }
+}
+
+// 供調撥送出成功後呼叫：重設撥出/撥入為預設值並刷新近兩日紀錄
+window.onTransferSubmittedSuccess = async function() {
+    window.applyTransferDefaultDepts?.();
+    await window.loadRecentTwoDaysTransfers?.();
+};
+
+function getTaipeiDateStr(offsetDays = 0) {
+    const d = new Date(Date.now() + 8 * 3600 * 1000 + offsetDays * 86400 * 1000);
+    return d.toISOString().split('T')[0];
+}
+
+function bindTransferDaySwitchEvents() {
+    const todayBtn = document.getElementById('transDayTodayBtn');
+    const yesterdayBtn = document.getElementById('transDayYesterdayBtn');
+
+    if (todayBtn && todayBtn.dataset.bound !== '1') {
+        todayBtn.dataset.bound = '1';
+        todayBtn.addEventListener('click', async () => {
+            transferSelectedDay = 'today';
+            todayBtn.classList.add('btn-primary', 'active');
+            todayBtn.classList.remove('btn-outline-primary');
+            yesterdayBtn?.classList.remove('btn-primary', 'active');
+            yesterdayBtn?.classList.add('btn-outline-primary');
+            await window.loadRecentTwoDaysTransfers?.();
         });
-        list.appendChild(div);
-    });
+    }
+
+    if (yesterdayBtn && yesterdayBtn.dataset.bound !== '1') {
+        yesterdayBtn.dataset.bound = '1';
+        yesterdayBtn.addEventListener('click', async () => {
+            transferSelectedDay = 'yesterday';
+            yesterdayBtn.classList.add('btn-primary', 'active');
+            yesterdayBtn.classList.remove('btn-outline-primary');
+            todayBtn?.classList.remove('btn-primary', 'active');
+            todayBtn?.classList.add('btn-outline-primary');
+            await window.loadRecentTwoDaysTransfers?.();
+        });
+    }
 }
 
-async function handleTransManualQty(e) {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const qty = parseInt(this.value, 10);
-    if (!tempManualDrug || isNaN(qty) || qty <= 0) { alert("請輸入正確數量"); return; }
-    this.value = '';
-    await submitTransfer({
-        mode: '手動', raw: '手動輸入', patientNo: '', prescribeNo: '', prescribeDate: '',
-        price_code: tempManualDrug.price_code, inv_code: tempManualDrug.inv_code, drug_name: tempManualDrug.drug_name,
-        quantity: qty
-    });
-    document.getElementById('manualQtySection').classList.add('hidden');
-    tempManualDrug = null;
-}
+window.loadRecentTwoDaysTransfers = async function() {
+    const tbody = document.getElementById('recentTwoDaysTransferBody');
+    if (!tbody) return;
 
-async function submitTransfer(data) {
-    if (!window.currentOperator?.empId) { alert("請先選擇操作藥師"); return; }
-    const outDept = document.getElementById('outDept').value;
-    const inDept = document.getElementById('inDept').value;
-    if (outDept === inDept) { alert("❌ 撥出與撥入單位不可相同"); return; }
+    const todayStr = getTaipeiDateStr(0);
+    const yesterdayStr = getTaipeiDateStr(-1);
+    const targetDate = transferSelectedDay === 'yesterday' ? yesterdayStr : todayStr;
 
-    const isCtrl = window.ctrlDrugDB.some(c => c.inv_code === data.inv_code) ? 1 : 0;
     try {
-        await API.post("createTransaction", {
-            record_category: "調撥",
-            station: window.currentUser.station,
-            action_type: "調出",
-            out_dept: outDept,
-            in_dept: inDept,
-            is_ctrl: isCtrl,
-            price_code: data.price_code,
-            inv_code: data.inv_code,
-            drug_name: data.drug_name,
-            quantity: data.quantity,
-            input_mode: data.mode,
-            raw_barcode: data.raw,
-            patient_no: data.patientNo,
-            prescribe_no: data.prescribeNo,
-            prescribe_date: data.prescribeDate,
-            operator_id: window.currentOperator.empId,
-            operator_name: window.currentOperator.name,
-            remark: document.getElementById('remarkInput').value.trim()
+        const rows = await API.get("getTransactions", {
+            startDate: yesterdayStr,
+            endDate: todayStr,
+            category: "調撥"
         });
-        document.getElementById('remarkInput').value = '';
-        await loadTodayTransfers();
-    } catch (err) {
-        alert("❌ 調撥寫入失敗：" + err.message);
-    }
-}
+        recentTwoDaysCache = Array.isArray(rows) ? rows : [];
 
-async function loadTodayTransfers() {
-    const today = new Date().toISOString().split('T')[0];
-    const rows = await API.get("getTransactions", { startDate: today, endDate: today, category: "調撥" });
-    transferList = rows;
-    const listDiv = document.getElementById('recentList');
-    document.getElementById('queueCount').innerText = `${rows.length} 筆`;
-    listDiv.innerHTML = rows.map(r => `
-        <div class="card mb-2 p-2 shadow-sm border-start border-4 ${r.record_status === '已作廢' ? 'border-secondary opacity-50' : 'border-primary'}">
-            <div class="d-flex justify-content-between">
-                <strong>${API.escapeHtml(r.inv_code)} (${API.escapeHtml(r.out_dept)} ➔ ${API.escapeHtml(r.in_dept)})</strong>
-                <span class="fw-bold text-primary">${r.quantity}</span>
-            </div>
-            <div class="small text-truncate">${API.escapeHtml(r.drug_name)}</div>
-            <div class="small text-muted">👤 ${API.escapeHtml(r.operator_name)} | ${API.escapeHtml(r.created_at)}</div>
-        </div>
-    `).join('') || '<div class="text-center text-muted mt-5">今日尚無調撥紀錄</div>';
-}
+        const dayRows = recentTwoDaysCache.filter(r => {
+            const created = String(r.created_at || '');
+            return created.startsWith(targetDate);
+        });
+
+        tbody.innerHTML = dayRows.map(r => {
+            const isVoid = r.record_status === '已作廢';
+            const timePart = String(r.created_at || '').split(' ')[1] || String(r.created_at || '');
+            return `
+                <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
+                    <td class="font-monospace">${API.escapeHtml(timePart)}</td>
+                    <td>${API.escapeHtml(r.out_dept || '-')} → ${API.escapeHtml(r.in_dept || '-')}</td>
+                    <td class="text-start">
+                        <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
+                        <div>${API.escapeHtml(r.drug_name || '')}</div>
+                    </td>
+                    <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                    <td>
+                        <span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span>
+                    </td>
+                    <td>
+                        ${!isVoid ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="voidRecentTransferRecord(${r.id})">作廢</button>` : '-'}
+                    </td>
+                </tr>
+            `;
+        }).join('') || `<tr><td colspan="6" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}尚無調撥紀錄</td></tr>`;
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="text-danger py-3">載入失敗：${API.escapeHtml(err.message)}</td></tr>`;
+    }
+};
+
+window.voidRecentTransferRecord = async function(txId) {
+    const ask = await Swal.fire({
+        icon: 'warning',
+        title: '確認作廢此筆調撥紀錄？',
+        input: 'text',
+        inputLabel: '請輸入作廢原因（作廢後僅留檔不刪除）',
+        inputPlaceholder: '例如：單位選錯、數量輸入錯誤',
+        showCancelButton: true,
+        confirmButtonText: '確認作廢',
+        cancelButtonText: '取消',
+        confirmButtonColor: '#dc3545',
+        inputValidator: (v) => (!v || !v.trim()) ? '請填寫作廢原因' : null
+    });
+
+    if (!ask.isConfirmed || !ask.value) return;
+
+    try {
+        await API.post("updateTransactionStatus", {
+            id: txId,
+            mode: "void",
+            reason: ask.value.trim(),
+            operator_id: window.currentUser?.empId || "",
+            operator_name: window.currentUser?.name || ""
+        });
+        await window.loadRecentTwoDaysTransfers?.();
+        await Swal.fire({ icon: 'success', title: '已作廢留檔', timer: 1200, showConfirmButton: false });
+    } catch (err) {
+        await Swal.fire('作廢失敗', err.message, 'error');
+    }
+};
