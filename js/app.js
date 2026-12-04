@@ -225,13 +225,18 @@ async function handleLogin() {
         const user = res.user;
         localStorage.setItem('workStation', station);
 
-        const isSpecial = (user.mgmt_role === '單位主管' || user.is_admin === '是');
+        const isAdmin = user.is_admin === '是';
+        const isDrugMgmt = (user.department || '').includes('藥品管理組');
+        const isSpecial = (user.mgmt_role === '單位主管' || isAdmin);
         window.currentUser = {
             empId: user.user_id,
             name: user.name,
             dept: user.department || "藥學部",
             station,
-            isSpecial
+            isSpecial,
+            isAdmin,
+            isDrugMgmt,
+            canManageSap: isAdmin || isDrugMgmt
         };
 
         document.getElementById('userNameDisplay').innerText = window.currentUser.name;
@@ -299,5 +304,8 @@ window.switchTab = function(tabName) {
     }
     if (tabName === 'ctrl-history') {
         window.fetchCtrlHistoryFromDB?.();
+    }
+    if (tabName === 'export-summary') {
+        window.initExportSummaryView?.();
     }
 };
