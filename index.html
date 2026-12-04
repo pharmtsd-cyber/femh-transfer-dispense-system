@@ -54,7 +54,7 @@
                 <div class="p-3 border-bottom bg-light text-center"><span class="fw-bold text-secondary">📍 系統選單</span></div>
                 <div class="nav flex-column nav-pills p-2" id="mainTabs">
                     <a class="nav-link active" data-tab="transfer" href="#">📦 調撥作業</a>
-                    <a class="nav-link text-primary fw-bold" id="navExportSummaryTab" data-tab="export-summary" href="#">📊 統計總量與明細匯出</a>
+                    <a class="nav-link text-primary fw-bold" id="navExportSummaryTab" data-tab="export-summary" href="#">📊 調撥明細</a>
                     <a class="nav-link text-primary fw-bold hidden" id="navSapSummaryTab" data-tab="sap-summary" href="#">📦 藥庫SAP登帳匯總</a>
                     <hr class="my-2">
                     <a class="nav-link text-danger fw-bold" data-tab="ctrl-handover" href="#">🔄 管藥交接班作業</a>
@@ -398,11 +398,11 @@
                     </div>
                 </div>
 
-                <!-- 分頁：統計總量與明細匯出 -->
+                <!-- 分頁：調撥明細 -->
                 <div id="content-export-summary" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                            <h5 class="text-primary fw-bold mb-0">📊 統計總量與明細匯出</h5>
+                            <h5 class="text-primary fw-bold mb-0">📊 調撥明細</h5>
                         </div>
 
                         <div class="p-3 bg-light border rounded mb-3">
@@ -415,15 +415,7 @@
                                     <label class="small fw-bold">結束日期</label>
                                     <input type="date" class="form-control form-control-sm" id="expEndDate">
                                 </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">類別</label>
-                                    <select class="form-select form-select-sm" id="expCategory">
-                                        <option value="全部">全部</option>
-                                        <option value="調撥">調撥</option>
-                                        <option value="調劑">調劑</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-2">
+                                <div class="col-md-3">
                                     <label class="small fw-bold">藥品關鍵字</label>
                                     <input type="text" class="form-control form-control-sm" id="expDrugKeyword" placeholder="代碼或藥名...">
                                 </div>
@@ -435,7 +427,7 @@
                                         <option value="0">僅非管制藥</option>
                                     </select>
                                 </div>
-                                <div class="col-md-2">
+                                <div class="col-md-3">
                                     <label class="small fw-bold">SAP 狀態</label>
                                     <select class="form-select form-select-sm" id="expSapStatus">
                                         <option value="全部">全部狀態</option>
@@ -481,7 +473,7 @@
                             <div class="table-responsive">
                                 <table class="table table-bordered table-sm text-center align-middle mb-0">
                                     <thead class="table-primary">
-                                        <tr><th>藥品代碼</th><th>批價代碼</th><th>藥品名稱</th><th>類別</th><th>筆數</th><th>總數量</th></tr>
+                                        <tr><th>藥品代碼</th><th>批價代碼</th><th>藥品名稱</th><th>筆數</th><th>總數量</th></tr>
                                     </thead>
                                     <tbody id="expSummaryBody"></tbody>
                                 </table>
@@ -498,7 +490,6 @@
                                     <thead class="table-light">
                                         <tr>
                                             <th>時間</th>
-                                            <th>類別</th>
                                             <th>流向</th>
                                             <th>管制</th>
                                             <th>藥品代碼</th>
