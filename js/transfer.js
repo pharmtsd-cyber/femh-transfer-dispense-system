@@ -676,7 +676,9 @@ window.loadRecentTwoDaysTransfers = async function() {
                         <span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span>
                     </td>
                     <td>
-                        ${!isVoid ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="voidRecentTransferRecord(${r.id})">作廢</button>` : '-'}
+                        ${!isVoid && !r.sap_status
+                            ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="voidRecentTransferRecord(${r.id})">作廢</button>`
+                            : (r.sap_status ? `<span class="badge bg-info text-dark">${API.escapeHtml(r.sap_status)}</span>` : '-')}
                     </td>
                 </tr>
             `;
