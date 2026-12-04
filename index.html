@@ -54,6 +54,8 @@
                 <div class="p-3 border-bottom bg-light text-center"><span class="fw-bold text-secondary">📍 系統選單</span></div>
                 <div class="nav flex-column nav-pills p-2" id="mainTabs">
                     <a class="nav-link active" data-tab="transfer" href="#">📦 調撥作業</a>
+                    <a class="nav-link text-primary fw-bold" id="navExportSummaryTab" data-tab="export-summary" href="#">📊 統計總量與明細匯出</a>
+                    <a class="nav-link text-primary fw-bold hidden" id="navSapSummaryTab" data-tab="sap-summary" href="#">📦 藥庫SAP登帳匯總</a>
                     <hr class="my-2">
                     <a class="nav-link text-danger fw-bold" data-tab="ctrl-handover" href="#">🔄 管藥交接班作業</a>
                     <a class="nav-link text-danger" data-tab="ctrl-handover-history" href="#">📜 交接班點交紀錄</a>
@@ -61,8 +63,6 @@
                     <a class="nav-link text-danger" data-tab="ctrl-return" href="#">🔙 1-3級管藥/退藥</a>
                     <a class="nav-link text-danger" data-tab="ctrl-history" href="#">📊 1-3級管藥紀錄</a>
                     <hr class="my-2">
-                    <a class="nav-link text-primary fw-bold hidden" id="navSapSummaryTab" data-tab="sap-summary" href="#">📦 藥庫SAP登帳匯總</a>
-                    <a class="nav-link text-primary fw-bold" id="navExportSummaryTab" data-tab="export-summary" href="#">📊 統計總量與明細匯出</a>
                     <a class="nav-link" data-tab="ctrl-list-setup" href="#">🚨 管制藥清單建置</a>
                     <a class="nav-link" data-tab="drug-master-add" href="#">➕ 藥品主檔臨時維護</a>
                     <a class="nav-link" data-tab="unit-setup" href="#">🏥 調撥單位維護</a>
@@ -398,7 +398,7 @@
                     </div>
                 </div>
 
-                <!-- 分頁二：統計總量與明細匯出 -->
+                <!-- 分頁：統計總量與明細匯出 -->
                 <div id="content-export-summary" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
@@ -408,11 +408,11 @@
                         <div class="p-3 bg-light border rounded mb-3">
                             <div class="row g-2 align-items-end">
                                 <div class="col-md-2">
-                                    <label class="small fw-bold">開始日期（留空不限）</label>
+                                    <label class="small fw-bold">開始日期</label>
                                     <input type="date" class="form-control form-control-sm" id="expStartDate">
                                 </div>
                                 <div class="col-md-2">
-                                    <label class="small fw-bold">結束日期（留空不限）</label>
+                                    <label class="small fw-bold">結束日期</label>
                                     <input type="date" class="form-control form-control-sm" id="expEndDate">
                                 </div>
                                 <div class="col-md-2">
@@ -421,12 +421,6 @@
                                         <option value="全部">全部</option>
                                         <option value="調撥">調撥</option>
                                         <option value="調劑">調劑</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">流向（撥出 ➔ 撥入）</label>
-                                    <select class="form-select form-select-sm" id="expFlowFilter">
-                                        <option value="全部">全部流向</option>
                                     </select>
                                 </div>
                                 <div class="col-md-2">
@@ -441,23 +435,40 @@
                                         <option value="0">僅非管制藥</option>
                                     </select>
                                 </div>
-                            </div>
-                            <div class="row g-2 mt-2 align-items-center">
                                 <div class="col-md-2">
+                                    <label class="small fw-bold">SAP 狀態</label>
                                     <select class="form-select form-select-sm" id="expSapStatus">
-                                        <option value="全部">SAP：全部狀態</option>
-                                        <option value="待處理">SAP：待處理</option>
-                                        <option value="已輸入SAP">SAP：已輸入SAP</option>
-                                        <option value="不輸入SAP">SAP：不輸入SAP</option>
+                                        <option value="全部">全部狀態</option>
+                                        <option value="待處理">待處理</option>
+                                        <option value="已輸入SAP">已輸入SAP</option>
+                                        <option value="不輸入SAP">不輸入SAP</option>
                                     </select>
                                 </div>
+                            </div>
+
+                            <!-- 流向複選區（預設勾選與登入單位相關的流向） -->
+                            <div class="mt-3 pt-2 border-top">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+                                    <label class="small fw-bold text-dark mb-0">🚚 流向篩選（複選，預設帶出與登入單位相關流向）：</label>
+                                    <div class="d-flex gap-1">
+                                        <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2" style="font-size:0.75rem;" id="expFlowDefaultBtn">還原登入單位相關</button>
+                                        <button type="button" class="btn btn-xs btn-outline-dark py-0 px-2" style="font-size:0.75rem;" id="expFlowSelectAllBtn">全選</button>
+                                        <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-2" style="font-size:0.75rem;" id="expFlowClearAllBtn">全取</button>
+                                    </div>
+                                </div>
+                                <div id="expFlowCheckboxContainer" class="d-flex flex-wrap gap-2 p-2 bg-white border rounded" style="max-height: 110px; overflow-y: auto;">
+                                    <span class="text-muted small">尚未載入流向</span>
+                                </div>
+                            </div>
+
+                            <div class="row g-2 mt-2 align-items-center">
                                 <div class="col-auto">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="expTodayBtn">📅 今天</button>
                                     <button type="button" class="btn btn-outline-secondary btn-sm" id="expAllHistoryBtn">♾️ 全部歷史（不限日期）</button>
-                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="expTodayBtn">📅 僅看今日</button>
                                 </div>
                                 <div class="col-auto ms-auto d-flex gap-2">
                                     <button type="button" class="btn btn-primary btn-sm fw-bold" id="expSearchBtn">🔍 查詢統計</button>
-                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="expDownloadCsvBtn">⬇️ 下載 CSV</button>
+                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="expDownloadCsvBtn">⬇️ 下載 CSV（含統計與明細）</button>
                                 </div>
                             </div>
                         </div>
