@@ -305,28 +305,74 @@
                     </div>
                 </div>
 
-                <!-- 管藥交接班 -->
+<!-- 管藥交接班 -->
                 <div id="content-ctrl-handover" class="hidden">
                     <div class="card academic-card p-3 p-md-4 border-danger border-2">
-                        <h4 class="text-danger fw-bold border-bottom pb-2 mb-3">🔄 管制藥品點交與交接班作業</h4>
-                        <div class="alert alert-warning fw-bold" id="handoverStatusText">載入中...</div>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                            <h4 class="text-danger fw-bold mb-0">🔄 管制藥品點交與交接班作業</h4>
+                            <span class="badge bg-danger" id="handoverStationBadge"></span>
+                        </div>
+
+                        <div class="alert alert-warning fw-bold py-2 px-3" id="handoverStatusText">載入中...</div>
+                        <div class="small text-muted mb-3" id="handoverWindowInfo">鎖定區間：尚未鎖定</div>
+
                         <div class="row g-3">
-                            <div class="col-md-4">
-                                <label class="form-label fw-bold">選擇交班班別：</label>
-                                <select class="form-select border-danger mb-2" id="handoverShiftSelect"></select>
-                                <label class="form-label fw-bold">交班人員編：</label>
-                                <input type="text" class="form-control mb-2" id="handoverEmpOutput">
-                                <label class="form-label fw-bold text-primary">接班人員編：</label>
-                                <input type="text" class="form-control mb-2" id="receiverEmpInput" placeholder="輸入接班人員編">
-                                <label class="form-label fw-bold text-primary">接班人密碼驗證：</label>
-                                <input type="password" class="form-control mb-2" id="receiverPwdInput" placeholder="請接班人輸入密碼">
-                                <label class="form-label fw-bold">備註：</label>
-                                <textarea class="form-control mb-3" id="handoverRemark" rows="2"></textarea>
-                                <button class="btn btn-danger w-100 fw-bold" id="generateHandoverBtn">📝 產生點班單並前往核對</button>
+                            <!-- 左半邊：交班鎖定、同一人備註檢核與接班確認 -->
+                            <div class="col-lg-4">
+                                <div class="p-3 bg-light border rounded mb-3">
+                                    <label class="form-label fw-bold small">選擇交班班別：</label>
+                                    <select class="form-select form-select-sm border-danger mb-2" id="handoverShiftSelect"></select>
+
+                                    <label class="form-label fw-bold small">交班人員編：</label>
+                                    <input type="text" class="form-control form-control-sm mb-2" id="handoverEmpOutput">
+
+                                    <label class="form-label fw-bold small text-primary">接班人員編：</label>
+                                    <input type="text" class="form-control form-control-sm mb-2" id="receiverEmpInput" placeholder="輸入接班人員編">
+
+                                    <label class="form-label fw-bold small text-primary">接班人密碼驗證：</label>
+                                    <input type="password" class="form-control form-control-sm mb-2" id="receiverPwdInput" placeholder="接班確認時驗證密碼">
+
+                                    <label class="form-label fw-bold small">備註（交／接班同人時必填）：</label>
+                                    <textarea class="form-control form-control-sm mb-3" id="handoverRemark" rows="2" placeholder="若交班與接班為同一人，請務必填寫原因備註"></textarea>
+
+                                    <button type="button" class="btn btn-danger btn-sm w-100 fw-bold mb-2" id="lockAndSaveHandoverBtn">
+                                        🔒 鎖定即時結存並產生／更新交班單
+                                    </button>
+                                    <button type="button" class="btn btn-success btn-sm w-100 fw-bold" id="confirmHandoverBtn">
+                                        ✅ 接班確認並封存快照
+                                    </button>
+                                </div>
+
+                                <!-- 目前待接班確認的交班單摘要 -->
+                                <div class="p-3 bg-white border border-warning rounded" id="pendingHandoverSummaryBox">
+                                    <div class="fw-bold small text-dark mb-1">📌 目前待接班確認單</div>
+                                    <div class="small text-muted" id="pendingHandoverDetailText">尚無待接班確認的交班單（按上方按鈕鎖定後可重複更新，直到接班確認）</div>
+                                </div>
                             </div>
-                            <div class="col-md-8">
-                                <div class="table-responsive" style="max-height: 450px;">
-                                    <table class="table table-bordered table-sm text-center"><thead class="table-danger"><tr><th>藥品代碼</th><th>藥品名稱</th><th>系統結存量</th><th>實體點交量</th></tr></thead><tbody id="handoverInventoryBody"></tbody></table>
+
+                            <!-- 右半邊：藥品清單、前班結存、當班加總、即時結存、實體量與可展開明細 -->
+                            <div class="col-lg-8">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+                                    <div class="fw-bold small text-dark">
+                                        📋 管制藥結存與當班異動清單（點「明細」可展開區間內調劑／退藥／調撥紀錄）
+                                    </div>
+                                    <span class="badge bg-secondary" id="handoverDrugCountBadge">0 項</span>
+                                </div>
+                                <div class="table-responsive border rounded" style="max-height: 540px; overflow-y: auto;">
+                                    <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 small">
+                                        <thead class="table-danger sticky-top">
+                                            <tr>
+                                                <th style="width:10%;">藥品代碼</th>
+                                                <th class="text-start">藥品名稱</th>
+                                                <th style="width:10%;">前班結存</th>
+                                                <th style="width:15%;">當班異動加總</th>
+                                                <th style="width:11%;">當班結存</th>
+                                                <th style="width:12%;">實體點交</th>
+                                                <th style="width:9%;">明細</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="handoverInventoryBody"></tbody>
+                                    </table>
                                 </div>
                             </div>
                         </div>
@@ -336,8 +382,27 @@
                 <!-- 交接班點交紀錄 -->
                 <div id="content-ctrl-handover-history" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
-                        <h5 class="text-danger fw-bold border-bottom pb-2 mb-3">📜 管制藥品交接班點交紀錄</h5>
-                        <div class="table-responsive"><table class="table table-bordered table-sm text-center align-middle"><thead class="table-danger"><tr><th>建立時間</th><th>班別</th><th>交班人</th><th>接班人</th><th>備註</th><th>狀態</th><th>操作</th></tr></thead><tbody id="handoverHistTableBody"></tbody></table></div>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                            <h5 class="text-danger fw-bold mb-0">📜 管制藥品交接班點交紀錄（含快照數量）</h5>
+                            <button type="button" class="btn btn-sm btn-outline-danger fw-bold" onclick="switchTab('ctrl-handover')">↩️ 返回管藥交接班作業</button>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-bordered table-sm text-center align-middle">
+                                <thead class="table-danger">
+                                    <tr>
+                                        <th>鎖定／建立時間</th>
+                                        <th>統計區間</th>
+                                        <th>班別</th>
+                                        <th>交班人</th>
+                                        <th>接班人</th>
+                                        <th>備註</th>
+                                        <th>狀態</th>
+                                        <th>快照／操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="handoverHistTableBody"></tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
 
