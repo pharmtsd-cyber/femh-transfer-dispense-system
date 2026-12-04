@@ -14,6 +14,30 @@ window.initSapSummaryView = async function() {
     await fetchAndRenderSapSummary();
 };
 
+function formatTaipeiDateTime(raw) {
+    if (!raw) return '-';
+    const str = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}T/.test(str) || str.endsWith('Z')) {
+        const d = new Date(str);
+        if (!isNaN(d.getTime())) {
+            return new Date(d.getTime() + 8 * 3600 * 1000)
+                .toISOString()
+                .replace('T', ' ')
+                .substring(0, 19);
+        }
+    }
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(str)) {
+        const d = new Date(str.replace(' ', 'T') + 'Z');
+        if (!isNaN(d.getTime())) {
+            return new Date(d.getTime() + 8 * 3600 * 1000)
+                .toISOString()
+                .replace('T', ' ')
+                .substring(0, 19);
+        }
+    }
+    return str;
+}
+
 function getSapBadgeHtml(status, reason) {
     if (status === '已輸入SAP') {
         return `<span class="badge bg-success">已輸入SAP</span>${reason ? `<div class="small text-muted">${API.escapeHtml(reason)}</div>` : ''}`;
@@ -39,7 +63,6 @@ function populateSapFlowOptions(rows) {
     }
 }
 
-// 分兩段 CSV：上段「依藥品代碼 (inv_code) 統計總量」、下段「明細清單」（數量皆為正整數）
 function printSapSummaryCsv() {
     const detailRows = filteredSapTransactions || [];
     if (!detailRows.length) {
@@ -74,8 +97,6 @@ function printSapSummaryCsv() {
     );
 
     const lines = [];
-
-    // 第一段：依藥品代碼 (inv_code) 統計總量
     lines.push(["【依藥品代碼 (inv_code) 統計總量】"].map(escapeCell).join(","));
     lines.push(["藥品代碼", "批價代碼", "藥品名稱", "筆數", "總數量(正整數)"].map(escapeCell).join(","));
     summaryList.forEach(s => {
@@ -90,7 +111,6 @@ function printSapSummaryCsv() {
 
     lines.push("");
 
-    // 第二段：明細清單（依藥品代碼與流向排序，數量皆為正整數）
     lines.push(["【明細清單】"].map(escapeCell).join(","));
     lines.push([
         "藥品代碼", "批價代碼", "藥品名稱", "流向", "撥出單位", "撥入單位",
@@ -118,14 +138,14 @@ function printSapSummaryCsv() {
             flowStr,
             item.out_dept || "",
             item.in_dept || "",
-            item.created_at || "",
+            formatTaipeiDateTime(item.created_at),
             positiveQty,
             item.is_ctrl ? "是" : "否",
             item.operator_name || "",
             item.sap_status || "待處理",
             item.sap_reason || "",
             item.sap_updated_by_name || "",
-            item.sap_updated_at || "",
+            formatTaipeiDateTime(item.sap_updated_at),
             item.remark || ""
         ].map(escapeCell).join(","));
     });
@@ -353,7 +373,7 @@ function renderSapSummaryView() {
                                 ${group.items.map(item => `
                                     <tr>
                                         <td><input type="checkbox" class="form-check-input sap-tx-checkbox" value="${item.id}" data-group-id="${collapseId}" onchange="updateSapSelectedCount()"></td>
-                                        <td class="font-monospace">${API.escapeHtml(item.created_at)}</td>
+                                        <td class="font-monospace">${API.escapeHtml(formatTaipeiDateTime(item.created_at))}</td>
                                         <td class="fw-bold">${Math.abs(Number(item.quantity || 0))}</td>
                                         <td>${API.escapeHtml(item.operator_name)}</td>
                                         <td class="text-start">${API.escapeHtml(item.remark || '-')}</td>
