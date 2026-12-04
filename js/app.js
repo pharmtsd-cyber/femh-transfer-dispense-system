@@ -259,8 +259,19 @@ async function handleLogin() {
         document.getElementById('userStationBadge').innerText = `📍 ${station}`;
 
         const navSapTab = document.getElementById('navSapSummaryTab');
+
         if (navSapTab) {
             navSapTab.classList.toggle('hidden', !canManageSap);
+        }
+
+        const navCtrlListTab = document.getElementById('navCtrlListSetupTab');
+        if (navCtrlListTab) {
+            navCtrlListTab.classList.toggle('hidden', !isAdmin);
+        }
+
+        const navUnitSetupTab = document.getElementById('navUnitSetupTab');
+        if (navUnitSetupTab) {
+            navUnitSetupTab.classList.toggle('hidden', !isAdmin);
         }
 
         document.getElementById('headerUserInfo').classList.remove('hidden');
@@ -296,6 +307,9 @@ async function handleLogin() {
 
 window.switchTab = function(tabName) {
     if (tabName === 'sap-summary' && !window.currentUser?.canManageSap) {
+        tabName = 'transfer';
+    }
+    if ((tabName === 'ctrl-list-setup' || tabName === 'unit-setup') && !window.currentUser?.isAdmin) {
         tabName = 'transfer';
     }
 
