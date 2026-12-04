@@ -184,6 +184,7 @@ async function handleLogin() {
         document.getElementById('sidebarToggleBtn')?.classList.remove('hidden');
 
         window.initOperatorAndDept?.();
+        window.initTransferModule?.(); 
         window.initCtrlDrugSection?.();
         window.initCtrlReturnSection?.();
         window.initCtrlHandoverSection?.();
