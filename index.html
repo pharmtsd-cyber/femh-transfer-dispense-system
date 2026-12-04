@@ -79,7 +79,6 @@
                                 <div class="col-md-6"><label class="form-label fw-bold small">📤 撥出單位</label><select class="form-select border-theme" id="outDept"></select></div>
                                 <div class="col-md-6"><label class="form-label fw-bold small">📥 撥入單位</label><select class="form-select border-theme" id="inDept"></select></div>
                             </div>
-                            <!-- 撥出/撥入單位下方警示區（放在 outDept / inDept 欄位後） -->
                             <div id="transferDeptAlertBox" class="alert alert-warning py-2 px-3 small mt-2 mb-0 hidden" role="alert"></div>
                             <div class="row g-2 mb-3 bg-light p-2 border rounded align-items-center position-relative">
                                 <div class="col-auto"><label class="fw-bold small mb-0">操作藥師：</label></div>
@@ -108,7 +107,6 @@
                             </div>
                         </div>
                     </div>
-                    <!-- 右側：近兩日調撥紀錄小卡 -->
                     <div class="col-lg-5">
                         <div class="card academic-card p-3 p-md-4 bg-white h-100">
                             <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
@@ -137,16 +135,170 @@
                     </div>
                 </div>
 
-                <!-- 調撥紀錄 -->
-                <div id="content-transfer-history" class="hidden">
+                <!-- 調撥明細（單位視角彙總與作廢） -->
+                <div id="content-export-summary" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
-                        <h5 class="text-theme fw-bold border-bottom pb-2 mb-3">📊 一般藥品調撥紀錄表</h5>
-                        <div class="row g-2 mb-3">
-                            <div class="col-md-3"><input type="date" class="form-control form-control-sm" id="transHistStartDate"></div>
-                            <div class="col-md-3"><input type="date" class="form-control form-control-sm" id="transHistEndDate"></div>
-                            <div class="col-md-2"><button class="btn btn-theme btn-sm w-100" id="transHistSearchBtn">🔍 查詢</button></div>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                            <div>
+                                <h5 class="text-primary fw-bold mb-0">📊 調撥明細</h5>
+                                <small class="text-muted" id="expPerspectiveLabel">目前視角：-</small>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <span class="badge bg-dark" id="expFlowCountBadge">0 個流向</span>
+                                <span class="badge bg-primary" id="expPageTotalBadge">共 0 筆</span>
+                            </div>
                         </div>
-                        <div class="table-responsive"><table class="table table-bordered table-sm text-center align-middle"><thead class="table-theme"><tr><th>時間</th><th>流向</th><th>藥品代碼</th><th>藥品名稱</th><th>數量</th><th>藥師</th><th>狀態</th><th>操作</th></tr></thead><tbody id="transHistTableBody"></tbody></table></div>
+
+                        <div class="p-3 bg-light border rounded mb-3">
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">開始日期</label>
+                                    <input type="date" class="form-control form-control-sm" id="expStartDate">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">結束日期</label>
+                                    <input type="date" class="form-control form-control-sm" id="expEndDate">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="small fw-bold">藥品關鍵字</label>
+                                    <input type="text" class="form-control form-control-sm" id="expDrugKeyword" placeholder="代碼或藥名...">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">管制藥篩選</label>
+                                    <select class="form-select form-select-sm" id="expIsCtrl">
+                                        <option value="全部">全部</option>
+                                        <option value="1">僅管制藥</option>
+                                        <option value="0">僅非管制藥</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="small fw-bold">SAP 狀態</label>
+                                    <select class="form-select form-select-sm" id="expSapStatus">
+                                        <option value="全部">全部狀態</option>
+                                        <option value="待處理">待處理</option>
+                                        <option value="已輸入SAP">已輸入SAP</option>
+                                        <option value="不輸入SAP">不輸入SAP</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="mt-3 pt-2 border-top">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+                                    <label class="small fw-bold text-dark mb-0">🚚 流向篩選（複選，預設帶出與登入單位相關流向）：</label>
+                                    <div class="d-flex gap-1">
+                                        <button type="button" class="btn btn-outline-primary py-0 px-2" style="font-size:0.75rem;" id="expFlowDefaultBtn">還原登入單位相關</button>
+                                        <button type="button" class="btn btn-outline-dark py-0 px-2" style="font-size:0.75rem;" id="expFlowSelectAllBtn">全選</button>
+                                        <button type="button" class="btn btn-outline-secondary py-0 px-2" style="font-size:0.75rem;" id="expFlowClearAllBtn">全取</button>
+                                    </div>
+                                </div>
+                                <div id="expFlowCheckboxContainer" class="d-flex flex-wrap gap-2 p-2 bg-white border rounded" style="max-height: 110px; overflow-y: auto;">
+                                    <span class="text-muted small">尚未載入流向</span>
+                                </div>
+                            </div>
+
+                            <div class="row g-2 mt-2 align-items-center">
+                                <div class="col-auto">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="expTodayBtn">📅 今天</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="expAllHistoryBtn">♾️ 全部歷史（不限日期）</button>
+                                </div>
+                                <div class="col-auto ms-auto d-flex gap-2">
+                                    <button type="button" class="btn btn-primary btn-sm fw-bold" id="expSearchBtn">🔍 查詢</button>
+                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="expDownloadCsvBtn">🖨️ 列印 CSV 檔</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="d-flex flex-wrap justify-content-between align-items-center p-2 mb-3 bg-white border border-danger rounded gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="small fw-bold text-danger" id="expSelectedCountLabel">已選 0 筆明細</span>
+                            </div>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <label for="expBatchVoidReasonInput" class="small fw-bold text-dark mb-0">作廢理由：</label>
+                                <input type="text" class="form-control form-control-sm" id="expBatchVoidReasonInput" value="輸入錯誤" placeholder="輸入作廢理由（預設輸入錯誤）" style="width: 220px;">
+                                <button type="button" class="btn btn-sm btn-danger fw-bold" id="expBatchVoidBtn">🗑️ 批次作廢</button>
+                            </div>
+                        </div>
+
+                        <div id="expGroupedContainer"></div>
+                    </div>
+                </div>
+
+                <!-- 藥庫SAP登帳匯總 -->
+                <div id="content-sap-summary" class="hidden">
+                    <div class="card academic-card p-3 p-md-4 bg-white">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                            <h5 class="text-primary fw-bold mb-0">📦 藥庫SAP登帳匯總</h5>
+                            <div class="d-flex gap-2">
+                                <span class="badge bg-dark" id="sapFlowCountBadge">0 個流向</span>
+                                <span class="badge bg-primary" id="sapPageTotalBadge">共 0 筆</span>
+                            </div>
+                        </div>
+
+                        <div class="p-3 bg-light border rounded mb-3">
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">開始日期（留空不限）</label>
+                                    <input type="date" class="form-control form-control-sm" id="sapStartDate">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">結束日期（留空不限）</label>
+                                    <input type="date" class="form-control form-control-sm" id="sapEndDate">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">流向（撥出 ➔ 撥入）</label>
+                                    <select class="form-select form-select-sm" id="sapFlowFilter">
+                                        <option value="全部">全部流向</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">藥品關鍵字</label>
+                                    <input type="text" class="form-control form-control-sm" id="sapDrugKeyword" placeholder="代碼或藥名...">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">管制藥篩選</label>
+                                    <select class="form-select form-select-sm" id="sapIsCtrl">
+                                        <option value="全部">全部</option>
+                                        <option value="1">僅管制藥</option>
+                                        <option value="0">僅非管制藥</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">SAP 狀態</label>
+                                    <select class="form-select form-select-sm" id="sapStatusFilter">
+                                        <option value="待處理">待處理（未標記）</option>
+                                        <option value="全部">全部狀態</option>
+                                        <option value="已輸入SAP">已輸入SAP</option>
+                                        <option value="不輸入SAP">不輸入SAP</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="row g-2 mt-2 align-items-center">
+                                <div class="col-auto">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="sapAllHistoryBtn">♾️ 全部歷史（不限日期）</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="sapTodayBtn">📅 僅看今日</button>
+                                </div>
+                                <div class="col-auto ms-auto d-flex gap-2">
+                                    <button type="button" class="btn btn-primary btn-sm fw-bold" id="sapSearchBtn">🔍 查詢</button>
+                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="sapDownloadCsvBtn">🖨️ 列印 CSV 檔</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="sapActionToolbar" class="d-flex flex-wrap justify-content-between align-items-center p-2 mb-3 bg-white border border-primary rounded gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-dark" id="sapSelectAllBtn">☑️ 全選</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="sapDeselectAllBtn">⬜ 全取</button>
+                                <span class="small fw-bold text-primary" id="sapSelectedCountLabel">已選 0 筆明細</span>
+                            </div>
+                            <div id="sapManageControls" class="d-flex flex-wrap align-items-center gap-2">
+                                <input type="text" class="form-control form-control-sm" id="sapBatchReasonInput" placeholder="原因／備註（非必填）" style="width: 220px;">
+                                <button type="button" class="btn btn-sm btn-success fw-bold" id="sapBatchMarkDoneBtn">✅ 已輸入SAP</button>
+                                <button type="button" class="btn btn-sm btn-warning text-dark fw-bold" id="sapBatchMarkSkipBtn">⏭️ 不輸入SAP</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="sapBatchClearBtn">↩️ 改回待處理</button>
+                            </div>
+                        </div>
+
+                        <div id="sapGroupedContainer"></div>
                     </div>
                 </div>
 
@@ -320,175 +472,6 @@
                     </div>
                 </div>
 
-                <!-- 分頁一：藥庫SAP登帳匯總（限藥品管理組或管理員） -->
-                <div id="content-sap-summary" class="hidden">
-                    <div class="card academic-card p-3 p-md-4 bg-white">
-                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                            <h5 class="text-primary fw-bold mb-0">📦 藥庫SAP登帳匯總</h5>
-                            <div class="d-flex gap-2">
-                                <span class="badge bg-dark" id="sapFlowCountBadge">0 個流向</span>
-                                <span class="badge bg-primary" id="sapPageTotalBadge">共 0 筆</span>
-                            </div>
-                        </div>
-
-                        <div class="p-3 bg-light border rounded mb-3">
-                            <div class="row g-2 align-items-end">
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">開始日期（留空不限）</label>
-                                    <input type="date" class="form-control form-control-sm" id="sapStartDate">
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">結束日期（留空不限）</label>
-                                    <input type="date" class="form-control form-control-sm" id="sapEndDate">
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">流向（撥出 ➔ 撥入）</label>
-                                    <select class="form-select form-select-sm" id="sapFlowFilter">
-                                        <option value="全部">全部流向</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">藥品關鍵字</label>
-                                    <input type="text" class="form-control form-control-sm" id="sapDrugKeyword" placeholder="代碼或藥名...">
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">管制藥篩選</label>
-                                    <select class="form-select form-select-sm" id="sapIsCtrl">
-                                        <option value="全部">全部</option>
-                                        <option value="1">僅管制藥</option>
-                                        <option value="0">僅非管制藥</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">SAP 狀態</label>
-                                    <select class="form-select form-select-sm" id="sapStatusFilter">
-                                        <option value="待處理">待處理（未標記）</option>
-                                        <option value="全部">全部狀態</option>
-                                        <option value="已輸入SAP">已輸入SAP</option>
-                                        <option value="不輸入SAP">不輸入SAP</option>
-                                    </select>
-                                </div>
-                            </div>
-                            <div class="row g-2 mt-2 align-items-center">
-                                <div class="col-auto">
-                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="sapAllHistoryBtn">♾️ 全部歷史（不限日期）</button>
-                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="sapTodayBtn">📅 僅看今日</button>
-                                </div>
-                                <div class="col-auto ms-auto">
-                                    <button type="button" class="btn btn-primary btn-sm fw-bold" id="sapSearchBtn">🔍 查詢</button>
-                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="sapDownloadCsvBtn">🖨️ 列印 CSV 檔</button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div id="sapActionToolbar" class="d-flex flex-wrap justify-content-between align-items-center p-2 mb-3 bg-white border border-primary rounded gap-2">
-                            <div class="d-flex align-items-center gap-2">
-                                <button type="button" class="btn btn-sm btn-outline-dark" id="sapSelectAllBtn">☑️ 全選</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" id="sapDeselectAllBtn">⬜ 全取</button>
-                                <span class="small fw-bold text-primary" id="sapSelectedCountLabel">已選 0 筆明細</span>
-                            </div>
-                            <div id="sapManageControls" class="d-flex flex-wrap align-items-center gap-2">
-                                <input type="text" class="form-control form-control-sm" id="sapBatchReasonInput" placeholder="原因／備註（非必填）" style="width: 220px;">
-                                <button type="button" class="btn btn-sm btn-success fw-bold" id="sapBatchMarkDoneBtn">✅ 已輸入SAP</button>
-                                <button type="button" class="btn btn-sm btn-warning text-dark fw-bold" id="sapBatchMarkSkipBtn">⏭️ 不輸入SAP</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" id="sapBatchClearBtn">↩️ 改回待處理</button>
-                            </div>
-                        </div>
-
-                        <div id="sapGroupedContainer"></div>
-                    </div>
-                </div>
-
-                <!-- 分頁：調撥明細（單位視角彙總與作廢） -->
-                <div id="content-export-summary" class="hidden">
-                    <div class="card academic-card p-3 p-md-4 bg-white">
-                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                            <div>
-                                <h5 class="text-primary fw-bold mb-0">📊 調撥明細</h5>
-                                <small class="text-muted" id="expPerspectiveLabel">目前視角：-</small>
-                            </div>
-                            <div class="d-flex gap-2">
-                                <span class="badge bg-dark" id="expFlowCountBadge">0 個流向</span>
-                                <span class="badge bg-primary" id="expPageTotalBadge">共 0 筆</span>
-                            </div>
-                        </div>
-
-                        <div class="p-3 bg-light border rounded mb-3">
-                            <div class="row g-2 align-items-end">
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">開始日期</label>
-                                    <input type="date" class="form-control form-control-sm" id="expStartDate">
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">結束日期</label>
-                                    <input type="date" class="form-control form-control-sm" id="expEndDate">
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="small fw-bold">藥品關鍵字</label>
-                                    <input type="text" class="form-control form-control-sm" id="expDrugKeyword" placeholder="代碼或藥名...">
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">管制藥篩選</label>
-                                    <select class="form-select form-select-sm" id="expIsCtrl">
-                                        <option value="全部">全部</option>
-                                        <option value="1">僅管制藥</option>
-                                        <option value="0">僅非管制藥</option>
-                                    </select>
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="small fw-bold">SAP 狀態</label>
-                                    <select class="form-select form-select-sm" id="expSapStatus">
-                                        <option value="全部">全部狀態</option>
-                                        <option value="待處理">待處理</option>
-                                        <option value="已輸入SAP">已輸入SAP</option>
-                                        <option value="不輸入SAP">不輸入SAP</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <!-- 流向複選區（預設勾選與登入單位相關的流向） -->
-                            <div class="mt-3 pt-2 border-top">
-                                <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
-                                    <label class="small fw-bold text-dark mb-0">🚚 流向篩選（複選，預設帶出與登入單位相關流向）：</label>
-                                    <div class="d-flex gap-1">
-                                        <button type="button" class="btn btn-outline-primary py-0 px-2" style="font-size:0.75rem;" id="expFlowDefaultBtn">還原登入單位相關</button>
-                                        <button type="button" class="btn btn-outline-dark py-0 px-2" style="font-size:0.75rem;" id="expFlowSelectAllBtn">全選</button>
-                                        <button type="button" class="btn btn-outline-secondary py-0 px-2" style="font-size:0.75rem;" id="expFlowClearAllBtn">全取</button>
-                                    </div>
-                                </div>
-                                <div id="expFlowCheckboxContainer" class="d-flex flex-wrap gap-2 p-2 bg-white border rounded" style="max-height: 110px; overflow-y: auto;">
-                                    <span class="text-muted small">尚未載入流向</span>
-                                </div>
-                            </div>
-
-                            <div class="row g-2 mt-2 align-items-center">
-                                <div class="col-auto">
-                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="expTodayBtn">📅 今天</button>
-                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="expAllHistoryBtn">♾️ 全部歷史（不限日期）</button>
-                                </div>
-                                <div class="col-auto ms-auto d-flex gap-2">
-                                    <button type="button" class="btn btn-primary btn-sm fw-bold" id="expSearchBtn">🔍 查詢</button>
-                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="expDownloadCsvBtn">🖨️ 列印 CSV 檔</button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 批次作廢操作列 -->
-                        <div class="d-flex flex-wrap justify-content-between align-items-center p-2 mb-3 bg-white border border-danger rounded gap-2">
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="small fw-bold text-danger" id="expSelectedCountLabel">已選 0 筆明細</span>
-                            </div>
-                            <div class="d-flex flex-wrap align-items-center gap-2">
-                                <label for="expBatchVoidReasonInput" class="small fw-bold text-dark mb-0">作廢理由：</label>
-                                <input type="text" class="form-control form-control-sm" id="expBatchVoidReasonInput" value="輸入錯誤" placeholder="輸入作廢理由（預設輸入錯誤）" style="width: 220px;">
-                                <button type="button" class="btn btn-sm btn-danger fw-bold" id="expBatchVoidBtn">🗑️ 批次作廢</button>
-                            </div>
-                        </div>
-
-                        <div id="expGroupedContainer"></div>
-                    </div>
-                </div>
-
                 <!-- 管制藥清單建置 -->
                 <div id="content-ctrl-list-setup" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
@@ -528,10 +511,9 @@
                     </div>
                 </div>
 
-                <!-- 藥品主檔維護（臨時新增 + 模糊篩選改名） -->
+                <!-- 藥品主檔維護 -->
                 <div id="content-drug-master-add" class="hidden">
                     <div class="row g-3">
-                        <!-- 左側：臨時新增品項 -->
                         <div class="col-lg-6">
                             <div class="card academic-card p-3 p-md-4 bg-white h-100">
                                 <h5 class="fw-bold border-bottom pb-2 mb-3">➕ 藥品主檔臨時新增</h5>
@@ -550,7 +532,6 @@
                             </div>
                         </div>
 
-                        <!-- 右側：模糊篩選編輯現有主檔（僅可改藥品名稱，不可改代碼） -->
                         <div class="col-lg-6">
                             <div class="card academic-card p-3 p-md-4 bg-white h-100">
                                 <h5 class="fw-bold border-bottom pb-2 mb-3">✏️ 編輯現有藥品主檔名稱</h5>
@@ -602,7 +583,6 @@
                             </div>
                         </div>
 
-                        <!-- 1. 類別新增與修改區塊 -->
                         <div class="mb-4 p-3 bg-light border border-primary border-opacity-50 rounded">
                             <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-1">
                                 <h6 class="fw-bold text-primary mb-0">🏷️ 單位類別管理（新增類別／修改名稱／啟用停用，僅留檔不刪除）</h6>
@@ -632,7 +612,6 @@
                             </div>
                         </div>
 
-                        <!-- 2. 新增單位表單（不填寫排序數字） -->
                         <div class="row g-2 mb-4 p-3 bg-light border rounded align-items-end">
                             <div class="col-md-3">
                                 <label class="form-label small fw-bold mb-1">所屬類別</label>
@@ -647,7 +626,6 @@
                             </div>
                         </div>
 
-                        <!-- 3. 上方段落：停用單位清單 -->
                         <div class="mb-4">
                             <div class="d-flex justify-content-between align-items-center mb-2">
                                 <h6 class="fw-bold text-secondary mb-0">🚫 停用單位清單（僅留檔，不參與調撥選單）</h6>
@@ -656,7 +634,6 @@
                             <div id="unitInactiveGroupsContainer"></div>
                         </div>
 
-                        <!-- 4. 下方段落：啟用單位清單（依類別分組 + 拖拉排序 + 存檔） -->
                         <div>
                             <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
                                 <div>
