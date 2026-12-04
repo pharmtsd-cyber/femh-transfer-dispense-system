@@ -23,6 +23,30 @@ function getTaipeiTodayStr() {
     return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
 }
 
+function formatTaipeiDateTime(raw) {
+    if (!raw) return '-';
+    const str = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}T/.test(str) || str.endsWith('Z')) {
+        const d = new Date(str);
+        if (!isNaN(d.getTime())) {
+            return new Date(d.getTime() + 8 * 3600 * 1000)
+                .toISOString()
+                .replace('T', ' ')
+                .substring(0, 19);
+        }
+    }
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(str)) {
+        const d = new Date(str.replace(' ', 'T') + 'Z');
+        if (!isNaN(d.getTime())) {
+            return new Date(d.getTime() + 8 * 3600 * 1000)
+                .toISOString()
+                .replace('T', ' ')
+                .substring(0, 19);
+        }
+    }
+    return str;
+}
+
 function setExportDatesToToday() {
     const today = getTaipeiTodayStr();
     const startEl = document.getElementById('expStartDate');
@@ -40,7 +64,7 @@ function updatePerspectiveLabel() {
     const unit = getCurrentUserUnitName();
     if (el) {
         el.innerText = unit
-            ? `目前視角單位：${unit}（撥入本單位為「+」，撥出至他單位為「-」；已標記 SAP 或已作廢不可作廢）`
+            ? `目前視角單位：${unit}（撥入本單位為「+」，撥出至他單位為「-」；請展開明細勾選或單筆作廢，已標記 SAP 或已作廢不可作廢）`
             : '目前視角：全部單位';
     }
 }
@@ -152,7 +176,6 @@ function renderExportFlowCheckboxes(rows) {
     });
 }
 
-// 分兩段 CSV：上段「依藥品代碼 (inv_code) 統計總量」、下段「明細清單」（數量依登入單位視角正負號）
 function printUnitPerspectiveCsv() {
     const detailRows = filteredExportTransactions || [];
     const summaryRows = currentExportSummaryList || [];
@@ -169,7 +192,6 @@ function printUnitPerspectiveCsv() {
 
     const lines = [];
 
-    // 第一段：依藥品代碼 (inv_code) 統計總量
     lines.push(["【依藥品代碼 (inv_code) 統計總量】"].map(escapeCell).join(","));
     lines.push(["藥品代碼", "批價代碼", "藥品名稱", "筆數", "總數量(單位視角)"].map(escapeCell).join(","));
     summaryRows.forEach(s => {
@@ -184,7 +206,6 @@ function printUnitPerspectiveCsv() {
 
     lines.push("");
 
-    // 第二段：明細清單（依流向排序，數量依登入單位視角正負號）
     lines.push(["【明細清單】"].map(escapeCell).join(","));
     lines.push([
         "時間", "撥出單位", "撥入單位", "流向", "管制藥",
@@ -204,7 +225,7 @@ function printUnitPerspectiveCsv() {
         const flowStr = `${r.out_dept || '-'} -> ${r.in_dept || '-'}`;
         const signedQty = r.record_status === '已作廢' ? 0 : getSignedQtyForUnit(r);
         lines.push([
-            r.created_at || "",
+            formatTaipeiDateTime(r.created_at),
             r.out_dept || "",
             r.in_dept || "",
             flowStr,
@@ -427,16 +448,9 @@ function renderExportGroupedView() {
         drugMap.forEach((group) => {
             drugIdx++;
             const collapseId = `expDetail_${groupIdx}_${drugIdx}`;
-            const voidableItems = group.items.filter(i => i.record_status !== '已作廢' && !i.sap_status);
-            const hasVoidable = voidableItems.length > 0;
 
             rowsHtml += `
                 <tr class="table-white">
-                    <td>
-                        ${hasVoidable
-                            ? `<input type="checkbox" class="form-check-input exp-group-checkbox" data-target-collapse="${collapseId}" onchange="onExpGroupCheckboxChange(this)">`
-                            : `<span class="text-muted">-</span>`}
-                    </td>
                     <td class="fw-bold font-monospace">${API.escapeHtml(group.inv_code)}</td>
                     <td class="font-monospace">${API.escapeHtml(group.price_code || '-')}</td>
                     <td class="text-start fw-bold">${API.escapeHtml(group.drug_name)}</td>
@@ -447,7 +461,7 @@ function renderExportGroupedView() {
                     </td>
                 </tr>
                 <tr id="${collapseId}" class="hidden bg-light">
-                    <td colspan="7" class="p-2">
+                    <td colspan="6" class="p-2">
                         <table class="table table-sm table-bordered mb-0 text-center align-middle bg-white">
                             <thead class="table-secondary small">
                                 <tr>
@@ -483,7 +497,7 @@ function renderExportGroupedView() {
                                                     ? `<input type="checkbox" class="form-check-input exp-tx-checkbox" value="${item.id}" data-group-id="${collapseId}" onchange="updateExportSelectedCount()">`
                                                     : `<span class="text-muted">-</span>`}
                                             </td>
-                                            <td class="font-monospace">${API.escapeHtml(item.created_at)}</td>
+                                            <td class="font-monospace">${API.escapeHtml(formatTaipeiDateTime(item.created_at))}</td>
                                             <td>${isVoid ? `<span class="text-decoration-line-through">${getSignedQtyForUnit(item)}</span>` : formatSignedQtyBadge(signedQty)}</td>
                                             <td>${API.escapeHtml(item.operator_name)}</td>
                                             <td>${getExportSapBadgeHtml(item.sap_status, item.sap_reason)}</td>
@@ -512,7 +526,6 @@ function renderExportGroupedView() {
                     <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
                         <thead class="table-light">
                             <tr>
-                                <th style="width:5%;">選取</th>
                                 <th style="width:12%;">藥品代碼</th>
                                 <th style="width:11%;">批價代碼</th>
                                 <th>藥品名稱</th>
@@ -534,14 +547,6 @@ function renderExportGroupedView() {
 
 window.toggleExpDetailRow = function(collapseId) {
     document.getElementById(collapseId)?.classList.toggle('hidden');
-};
-
-window.onExpGroupCheckboxChange = function(groupCb) {
-    const collapseId = groupCb.getAttribute('data-target-collapse');
-    document.querySelectorAll(`.exp-tx-checkbox[data-group-id="${collapseId}"]`).forEach(cb => {
-        cb.checked = groupCb.checked;
-    });
-    updateExportSelectedCount();
 };
 
 window.updateExportSelectedCount = function() {
@@ -572,7 +577,7 @@ async function submitBatchVoidExportRows() {
         .map(cb => parseInt(cb.value, 10));
 
     if (!ids.length) {
-        Swal.fire('提醒', '請先勾選至少一筆可作廢的調撥明細', 'warning');
+        Swal.fire('提醒', '請先展開明細並勾選至少一筆可作廢的調撥紀錄', 'warning');
         return;
     }
 
