@@ -256,7 +256,6 @@ function bindTransferOperatorEvents() {
                 listDiv.appendChild(div);
             });
 
-            // 預設選擇清單第一個
             transferOpActiveIdx = 0;
             highlightTransferOpItems(listDiv);
         });
@@ -393,7 +392,6 @@ function bindTransferModeAndKeyboardEvents() {
                 listDiv.appendChild(div);
             });
 
-            // 預設選擇清單第一個
             transferDrugActiveIdx = 0;
             highlightTransferDrugItems(listDiv);
         });
@@ -434,7 +432,6 @@ function resolveDrugFromBarcode(rawCode) {
     const clean = (rawCode || '').trim().toUpperCase();
     if (!clean) return { drug: null, qty: 1 };
 
-    // 1. 先比對多組條碼表完整字串
     const bcMatch = (window.allCtrlBarcodesDB || []).find(
         b => (b.barcode || '').trim().toUpperCase() === clean
     );
@@ -445,11 +442,9 @@ function resolveDrugFromBarcode(rawCode) {
         if (byInv) return { drug: byInv, qty: 1 };
     }
 
-    // 2. 支援以 ; 或 | 或空白分隔的條碼（例如 025601;IPARA0;71013;1;...）
     const tokens = clean.split(/[;|,\s]+/).map(t => t.trim()).filter(Boolean);
     const candidates = tokens.length ? tokens : [clean];
 
-    // 優先比對完整符合 price_code 或 inv_code 的區段
     for (const tok of candidates) {
         const exact = (window.realDrugDB || []).find(
             d => (d.price_code || '').trim().toUpperCase() === tok ||
@@ -464,7 +459,6 @@ function resolveDrugFromBarcode(rawCode) {
         }
     }
 
-    // 若單一字串無分隔符，嘗試前 6 碼或去 P 開頭比對
     const first = candidates[0];
     const prefix6 = first.length >= 6 ? first.substring(0, 6) : first;
     const prefixMatch = (window.realDrugDB || []).find(
@@ -613,7 +607,46 @@ function getTaipeiDateStr(offsetDays = 0) {
     return d.toISOString().split('T')[0];
 }
 
+function toTaipeiDateTimeStr(raw) {
+    if (!raw) return '';
+    const str = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}T/.test(str) || str.endsWith('Z')) {
+        const d = new Date(str);
+        if (!isNaN(d.getTime())) {
+            return new Date(d.getTime() + 8 * 3600 * 1000)
+                .toISOString()
+                .replace('T', ' ')
+                .substring(0, 19);
+        }
+    }
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(str)) {
+        const d = new Date(str.replace(' ', 'T') + 'Z');
+        if (!isNaN(d.getTime())) {
+            return new Date(d.getTime() + 8 * 3600 * 1000)
+                .toISOString()
+                .replace('T', ' ')
+                .substring(0, 19);
+        }
+    }
+    return str;
+}
+
+function updateTransferDayLabels() {
+    const todayStr = getTaipeiDateStr(0);
+    const yesterdayStr = getTaipeiDateStr(-1);
+    const targetDate = transferSelectedDay === 'yesterday' ? yesterdayStr : todayStr;
+
+    const todayBtn = document.getElementById('transDayTodayBtn');
+    const yesterdayBtn = document.getElementById('transDayYesterdayBtn');
+    const badge = document.getElementById('transDayDateBadge');
+
+    if (todayBtn) todayBtn.textContent = `今日 (${todayStr})`;
+    if (yesterdayBtn) yesterdayBtn.textContent = `昨日 (${yesterdayStr})`;
+    if (badge) badge.textContent = targetDate;
+}
+
 function bindTransferDaySwitchEvents() {
+    updateTransferDayLabels();
     const todayBtn = document.getElementById('transDayTodayBtn');
     const yesterdayBtn = document.getElementById('transDayYesterdayBtn');
 
@@ -625,6 +658,7 @@ function bindTransferDaySwitchEvents() {
             todayBtn.classList.remove('btn-outline-primary');
             yesterdayBtn?.classList.remove('btn-primary', 'active');
             yesterdayBtn?.classList.add('btn-outline-primary');
+            updateTransferDayLabels();
             await window.loadRecentTwoDaysTransfers?.();
         });
     }
@@ -637,12 +671,14 @@ function bindTransferDaySwitchEvents() {
             yesterdayBtn.classList.remove('btn-outline-primary');
             todayBtn?.classList.remove('btn-primary', 'active');
             todayBtn?.classList.add('btn-outline-primary');
+            updateTransferDayLabels();
             await window.loadRecentTwoDaysTransfers?.();
         });
     }
 }
 
 window.loadRecentTwoDaysTransfers = async function() {
+    updateTransferDayLabels();
     const tbody = document.getElementById('recentTwoDaysTransferBody');
     if (!tbody) return;
 
@@ -658,14 +694,17 @@ window.loadRecentTwoDaysTransfers = async function() {
         });
         recentTwoDaysCache = Array.isArray(rows) ? rows : [];
 
-        const dayRows = recentTwoDaysCache.filter(r => String(r.created_at || '').startsWith(targetDate));
+        const dayRows = recentTwoDaysCache.filter(r =>
+            toTaipeiDateTimeStr(r.created_at).startsWith(targetDate)
+        );
 
         tbody.innerHTML = dayRows.map(r => {
             const isVoid = r.record_status === '已作廢';
-            const timePart = String(r.created_at || '').split(' ')[1] || String(r.created_at || '');
+            const taipeiDt = toTaipeiDateTimeStr(r.created_at);
+            const timePart = taipeiDt.split(' ')[1] || taipeiDt;
             return `
                 <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
-                    <td class="font-monospace">${API.escapeHtml(timePart)}</td>
+                    <td class="font-monospace" title="${API.escapeHtml(taipeiDt)}">${API.escapeHtml(timePart)}</td>
                     <td>${API.escapeHtml(r.out_dept || '-')} → ${API.escapeHtml(r.in_dept || '-')}</td>
                     <td class="text-start">
                         <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
@@ -682,7 +721,7 @@ window.loadRecentTwoDaysTransfers = async function() {
                     </td>
                 </tr>
             `;
-        }).join('') || `<tr><td colspan="6" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}尚無調撥紀錄</td></tr>`;
+        }).join('') || `<tr><td colspan="6" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無調撥紀錄</td></tr>`;
     } catch (err) {
         tbody.innerHTML = `<tr><td colspan="6" class="text-danger py-3">載入失敗：${API.escapeHtml(err.message)}</td></tr>`;
     }
