@@ -200,6 +200,9 @@ function renderSapSummaryView() {
     let groupIdx = 0;
     flowMap.forEach((drugMap, flowName) => {
         groupIdx++;
+        const itemCount = drugMap.size;
+        const txTotalCount = Array.from(drugMap.values()).reduce((sum, g) => sum + g.items.length, 0);
+
         let rowsHtml = '';
         let drugIdx = 0;
         drugMap.forEach((group) => {
@@ -264,8 +267,12 @@ function renderSapSummaryView() {
 
         html += `
             <div class="card mb-3 border-secondary shadow-sm">
-                <div class="card-header bg-light d-flex justify-content-between align-items-center py-2">
-                    <strong class="text-dark">🚚 流向：${API.escapeHtml(flowName)}</strong>
+                <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <strong class="text-dark">🚚 流向：${API.escapeHtml(flowName)}</strong>
+                        <span class="badge bg-primary">${itemCount} 項</span>
+                        <span class="badge bg-light text-dark border">${txTotalCount} 筆明細</span>
+                    </div>
                     <div class="d-flex gap-2 align-items-center">
                         <button type="button" class="btn btn-sm btn-outline-primary py-0" onclick="toggleFlowGroupCheckboxes('flowCard_${groupIdx}', true)">全選此流向</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary py-0" onclick="toggleFlowGroupCheckboxes('flowCard_${groupIdx}', false)">全取</button>
