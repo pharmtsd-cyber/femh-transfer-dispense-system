@@ -398,11 +398,18 @@
                     </div>
                 </div>
 
-                <!-- 分頁：調撥明細 -->
+                <!-- 分頁：調撥明細（單位視角彙總與作廢） -->
                 <div id="content-export-summary" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                            <h5 class="text-primary fw-bold mb-0">📊 調撥明細</h5>
+                            <div>
+                                <h5 class="text-primary fw-bold mb-0">📊 調撥明細</h5>
+                                <small class="text-muted" id="expPerspectiveLabel">目前視角：-</small>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <span class="badge bg-dark" id="expFlowCountBadge">0 個流向</span>
+                                <span class="badge bg-primary" id="expPageTotalBadge">共 0 筆</span>
+                            </div>
                         </div>
 
                         <div class="p-3 bg-light border rounded mb-3">
@@ -443,9 +450,9 @@
                                 <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
                                     <label class="small fw-bold text-dark mb-0">🚚 流向篩選（複選，預設帶出與登入單位相關流向）：</label>
                                     <div class="d-flex gap-1">
-                                        <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2" style="font-size:0.75rem;" id="expFlowDefaultBtn">還原登入單位相關</button>
-                                        <button type="button" class="btn btn-xs btn-outline-dark py-0 px-2" style="font-size:0.75rem;" id="expFlowSelectAllBtn">全選</button>
-                                        <button type="button" class="btn btn-xs btn-outline-secondary py-0 px-2" style="font-size:0.75rem;" id="expFlowClearAllBtn">全取</button>
+                                        <button type="button" class="btn btn-outline-primary py-0 px-2" style="font-size:0.75rem;" id="expFlowDefaultBtn">還原登入單位相關</button>
+                                        <button type="button" class="btn btn-outline-dark py-0 px-2" style="font-size:0.75rem;" id="expFlowSelectAllBtn">全選</button>
+                                        <button type="button" class="btn btn-outline-secondary py-0 px-2" style="font-size:0.75rem;" id="expFlowClearAllBtn">全取</button>
                                     </div>
                                 </div>
                                 <div id="expFlowCheckboxContainer" class="d-flex flex-wrap gap-2 p-2 bg-white border rounded" style="max-height: 110px; overflow-y: auto;">
@@ -459,52 +466,26 @@
                                     <button type="button" class="btn btn-outline-secondary btn-sm" id="expAllHistoryBtn">♾️ 全部歷史（不限日期）</button>
                                 </div>
                                 <div class="col-auto ms-auto d-flex gap-2">
-                                    <button type="button" class="btn btn-primary btn-sm fw-bold" id="expSearchBtn">🔍 查詢統計</button>
-                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="expDownloadCsvBtn">⬇️ 下載 CSV（含統計與明細）</button>
+                                    <button type="button" class="btn btn-primary btn-sm fw-bold" id="expSearchBtn">🔍 查詢</button>
+                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="expDownloadCsvBtn">🖨️ 列印 CSV 檔</button>
                                 </div>
                             </div>
                         </div>
 
-                        <div class="mb-4">
-                            <div class="d-flex align-items-center gap-2 mb-2">
-                                <h6 class="fw-bold text-primary mb-0">📊 依藥品代碼 (inv_code) 統計總量</h6>
-                                <span class="badge bg-primary" id="expSummaryCountBadge">0 項</span>
+                        <!-- 批次作廢操作列 -->
+                        <div class="d-flex flex-wrap justify-content-between align-items-center p-2 mb-3 bg-white border border-danger rounded gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-dark" id="expSelectAllBtn">☑️ 全選</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="expDeselectAllBtn">⬜ 全取</button>
+                                <span class="small fw-bold text-danger" id="expSelectedCountLabel">已選 0 筆明細</span>
                             </div>
-                            <div class="table-responsive">
-                                <table class="table table-bordered table-sm text-center align-middle mb-0">
-                                    <thead class="table-primary">
-                                        <tr><th>藥品代碼</th><th>批價代碼</th><th>藥品名稱</th><th>筆數</th><th>總數量</th></tr>
-                                    </thead>
-                                    <tbody id="expSummaryBody"></tbody>
-                                </table>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <input type="text" class="form-control form-control-sm" id="expBatchVoidReasonInput" value="輸入錯誤" placeholder="作廢理由（可修改，預設輸入錯誤）" style="width: 240px;">
+                                <button type="button" class="btn btn-sm btn-danger fw-bold" id="expBatchVoidBtn">🗑️ 批次作廢</button>
                             </div>
                         </div>
 
-                        <div>
-                            <div class="d-flex align-items-center gap-2 mb-2">
-                                <h6 class="fw-bold text-secondary mb-0">📋 明細清單</h6>
-                                <span class="badge bg-secondary" id="expDetailCountBadge">0 項</span>
-                            </div>
-                            <div class="table-responsive" style="max-height: 480px;">
-                                <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
-                                    <thead class="table-light">
-                                        <tr>
-                                            <th>時間</th>
-                                            <th>流向</th>
-                                            <th>管制</th>
-                                            <th>藥品代碼</th>
-                                            <th>批價代碼</th>
-                                            <th>藥品名稱</th>
-                                            <th>數量</th>
-                                            <th>藥師</th>
-                                            <th>SAP 狀態 / 原因</th>
-                                            <th>狀態 / 作廢</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="expDetailBody"></tbody>
-                                </table>
-                            </div>
-                        </div>
+                        <div id="expGroupedContainer"></div>
                     </div>
                 </div>
 
