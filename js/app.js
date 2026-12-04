@@ -9,11 +9,22 @@ window.transferUnitsDB = [];
 window.currentUser = {};
 window.workMode = 'personal';
 window.ctrlSystemStatus = 'LOCKED_PRE';
+let isLoggingIn = false;
 
 document.addEventListener('DOMContentLoaded', async () => {
     bindBaseUIEvents();
     await fetchSystemData();
+    focusEmpIdInput();
 });
+
+function focusEmpIdInput() {
+    setTimeout(() => {
+        const empInput = document.getElementById('empIdInput');
+        if (empInput && !empInput.disabled) {
+            empInput.focus();
+        }
+    }, 30);
+}
 
 function bindBaseUIEvents() {
     const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
@@ -27,6 +38,7 @@ function bindBaseUIEvents() {
         stationSelect.addEventListener('change', (e) => {
             localStorage.setItem('workStation', e.target.value);
             applyTheme(e.target.value);
+            focusEmpIdInput();
         });
     }
 
@@ -42,8 +54,32 @@ function bindBaseUIEvents() {
         });
     }
 
+    const empIdInput = document.getElementById('empIdInput');
+    const pwdInput = document.getElementById('pwdInput');
+
+    if (empIdInput) {
+        empIdInput.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            const val = empIdInput.value.trim().toUpperCase();
+            if (!val) {
+                focusEmpIdInput();
+                return;
+            }
+            empIdInput.value = val;
+            pwdInput?.focus();
+        });
+    }
+
+    if (pwdInput) {
+        pwdInput.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            handleLogin();
+        });
+    }
+
     document.getElementById('loginBtn')?.addEventListener('click', handleLogin);
-    document.getElementById('pwdInput')?.addEventListener('keypress', (e) => { if (e.key === 'Enter') handleLogin(); });
     document.getElementById('logoutBtn')?.addEventListener('click', () => location.reload());
 
     document.querySelectorAll('#mainTabs .nav-link').forEach(tab => {
@@ -153,12 +189,36 @@ window.populateStationAndTransferSelects = function() {
     window.applyTransferDefaultDepts?.();
 };
 
+function resetLoginInputsAndFocus() {
+    const empIdInput = document.getElementById('empIdInput');
+    const pwdInput = document.getElementById('pwdInput');
+    if (empIdInput) empIdInput.value = '';
+    if (pwdInput) pwdInput.value = '';
+    focusEmpIdInput();
+}
+
 async function handleLogin() {
-    const empId = (document.getElementById('empIdInput')?.value || "").trim().toUpperCase();
-    const password = (document.getElementById('pwdInput')?.value || "").trim();
+    if (isLoggingIn) return;
+
+    const empIdEl = document.getElementById('empIdInput');
+    const pwdEl = document.getElementById('pwdInput');
+    const loginBtn = document.getElementById('loginBtn');
+
+    const empId = (empIdEl?.value || "").trim().toUpperCase();
+    const password = (pwdEl?.value || "").trim();
     const station = document.getElementById('stationSelect')?.value || "門診藥局";
 
-    if (!empId || !password) { alert("請輸入員工編號與密碼"); return; }
+    if (!empId || !password) {
+        alert("請輸入員工編號與密碼");
+        resetLoginInputsAndFocus();
+        return;
+    }
+
+    isLoggingIn = true;
+    if (loginBtn) {
+        loginBtn.disabled = true;
+        loginBtn.innerText = "驗證中...";
+    }
 
     try {
         const res = await API.post("login", { userId: empId, password });
@@ -184,7 +244,7 @@ async function handleLogin() {
         document.getElementById('sidebarToggleBtn')?.classList.remove('hidden');
 
         window.initOperatorAndDept?.();
-        window.initTransferModule?.(); 
+        window.initTransferModule?.();
         window.initCtrlDrugSection?.();
         window.initCtrlReturnSection?.();
         window.initCtrlHandoverSection?.();
@@ -200,6 +260,13 @@ async function handleLogin() {
         switchTab('transfer');
     } catch (err) {
         alert("❌ 登入失敗：" + err.message);
+        resetLoginInputsAndFocus();
+    } finally {
+        isLoggingIn = false;
+        if (loginBtn) {
+            loginBtn.disabled = false;
+            loginBtn.innerText = "登入驗證";
+        }
     }
 }
 
