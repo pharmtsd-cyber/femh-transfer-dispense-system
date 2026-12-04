@@ -104,7 +104,7 @@ async function fetchSystemData() {
 
 window.populateStationAndTransferSelects = function() {
     const stationSelect = document.getElementById('stationSelect');
-    const pharmacyUnits = window.transferUnitsDB.filter(u => u.unit_category === '藥學部');
+    const pharmacyUnits = (window.transferUnitsDB || []).filter(u => u.unit_category === '藥學部');
 
     if (stationSelect) {
         stationSelect.innerHTML = pharmacyUnits.length
@@ -118,13 +118,20 @@ window.populateStationAndTransferSelects = function() {
         applyTheme(stationSelect.value);
     }
 
-    const categories = ['藥學部', '護理部', '其他單位'];
+    const allUnits = window.transferUnitsDB || [];
+    const catOrder = ['藥學部', '護理部', '其他單位'];
+    const dynamicCats = Array.from(new Set(allUnits.map(u => u.unit_category).filter(Boolean)));
+    const orderedCats = [
+        ...catOrder.filter(c => dynamicCats.includes(c)),
+        ...dynamicCats.filter(c => !catOrder.includes(c))
+    ];
+
     const buildOptGroupHtml = (includeAll = false) => {
         let html = includeAll ? '<option value="全部">全部單位</option>' : '';
-        categories.forEach(cat => {
-            const list = window.transferUnitsDB.filter(u => u.unit_category === cat);
+        orderedCats.forEach(cat => {
+            const list = allUnits.filter(u => u.unit_category === cat);
             if (list.length > 0) {
-                html += `<optgroup label="── ${cat} ──">`;
+                html += `<optgroup label="── ${API.escapeHtml(cat)} ──">`;
                 list.forEach(u => {
                     html += `<option value="${API.escapeHtml(u.unit_name)}">${API.escapeHtml(u.unit_name)}</option>`;
                 });
@@ -142,6 +149,8 @@ window.populateStationAndTransferSelects = function() {
         const el = document.getElementById(id);
         if (el) el.innerHTML = buildOptGroupHtml(true);
     });
+
+    window.applyTransferDefaultDepts?.();
 };
 
 async function handleLogin() {
