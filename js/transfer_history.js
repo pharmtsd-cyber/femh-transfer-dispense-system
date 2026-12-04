@@ -22,7 +22,9 @@ window.fetchTransHistoryFromDB = async function() {
             <td>${API.escapeHtml(r.operator_name)}</td>
             <td>${API.escapeHtml(r.record_status)}</td>
             <td>
-                ${r.record_status === '正常' ? `<button class="btn btn-sm btn-outline-danger" onclick="voidTxItem(${r.id}, 'trans')">🗑️</button>` : '已作廢'}
+                ${r.record_status === '正常' && !r.sap_status
+                    ? `<button class="btn btn-sm btn-outline-danger" onclick="voidTxItem(${r.id}, 'trans')">🗑️</button>`
+                    : (r.sap_status ? `<span class="badge bg-info text-dark">${API.escapeHtml(r.sap_status)}</span>` : '已作廢')}
             </td>
         </tr>
     `).join('') || '<tr><td colspan="8" class="text-muted py-4">查無資料</td></tr>';
@@ -31,10 +33,14 @@ window.fetchTransHistoryFromDB = async function() {
 window.voidTxItem = async function(id, src) {
     const reason = prompt("請輸入作廢理由：");
     if (!reason) return;
-    await API.post("updateTransactionStatus", {
-        id, mode: "void", reason,
-        operator_id: window.currentUser.empId, operator_name: window.currentUser.name
-    });
-    if (src === 'trans') window.fetchTransHistoryFromDB();
-    else window.fetchCtrlHistoryFromDB();
+    try {
+        await API.post("updateTransactionStatus", {
+            id, mode: "void", reason,
+            operator_id: window.currentUser.empId, operator_name: window.currentUser.name
+        });
+        if (src === 'trans') window.fetchTransHistoryFromDB();
+        else window.fetchCtrlHistoryFromDB();
+    } catch (err) {
+        alert("❌ 作廢失敗：" + err.message);
+    }
 };
