@@ -39,10 +39,10 @@ function populateSapFlowOptions(rows) {
     }
 }
 
-// 藥庫 SAP 登帳匯總 CSV：依藥品代碼 (inv_code) 分類分段，每段內依流向排序，數量皆為正整數
+// 分兩段 CSV：上段「依藥品代碼 (inv_code) 統計總量」、下段「明細清單」（數量皆為正整數）
 function printSapSummaryCsv() {
-    const rows = filteredSapTransactions || [];
-    if (!rows.length) {
+    const detailRows = filteredSapTransactions || [];
+    if (!detailRows.length) {
         Swal.fire('提醒', '目前篩選條件下無資料可列印 CSV', 'info');
         return;
     }
@@ -52,71 +52,82 @@ function printSapSummaryCsv() {
         return `"${s.replace(/"/g, '""')}"`;
     };
 
-    const byDrug = new Map();
-    rows.forEach(r => {
-        const inv = r.inv_code || 'UNKNOWN';
-        if (!byDrug.has(inv)) {
-            byDrug.set(inv, {
+    const sumMap = new Map();
+    detailRows.forEach(r => {
+        const key = r.inv_code || 'UNKNOWN';
+        if (!sumMap.has(key)) {
+            sumMap.set(key, {
                 inv_code: r.inv_code,
                 price_code: r.price_code || '',
                 drug_name: r.drug_name || '',
-                items: []
+                tx_count: 0,
+                total_qty: 0
             });
         }
-        byDrug.get(inv).items.push(r);
+        const s = sumMap.get(key);
+        s.tx_count += 1;
+        s.total_qty += Math.abs(Number(r.quantity || 0));
     });
 
-    const sortedDrugs = Array.from(byDrug.values()).sort((a, b) =>
+    const summaryList = Array.from(sumMap.values()).sort((a, b) =>
         String(a.inv_code).localeCompare(String(b.inv_code))
     );
 
     const lines = [];
-    lines.push(["藥庫 SAP 登帳匯總（數量皆為正整數）"].map(escapeCell).join(","));
+
+    // 第一段：依藥品代碼 (inv_code) 統計總量
+    lines.push(["【依藥品代碼 (inv_code) 統計總量】"].map(escapeCell).join(","));
+    lines.push(["藥品代碼", "批價代碼", "藥品名稱", "筆數", "總數量(正整數)"].map(escapeCell).join(","));
+    summaryList.forEach(s => {
+        lines.push([
+            s.inv_code,
+            s.price_code,
+            s.drug_name,
+            s.tx_count,
+            s.total_qty
+        ].map(escapeCell).join(","));
+    });
+
     lines.push("");
 
-    sortedDrugs.forEach(drugGroup => {
-        lines.push(
-            [`【藥品代碼：${drugGroup.inv_code}｜批價代碼：${drugGroup.price_code}｜${drugGroup.drug_name}】`]
-                .map(escapeCell)
-                .join(",")
-        );
+    // 第二段：明細清單（依藥品代碼與流向排序，數量皆為正整數）
+    lines.push(["【明細清單】"].map(escapeCell).join(","));
+    lines.push([
+        "藥品代碼", "批價代碼", "藥品名稱", "流向", "撥出單位", "撥入單位",
+        "時間", "數量(正整數)", "管制藥", "操作藥師",
+        "SAP狀態", "SAP原因", "SAP標記人員", "SAP標記時間", "備註"
+    ].map(escapeCell).join(","));
+
+    const sortedDetails = [...detailRows].sort((a, b) => {
+        const drugCmp = String(a.inv_code || '').localeCompare(String(b.inv_code || ''));
+        if (drugCmp !== 0) return drugCmp;
+        const flowA = `${a.out_dept || ''} -> ${a.in_dept || ''}`;
+        const flowB = `${b.out_dept || ''} -> ${b.in_dept || ''}`;
+        const flowCmp = flowA.localeCompare(flowB);
+        if (flowCmp !== 0) return flowCmp;
+        return String(a.created_at || '').localeCompare(String(b.created_at || ''));
+    });
+
+    sortedDetails.forEach(item => {
+        const flowStr = `${item.out_dept || '-'} -> ${item.in_dept || '-'}`;
+        const positiveQty = Math.abs(Number(item.quantity || 0));
         lines.push([
-            "流向", "時間", "撥出單位", "撥入單位", "藥品代碼", "批價代碼",
-            "藥品名稱", "數量(正整數)", "管制藥", "操作藥師",
-            "SAP狀態", "SAP原因", "SAP標記人員", "SAP標記時間", "備註"
+            item.inv_code || "",
+            item.price_code || "",
+            item.drug_name || "",
+            flowStr,
+            item.out_dept || "",
+            item.in_dept || "",
+            item.created_at || "",
+            positiveQty,
+            item.is_ctrl ? "是" : "否",
+            item.operator_name || "",
+            item.sap_status || "待處理",
+            item.sap_reason || "",
+            item.sap_updated_by_name || "",
+            item.sap_updated_at || "",
+            item.remark || ""
         ].map(escapeCell).join(","));
-
-        const sortedItems = [...drugGroup.items].sort((a, b) => {
-            const flowA = `${a.out_dept || ''} -> ${a.in_dept || ''}`;
-            const flowB = `${b.out_dept || ''} -> ${b.in_dept || ''}`;
-            const cmp = flowA.localeCompare(flowB);
-            if (cmp !== 0) return cmp;
-            return String(a.created_at || '').localeCompare(String(b.created_at || ''));
-        });
-
-        sortedItems.forEach(item => {
-            const flowStr = `${item.out_dept || '-'} -> ${item.in_dept || '-'}`;
-            const positiveQty = Math.abs(Number(item.quantity || 0));
-            lines.push([
-                flowStr,
-                item.created_at || "",
-                item.out_dept || "",
-                item.in_dept || "",
-                item.inv_code || "",
-                item.price_code || "",
-                item.drug_name || "",
-                positiveQty,
-                item.is_ctrl ? "是" : "否",
-                item.operator_name || "",
-                item.sap_status || "待處理",
-                item.sap_reason || "",
-                item.sap_updated_by_name || "",
-                item.sap_updated_at || "",
-                item.remark || ""
-            ].map(escapeCell).join(","));
-        });
-
-        lines.push("");
     });
 
     const todayStr = new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
