@@ -114,6 +114,7 @@ function bindTransferDeptEvents() {
 
 // 供調撥送出成功後呼叫：重設撥出/撥入為預設值並刷新近兩日紀錄
 window.onTransferSubmittedSuccess = async function() {
+    setTransferOperatorToDefault();
     window.applyTransferDefaultDepts?.();
     await window.loadRecentTwoDaysTransfers?.();
 };
