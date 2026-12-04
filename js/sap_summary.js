@@ -39,6 +39,97 @@ function populateSapFlowOptions(rows) {
     }
 }
 
+// 藥庫 SAP 登帳匯總 CSV：依藥品代碼 (inv_code) 分類分段，每段內依流向排序，數量皆為正整數
+function printSapSummaryCsv() {
+    const rows = filteredSapTransactions || [];
+    if (!rows.length) {
+        Swal.fire('提醒', '目前篩選條件下無資料可列印 CSV', 'info');
+        return;
+    }
+
+    const escapeCell = (val) => {
+        const s = val === null || val === undefined ? "" : String(val);
+        return `"${s.replace(/"/g, '""')}"`;
+    };
+
+    const byDrug = new Map();
+    rows.forEach(r => {
+        const inv = r.inv_code || 'UNKNOWN';
+        if (!byDrug.has(inv)) {
+            byDrug.set(inv, {
+                inv_code: r.inv_code,
+                price_code: r.price_code || '',
+                drug_name: r.drug_name || '',
+                items: []
+            });
+        }
+        byDrug.get(inv).items.push(r);
+    });
+
+    const sortedDrugs = Array.from(byDrug.values()).sort((a, b) =>
+        String(a.inv_code).localeCompare(String(b.inv_code))
+    );
+
+    const lines = [];
+    lines.push(["藥庫 SAP 登帳匯總（數量皆為正整數）"].map(escapeCell).join(","));
+    lines.push("");
+
+    sortedDrugs.forEach(drugGroup => {
+        lines.push(
+            [`【藥品代碼：${drugGroup.inv_code}｜批價代碼：${drugGroup.price_code}｜${drugGroup.drug_name}】`]
+                .map(escapeCell)
+                .join(",")
+        );
+        lines.push([
+            "流向", "時間", "撥出單位", "撥入單位", "藥品代碼", "批價代碼",
+            "藥品名稱", "數量(正整數)", "管制藥", "操作藥師",
+            "SAP狀態", "SAP原因", "SAP標記人員", "SAP標記時間", "備註"
+        ].map(escapeCell).join(","));
+
+        const sortedItems = [...drugGroup.items].sort((a, b) => {
+            const flowA = `${a.out_dept || ''} -> ${a.in_dept || ''}`;
+            const flowB = `${b.out_dept || ''} -> ${b.in_dept || ''}`;
+            const cmp = flowA.localeCompare(flowB);
+            if (cmp !== 0) return cmp;
+            return String(a.created_at || '').localeCompare(String(b.created_at || ''));
+        });
+
+        sortedItems.forEach(item => {
+            const flowStr = `${item.out_dept || '-'} -> ${item.in_dept || '-'}`;
+            const positiveQty = Math.abs(Number(item.quantity || 0));
+            lines.push([
+                flowStr,
+                item.created_at || "",
+                item.out_dept || "",
+                item.in_dept || "",
+                item.inv_code || "",
+                item.price_code || "",
+                item.drug_name || "",
+                positiveQty,
+                item.is_ctrl ? "是" : "否",
+                item.operator_name || "",
+                item.sap_status || "待處理",
+                item.sap_reason || "",
+                item.sap_updated_by_name || "",
+                item.sap_updated_at || "",
+                item.remark || ""
+            ].map(escapeCell).join(","));
+        });
+
+        lines.push("");
+    });
+
+    const todayStr = new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
+    const bom = "\uFEFF";
+    const blob = new Blob([bom + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `藥庫SAP登帳匯總_${todayStr}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
+
 function bindSapSummaryEvents() {
     const allBtn = document.getElementById('sapAllHistoryBtn');
     if (allBtn && allBtn.dataset.bound !== '1') {
@@ -65,6 +156,12 @@ function bindSapSummaryEvents() {
     if (searchBtn && searchBtn.dataset.bound !== '1') {
         searchBtn.dataset.bound = '1';
         searchBtn.addEventListener('click', fetchAndRenderSapSummary);
+    }
+
+    const csvBtn = document.getElementById('sapDownloadCsvBtn');
+    if (csvBtn && csvBtn.dataset.bound !== '1') {
+        csvBtn.dataset.bound = '1';
+        csvBtn.addEventListener('click', printSapSummaryCsv);
     }
 
     ['sapFlowFilter', 'sapIsCtrl', 'sapStatusFilter'].forEach(id => {
@@ -185,7 +282,7 @@ function renderSapSummaryView() {
             });
         }
         const entry = drugMap.get(invKey);
-        entry.totalQty += Number(r.quantity || 0);
+        entry.totalQty += Math.abs(Number(r.quantity || 0));
         entry.items.push(r);
     });
 
@@ -246,7 +343,7 @@ function renderSapSummaryView() {
                                     <tr>
                                         <td><input type="checkbox" class="form-check-input sap-tx-checkbox" value="${item.id}" data-group-id="${collapseId}" onchange="updateSapSelectedCount()"></td>
                                         <td class="font-monospace">${API.escapeHtml(item.created_at)}</td>
-                                        <td class="fw-bold">${item.quantity}</td>
+                                        <td class="fw-bold">${Math.abs(Number(item.quantity || 0))}</td>
                                         <td>${API.escapeHtml(item.operator_name)}</td>
                                         <td class="text-start">${API.escapeHtml(item.remark || '-')}</td>
                                         <td>${getSapBadgeHtml(item.sap_status, item.sap_reason)}</td>
