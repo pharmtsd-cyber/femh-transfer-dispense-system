@@ -1,14 +1,20 @@
 // js/transfer.js
 let transferSelectedDay = 'today'; // 'today' | 'yesterday'
 let recentTwoDaysCache = [];
+let transferOpActiveIdx = -1;
+let transferDrugActiveIdx = -1;
+let selectedTransferDrug = null;
 
 window.initTransferModule = function() {
-    initTransferOperator();
     ensureTransferAlertElement();
+    bindTransferOperatorEvents();
     bindTransferDeptEvents();
+    bindTransferModeAndKeyboardEvents();
     bindTransferDaySwitchEvents();
     window.applyTransferDefaultDepts?.();
+    window.applyTransWorkModeChange?.();
     window.loadRecentTwoDaysTransfers?.();
+    focusTransferInitialCursor();
 };
 
 function ensureTransferAlertElement() {
@@ -25,8 +31,7 @@ function ensureTransferAlertElement() {
 
 function getTransferDefaultPair() {
     const station = window.currentUser?.station || document.getElementById('stationSelect')?.value || '門診藥局';
-    const isDrugMgmt = station.includes('藥品管理組');
-    if (isDrugMgmt) {
+    if (station.includes('藥品管理組')) {
         return { outDept: '藥品管理組', inDept: '藥品管理組' };
     }
     return { outDept: '藥品管理組', inDept: station };
@@ -112,11 +117,342 @@ function bindTransferDeptEvents() {
     }
 }
 
-// 供調撥送出成功後呼叫：重設撥出/撥入為預設值並刷新近兩日紀錄
+function isTransferManualMode() {
+    return Boolean(document.getElementById('modeManual')?.checked);
+}
+
+function focusTransferDrugInput() {
+    if (isTransferManualMode()) {
+        document.getElementById('drugSearchInput')?.focus();
+    } else {
+        document.getElementById('barcodeInput')?.focus();
+    }
+}
+
+function focusTransferInitialCursor() {
+    setTimeout(() => {
+        if (window.workMode === 'public') {
+            document.getElementById('operatorSearchInput')?.focus();
+        } else {
+            focusTransferDrugInput();
+        }
+    }, 50);
+}
+
+function setTransferOperatorDefault(clearForPublic = false) {
+    const inputEl = document.getElementById('operatorSearchInput');
+    const displayEl = document.getElementById('operatorNameDisplay');
+    const listDiv = document.getElementById('operator-autocomplete-list');
+    if (listDiv) listDiv.innerHTML = '';
+    transferOpActiveIdx = -1;
+
+    if (clearForPublic || window.workMode === 'public') {
+        window.selectedTransferOperator = null;
+        if (inputEl) {
+            inputEl.disabled = false;
+            inputEl.value = '';
+        }
+        if (displayEl) displayEl.textContent = '請輸入員工編號選擇藥師';
+        return;
+    }
+
+    const myId = window.currentUser?.empId || '';
+    const myName = window.currentUser?.name || '';
+    window.selectedTransferOperator = myId ? { empId: myId, name: myName } : null;
+    if (inputEl) {
+        inputEl.disabled = false;
+        inputEl.value = myId ? `${myName} (${myId})` : '';
+    }
+    if (displayEl) displayEl.textContent = myId ? `目前：${myName} (${myId})` : '';
+}
+
+window.applyTransWorkModeChange = function() {
+    setTransferOperatorDefault(window.workMode === 'public');
+    focusTransferInitialCursor();
+};
+
+function selectTransferOperatorItem(user) {
+    if (!user) return;
+    const inputEl = document.getElementById('operatorSearchInput');
+    const displayEl = document.getElementById('operatorNameDisplay');
+    const listDiv = document.getElementById('operator-autocomplete-list');
+
+    window.selectedTransferOperator = { empId: user.user_id, name: user.name };
+    if (inputEl) inputEl.value = `${user.name} (${user.user_id})`;
+    if (displayEl) displayEl.textContent = `目前：${user.name} (${user.user_id})`;
+    if (listDiv) listDiv.innerHTML = '';
+    transferOpActiveIdx = -1;
+
+    focusTransferDrugInput();
+}
+
+function highlightTransferOpItems(listDiv) {
+    const items = Array.from(listDiv.querySelectorAll('.autocomplete-item'));
+    items.forEach((el, idx) => {
+        el.classList.toggle('active', idx === transferOpActiveIdx);
+        if (idx === transferOpActiveIdx) el.scrollIntoView({ block: 'nearest' });
+    });
+}
+
+function bindTransferOperatorEvents() {
+    const inputEl = document.getElementById('operatorSearchInput');
+    const resetBtn = document.getElementById('resetOperatorBtn');
+    const listDiv = document.getElementById('operator-autocomplete-list');
+    if (!inputEl || !listDiv) return;
+
+    if (resetBtn && resetBtn.dataset.bound !== '1') {
+        resetBtn.dataset.bound = '1';
+        resetBtn.addEventListener('click', () => {
+            window.selectedTransferOperator = null;
+            inputEl.disabled = false;
+            inputEl.value = '';
+            const displayEl = document.getElementById('operatorNameDisplay');
+            if (displayEl) displayEl.textContent = '請輸入員工編號選擇藥師';
+            listDiv.innerHTML = '';
+            transferOpActiveIdx = -1;
+            inputEl.focus();
+        });
+    }
+
+    if (inputEl.dataset.bound !== '1') {
+        inputEl.dataset.bound = '1';
+
+        inputEl.addEventListener('input', (e) => {
+            const q = e.target.value.trim().toUpperCase();
+            listDiv.innerHTML = '';
+            transferOpActiveIdx = -1;
+            if (!q) return;
+
+            const matches = (window.realUserDB || []).filter(u =>
+                (u.user_id || '').toUpperCase().includes(q) ||
+                (u.name || '').toUpperCase().includes(q)
+            ).slice(0, 15);
+
+            if (!matches.length) {
+                listDiv.innerHTML = '<div class="text-muted small p-2">查無符合的藥師</div>';
+                return;
+            }
+
+            matches.forEach((u, idx) => {
+                const div = document.createElement('div');
+                div.className = 'autocomplete-item p-2';
+                div.style.cursor = 'pointer';
+                div.innerHTML = `<strong>${API.escapeHtml(u.name)}</strong> (${API.escapeHtml(u.user_id)})`;
+                div.addEventListener('click', () => selectTransferOperatorItem(u));
+                div.addEventListener('mouseenter', () => {
+                    transferOpActiveIdx = idx;
+                    highlightTransferOpItems(listDiv);
+                });
+                listDiv.appendChild(div);
+            });
+        });
+
+        inputEl.addEventListener('keydown', (e) => {
+            const items = Array.from(listDiv.querySelectorAll('.autocomplete-item'));
+            if (e.key === 'ArrowDown') {
+                if (items.length) {
+                    e.preventDefault();
+                    transferOpActiveIdx = (transferOpActiveIdx + 1) % items.length;
+                    highlightTransferOpItems(listDiv);
+                }
+            } else if (e.key === 'ArrowUp') {
+                if (items.length) {
+                    e.preventDefault();
+                    transferOpActiveIdx = (transferOpActiveIdx - 1 + items.length) % items.length;
+                    highlightTransferOpItems(listDiv);
+                }
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                if (items.length) {
+                    const targetIdx = transferOpActiveIdx >= 0 ? transferOpActiveIdx : 0;
+                    items[targetIdx]?.click();
+                    return;
+                }
+                const q = inputEl.value.trim().toUpperCase();
+                if (q) {
+                    const exact = (window.realUserDB || []).find(
+                        u => (u.user_id || '').toUpperCase() === q || (u.name || '').toUpperCase() === q
+                    );
+                    if (exact) {
+                        selectTransferOperatorItem(exact);
+                        return;
+                    }
+                }
+                if (window.selectedTransferOperator?.empId) {
+                    focusTransferDrugInput();
+                }
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            if (e.target !== inputEl && !listDiv.contains(e.target)) {
+                listDiv.innerHTML = '';
+                transferOpActiveIdx = -1;
+            }
+        });
+    }
+}
+
+function selectTransferDrugItem(drug) {
+    if (!drug) return;
+    selectedTransferDrug = drug;
+    window.selectedTransferDrug = drug;
+
+    const searchInput = document.getElementById('drugSearchInput');
+    const listDiv = document.getElementById('autocomplete-list');
+    const qtySection = document.getElementById('manualQtySection');
+    const selectedLabel = document.getElementById('manualSelectedDrug');
+    const qtyInput = document.getElementById('manualQtyInput');
+
+    if (searchInput) searchInput.value = `${drug.inv_code} - ${drug.drug_name}`;
+    if (listDiv) listDiv.innerHTML = '';
+    transferDrugActiveIdx = -1;
+
+    if (selectedLabel) {
+        selectedLabel.textContent = `${drug.inv_code} (${drug.price_code || ''}) - ${drug.drug_name}`;
+    }
+    if (qtySection) qtySection.classList.remove('hidden');
+    if (qtyInput) {
+        qtyInput.value = '';
+        setTimeout(() => qtyInput.focus(), 30);
+    }
+}
+
+function highlightTransferDrugItems(listDiv) {
+    const items = Array.from(listDiv.querySelectorAll('.autocomplete-item'));
+    items.forEach((el, idx) => {
+        el.classList.toggle('active', idx === transferDrugActiveIdx);
+        if (idx === transferDrugActiveIdx) el.scrollIntoView({ block: 'nearest' });
+    });
+}
+
+function bindTransferModeAndKeyboardEvents() {
+    const modeBarcode = document.getElementById('modeBarcode');
+    const modeManual = document.getElementById('modeManual');
+    const barcodeSec = document.getElementById('barcodeSection');
+    const manualSec = document.getElementById('manualSection');
+    const searchInput = document.getElementById('drugSearchInput');
+    const listDiv = document.getElementById('autocomplete-list');
+
+    const syncModeView = () => {
+        const manual = isTransferManualMode();
+        barcodeSec?.classList.toggle('hidden', manual);
+        manualSec?.classList.toggle('hidden', !manual);
+        if (manual) {
+            setTimeout(() => searchInput?.focus(), 30);
+        } else {
+            setTimeout(() => document.getElementById('barcodeInput')?.focus(), 30);
+        }
+    };
+
+    if (modeBarcode && modeBarcode.dataset.bound !== '1') {
+        modeBarcode.dataset.bound = '1';
+        modeBarcode.addEventListener('change', syncModeView);
+    }
+    if (modeManual && modeManual.dataset.bound !== '1') {
+        modeManual.dataset.bound = '1';
+        modeManual.addEventListener('change', syncModeView);
+    }
+
+    if (searchInput && listDiv && searchInput.dataset.bound !== '1') {
+        searchInput.dataset.bound = '1';
+
+        searchInput.addEventListener('input', (e) => {
+            const val = e.target.value.trim().toUpperCase();
+            listDiv.innerHTML = '';
+            transferDrugActiveIdx = -1;
+            if (!val) return;
+
+            const matches = (window.realDrugDB || []).filter(d =>
+                (d.price_code || '').toUpperCase().includes(val) ||
+                (d.inv_code || '').toUpperCase().includes(val) ||
+                (d.drug_name || '').toUpperCase().includes(val)
+            ).slice(0, 15);
+
+            if (!matches.length) {
+                listDiv.innerHTML = '<div class="text-muted small p-2">查無符合藥品</div>';
+                return;
+            }
+
+            matches.forEach((d, idx) => {
+                const div = document.createElement('div');
+                div.className = 'autocomplete-item p-2';
+                div.style.cursor = 'pointer';
+                div.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code || '')}) - ${API.escapeHtml(d.drug_name)}`;
+                div.addEventListener('click', () => selectTransferDrugItem(d));
+                div.addEventListener('mouseenter', () => {
+                    transferDrugActiveIdx = idx;
+                    highlightTransferDrugItems(listDiv);
+                });
+                listDiv.appendChild(div);
+            });
+        });
+
+        searchInput.addEventListener('keydown', (e) => {
+            const items = Array.from(listDiv.querySelectorAll('.autocomplete-item'));
+            if (e.key === 'ArrowDown') {
+                if (items.length) {
+                    e.preventDefault();
+                    transferDrugActiveIdx = (transferDrugActiveIdx + 1) % items.length;
+                    highlightTransferDrugItems(listDiv);
+                }
+            } else if (e.key === 'ArrowUp') {
+                if (items.length) {
+                    e.preventDefault();
+                    transferDrugActiveIdx = (transferDrugActiveIdx - 1 + items.length) % items.length;
+                    highlightTransferDrugItems(listDiv);
+                }
+            } else if (e.key === 'Enter') {
+                if (items.length) {
+                    e.preventDefault();
+                    const targetIdx = transferDrugActiveIdx >= 0 ? transferDrugActiveIdx : 0;
+                    items[targetIdx]?.click();
+                }
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            if (e.target !== searchInput && !listDiv.contains(e.target)) {
+                listDiv.innerHTML = '';
+                transferDrugActiveIdx = -1;
+            }
+        });
+    }
+}
+
+// 供調撥紀錄寫入完成後呼叫：
+// 1. 重設撥出入單位為預設值
+// 2. 依模式重設操作藥師（公用模式清空等待下一位；個人模式回復登入藥師）
+// 3. 重新整理近兩日紀錄
+// 4. 公用模式游標回操作藥師；個人模式游標回刷條碼或手動搜尋框
 window.onTransferSubmittedSuccess = async function() {
-    setTransferOperatorToDefault();
     window.applyTransferDefaultDepts?.();
+
+    const isPublic = window.workMode === 'public';
+    setTransferOperatorDefault(isPublic);
+
+    const remarkEl = document.getElementById('remarkInput');
+    const barcodeEl = document.getElementById('barcodeInput');
+    const drugSearchEl = document.getElementById('drugSearchInput');
+    const qtyEl = document.getElementById('manualQtyInput');
+    const qtySec = document.getElementById('manualQtySection');
+    if (remarkEl) remarkEl.value = '';
+    if (barcodeEl) barcodeEl.value = '';
+    if (drugSearchEl) drugSearchEl.value = '';
+    if (qtyEl) qtyEl.value = '';
+    if (qtySec) qtySec.classList.add('hidden');
+    selectedTransferDrug = null;
+    window.selectedTransferDrug = null;
+
     await window.loadRecentTwoDaysTransfers?.();
+
+    setTimeout(() => {
+        if (isPublic) {
+            document.getElementById('operatorSearchInput')?.focus();
+        } else {
+            focusTransferDrugInput();
+        }
+    }, 60);
 };
 
 function getTaipeiDateStr(offsetDays = 0) {
@@ -169,10 +505,7 @@ window.loadRecentTwoDaysTransfers = async function() {
         });
         recentTwoDaysCache = Array.isArray(rows) ? rows : [];
 
-        const dayRows = recentTwoDaysCache.filter(r => {
-            const created = String(r.created_at || '');
-            return created.startsWith(targetDate);
-        });
+        const dayRows = recentTwoDaysCache.filter(r => String(r.created_at || '').startsWith(targetDate));
 
         tbody.innerHTML = dayRows.map(r => {
             const isVoid = r.record_status === '已作廢';
@@ -230,85 +563,3 @@ window.voidRecentTransferRecord = async function(txId) {
         await Swal.fire('作廢失敗', err.message, 'error');
     }
 };
-
-function initTransferOperator() {
-    bindTransferOperatorEvents();
-    window.applyTransWorkModeChange();
-}
-
-function setTransferOperatorToDefault() {
-    const inputEl = document.getElementById('operatorSearchInput');
-    const displayEl = document.getElementById('operatorNameDisplay');
-    const myName = window.currentUser?.name || '';
-    const myId = window.currentUser?.empId || '';
-
-    window.selectedTransferOperator = myId ? { empId: myId, name: myName } : null;
-    if (inputEl) inputEl.value = myId ? `${myName} (${myId})` : '';
-    if (displayEl) displayEl.textContent = myId ? `目前：${myName} (${myId})` : '';
-}
-
-window.applyTransWorkModeChange = function() {
-    const inputEl = document.getElementById('operatorSearchInput');
-    const resetBtn = document.getElementById('resetOperatorBtn');
-    const listDiv = document.getElementById('operator-autocomplete-list');
-
-    setTransferOperatorToDefault();
-
-    const isPublic = window.workMode === 'public';
-    if (inputEl) inputEl.disabled = !isPublic;
-    if (resetBtn) resetBtn.disabled = !isPublic;
-    if (!isPublic && listDiv) listDiv.innerHTML = '';
-};
-
-function bindTransferOperatorEvents() {
-    const inputEl = document.getElementById('operatorSearchInput');
-    const resetBtn = document.getElementById('resetOperatorBtn');
-    const listDiv = document.getElementById('operator-autocomplete-list');
-    const displayEl = document.getElementById('operatorNameDisplay');
-
-    if (resetBtn && resetBtn.dataset.bound !== '1') {
-        resetBtn.dataset.bound = '1';
-        resetBtn.addEventListener('click', () => {
-            setTransferOperatorToDefault();
-            if (listDiv) listDiv.innerHTML = '';
-        });
-    }
-
-    if (inputEl && listDiv && inputEl.dataset.bound !== '1') {
-        inputEl.dataset.bound = '1';
-        inputEl.addEventListener('input', (e) => {
-            if (window.workMode !== 'public') return;
-            const q = e.target.value.trim().toUpperCase();
-            listDiv.innerHTML = '';
-            if (!q) return;
-
-            const matches = (window.realUserDB || []).filter(u =>
-                (u.user_id || '').toUpperCase().includes(q) ||
-                (u.name || '').toUpperCase().includes(q)
-            ).slice(0, 15);
-
-            if (!matches.length) {
-                listDiv.innerHTML = '<div class="text-muted small">查無符合的藥師</div>';
-                return;
-            }
-
-            matches.forEach(u => {
-                const item = document.createElement('div');
-                item.innerHTML = `<strong>${API.escapeHtml(u.name)}</strong> (${API.escapeHtml(u.user_id)})`;
-                item.addEventListener('click', () => {
-                    window.selectedTransferOperator = { empId: u.user_id, name: u.name };
-                    inputEl.value = `${u.name} (${u.user_id})`;
-                    if (displayEl) displayEl.textContent = `目前：${u.name} (${u.user_id})`;
-                    listDiv.innerHTML = '';
-                });
-                listDiv.appendChild(item);
-            });
-        });
-
-        document.addEventListener('click', (e) => {
-            if (e.target !== inputEl && !listDiv.contains(e.target)) {
-                listDiv.innerHTML = '';
-            }
-        });
-    }
-}
