@@ -1,5 +1,4 @@
 // js/modules_extra.js
-let currentExportViewMode = 'sap'; // 'sap' | 'export'
 let rawExportTransactions = [];
 let filteredExportTransactions = [];
 
@@ -11,16 +10,14 @@ window.initExtraModules = function() {
 };
 
 window.initExportSummaryView = async function() {
+    if (!window.currentUser?.canManageSap) {
+        window.switchTab?.('transfer');
+        return;
+    }
     await fetchAndRenderExportSummary();
 };
 
 function bindExportEvents() {
-    const viewSapBtn = document.getElementById('viewModeSapBtn');
-    const viewExpBtn = document.getElementById('viewModeExportBtn');
-
-    viewSapBtn?.addEventListener('click', () => switchExportViewMode('sap'));
-    viewExpBtn?.addEventListener('click', () => switchExportViewMode('export'));
-
     document.getElementById('expAllHistoryBtn')?.addEventListener('click', () => {
         document.getElementById('expStartDate').value = '';
         document.getElementById('expEndDate').value = '';
@@ -35,7 +32,7 @@ function bindExportEvents() {
     });
 
     document.getElementById('expSearchBtn')?.addEventListener('click', fetchAndRenderExportSummary);
-    ['expFlowFilter', 'expIsCtrl', 'expSapStatus', 'expCategory'].forEach(id => {
+    ['expFlowFilter', 'expIsCtrl', 'expSapStatus'].forEach(id => {
         document.getElementById(id)?.addEventListener('change', applyLocalFiltersAndRender);
     });
     document.getElementById('expDrugKeyword')?.addEventListener('input', applyLocalFiltersAndRender);
@@ -54,10 +51,10 @@ function bindExportEvents() {
             return;
         }
         API.downloadCSV(
-            `藥品調劑調撥紀錄_${new Date().toISOString().slice(0, 10)}.csv`,
-            ["時間", "類別", "撥出單位", "撥入單位", "管制藥", "工作站", "作業項目", "藥品代碼", "批價代碼", "藥品名稱", "數量", "操作藥師", "紀錄狀態", "SAP狀態", "SAP原因", "SAP標記人員", "SAP標記時間", "備註"],
+            `藥庫SAP登帳調撥紀錄_${new Date().toISOString().slice(0, 10)}.csv`,
+            ["時間", "撥出單位", "撥入單位", "管制藥", "工作站", "作業項目", "藥品代碼", "批價代碼", "藥品名稱", "數量", "操作藥師", "紀錄狀態", "SAP狀態", "SAP原因", "SAP標記人員", "SAP標記時間", "備註"],
             rows.map(r => [
-                r.created_at, r.record_category, r.out_dept || "", r.in_dept || "",
+                r.created_at, r.out_dept || "", r.in_dept || "",
                 r.is_ctrl ? "是" : "否", r.station, r.action_type, r.inv_code,
                 r.price_code, r.drug_name, r.quantity, r.operator_name,
                 r.record_status, r.sap_status || "待處理", r.sap_reason || "",
@@ -65,26 +62,6 @@ function bindExportEvents() {
             ])
         );
     });
-
-    switchExportViewMode('sap');
-}
-
-function switchExportViewMode(mode) {
-    currentExportViewMode = mode;
-    const isSap = mode === 'sap';
-    document.getElementById('viewModeSapBtn')?.classList.toggle('active', isSap);
-    document.getElementById('viewModeSapBtn')?.classList.toggle('btn-primary', isSap);
-    document.getElementById('viewModeSapBtn')?.classList.toggle('btn-outline-primary', !isSap);
-
-    document.getElementById('viewModeExportBtn')?.classList.toggle('active', !isSap);
-    document.getElementById('viewModeExportBtn')?.classList.toggle('btn-primary', !isSap);
-    document.getElementById('viewModeExportBtn')?.classList.toggle('btn-outline-primary', isSap);
-
-    document.getElementById('sapSummaryViewSection')?.classList.toggle('hidden', !isSap);
-    document.getElementById('exportDetailViewSection')?.classList.toggle('hidden', isSap);
-    document.getElementById('expCategoryWrap')?.classList.toggle('hidden', isSap);
-
-    applyLocalFiltersAndRender();
 }
 
 async function fetchAndRenderExportSummary() {
@@ -92,7 +69,7 @@ async function fetchAndRenderExportSummary() {
     const endDate = document.getElementById('expEndDate')?.value || '';
 
     try {
-        const rows = await API.get("getTransactions", { startDate, endDate, category: "全部", isCtrl: "全部" });
+        const rows = await API.get("getTransactions", { startDate, endDate, category: "調撥", isCtrl: "全部" });
         rawExportTransactions = Array.isArray(rows) ? rows : [];
         populateFlowFilterOptions(rawExportTransactions);
         applyLocalFiltersAndRender();
@@ -106,8 +83,7 @@ function populateFlowFilterOptions(rows) {
     if (!select) return;
     const prev = select.value || '全部';
     const flows = Array.from(new Set(
-        rows.filter(r => r.record_category === '調撥' && (r.out_dept || r.in_dept))
-            .map(r => `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`)
+        rows.map(r => `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`)
     )).sort();
 
     select.innerHTML = '<option value="全部">全部流向</option>' +
@@ -122,11 +98,8 @@ function applyLocalFiltersAndRender() {
     const keyword = (document.getElementById('expDrugKeyword')?.value || '').trim().toUpperCase();
     const isCtrl = document.getElementById('expIsCtrl')?.value || '全部';
     const sapStatus = document.getElementById('expSapStatus')?.value || '待處理';
-    const category = currentExportViewMode === 'sap' ? '調撥' : (document.getElementById('expCategory')?.value || '全部');
 
     filteredExportTransactions = rawExportTransactions.filter(r => {
-        if (currentExportViewMode === 'sap' && r.record_status !== '正常') return false;
-        if (category !== '全部' && r.record_category !== category) return false;
         if (isCtrl !== '全部' && String(r.is_ctrl ? 1 : 0) !== isCtrl) return false;
 
         const rowFlow = `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`;
@@ -144,11 +117,11 @@ function applyLocalFiltersAndRender() {
         return true;
     });
 
-    if (currentExportViewMode === 'sap') {
-        renderSapSummaryView();
-    } else {
-        renderExportDetailView();
-    }
+    const totalBadge = document.getElementById('sapPageTotalBadge');
+    if (totalBadge) totalBadge.innerText = `共 ${filteredExportTransactions.length} 筆`;
+
+    renderSapSummaryView();
+    renderSummaryAndDetailTables();
 }
 
 function getSapBadgeHtml(status, reason) {
@@ -162,22 +135,20 @@ function getSapBadgeHtml(status, reason) {
 }
 
 function renderSapSummaryView() {
-    const canManage = Boolean(window.currentUser?.canManageSap);
-    document.getElementById('sapManageControls')?.classList.toggle('hidden', !canManage);
-    document.getElementById('sapReadonlyNotice')?.classList.toggle('hidden', canManage);
-
     const container = document.getElementById('sapGroupedContainer');
+    const flowBadge = document.getElementById('sapFlowCountBadge');
     if (!container) return;
 
-    if (!filteredExportTransactions.length) {
-        container.innerHTML = '<div class="text-center text-muted py-5 border rounded bg-light">目前篩選條件下無調撥紀錄</div>';
+    const validForSap = filteredExportTransactions.filter(r => r.record_status === '正常');
+    if (!validForSap.length) {
+        if (flowBadge) flowBadge.innerText = '0 個流向';
+        container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">目前篩選條件下無正常調撥紀錄</div>';
         updateSapSelectedCount();
         return;
     }
 
-    // 依流向分組 -> 再依 inv_code 彙總
     const flowMap = new Map();
-    filteredExportTransactions.forEach(r => {
+    validForSap.forEach(r => {
         const flowKey = `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`;
         if (!flowMap.has(flowKey)) flowMap.set(flowKey, new Map());
         const drugMap = flowMap.get(flowKey);
@@ -195,6 +166,8 @@ function renderSapSummaryView() {
         entry.totalQty += Number(r.quantity || 0);
         entry.items.push(r);
     });
+
+    if (flowBadge) flowBadge.innerText = `${flowMap.size} 個流向`;
 
     let html = '';
     let groupIdx = 0;
@@ -243,7 +216,7 @@ function renderSapSummaryView() {
                                     <th>操作藥師</th>
                                     <th>備註</th>
                                     <th>SAP 狀態 / 原因</th>
-                                    ${canManage ? '<th>單筆操作</th>' : ''}
+                                    <th>單筆操作</th>
                                 </tr>
                             </thead>
                             <tbody class="small">
@@ -255,7 +228,7 @@ function renderSapSummaryView() {
                                         <td>${API.escapeHtml(item.operator_name)}</td>
                                         <td class="text-start">${API.escapeHtml(item.remark || '-')}</td>
                                         <td>${getSapBadgeHtml(item.sap_status, item.sap_reason)}</td>
-                                        ${canManage ? `<td><button type="button" class="btn btn-sm btn-outline-dark py-0 px-2" onclick="openSingleSapEditModal(${item.id}, '${API.escapeHtml(item.sap_status || '')}', '${API.escapeHtml(item.sap_reason || '')}')">✏️ 註記/修改</button></td>` : ''}
+                                        <td><button type="button" class="btn btn-sm btn-outline-dark py-0 px-2" onclick="openSingleSapEditModal(${item.id}, '${API.escapeHtml(item.sap_status || '')}', '${API.escapeHtml(item.sap_reason || '')}')">✏️ 註記/修改</button></td>
                                     </tr>
                                 `).join('')}
                             </tbody>
@@ -406,7 +379,7 @@ window.openSingleSapEditModal = async function(txId, currentStatus, currentReaso
     }
 };
 
-function renderExportDetailView() {
+function renderSummaryAndDetailTables() {
     const detailBody = document.getElementById('expDetailBody');
     const summaryBody = document.getElementById('expSummaryBody');
     const summaryBadge = document.getElementById('expSummaryCountBadge');
@@ -417,27 +390,50 @@ function renderExportDetailView() {
         detailBadge.innerText = `${filteredExportTransactions.length} 項`;
     }
 
-    detailBody.innerHTML = filteredExportTransactions.map(r => `
-        <tr class="${r.record_status === '已作廢' ? 'table-secondary text-muted' : ''}">
-            <td>${API.escapeHtml(r.created_at)}</td>
-            <td>${API.escapeHtml(r.record_category)}</td>
-            <td>${r.record_category === '調撥' ? `${API.escapeHtml(r.out_dept || '-')} ➔ ${API.escapeHtml(r.in_dept || '-')}` : '-'}</td>
-            <td>${r.is_ctrl ? '<span class="badge bg-danger">管制藥</span>' : '<span class="badge bg-secondary">非管制</span>'}</td>
-            <td class="fw-bold">${API.escapeHtml(r.inv_code)}</td>
-            <td>${API.escapeHtml(r.price_code)}</td>
-            <td class="text-start">${API.escapeHtml(r.drug_name)}</td>
-            <td class="fw-bold">${r.quantity}</td>
-            <td>${API.escapeHtml(r.operator_name)}</td>
-            <td>${API.escapeHtml(r.record_status)}</td>
-            <td>${r.record_category === '調撥' ? getSapBadgeHtml(r.sap_status, r.sap_reason) : '-'}</td>
-        </tr>
-    `).join('') || '<tr><td colspan="11" class="text-muted py-3">查無資料</td></tr>';
+    detailBody.innerHTML = filteredExportTransactions.map(r => {
+        const isVoid = r.record_status === '已作廢';
+        const hasSap = Boolean(r.sap_status);
+        const canVoid = !isVoid && !hasSap;
+
+        let statusActionHtml = '';
+        if (isVoid) {
+            statusActionHtml = '<span class="badge bg-secondary">已作廢</span>';
+        } else if (hasSap) {
+            statusActionHtml = `<span class="badge bg-info text-dark" title="已上 SAP 狀態，不可作廢">正常（SAP已標記）</span>`;
+        } else {
+            statusActionHtml = `
+                <span class="badge bg-success me-1">正常</span>
+                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="voidSapSummaryDetailRow(${r.id})">作廢</button>
+            `;
+        }
+
+        return `
+            <tr class="${isVoid ? 'table-secondary text-muted' : ''}">
+                <td class="font-monospace">${API.escapeHtml(r.created_at)}</td>
+                <td>${API.escapeHtml(r.out_dept || '-')} ➔ ${API.escapeHtml(r.in_dept || '-')}</td>
+                <td>${r.is_ctrl ? '<span class="badge bg-danger">管制藥</span>' : '<span class="badge bg-secondary">非管制</span>'}</td>
+                <td class="fw-bold font-monospace">${API.escapeHtml(r.inv_code)}</td>
+                <td class="font-monospace">${API.escapeHtml(r.price_code || '-')}</td>
+                <td class="text-start">${API.escapeHtml(r.drug_name)}</td>
+                <td class="fw-bold">${r.quantity}</td>
+                <td>${API.escapeHtml(r.operator_name)}</td>
+                <td>${getSapBadgeHtml(r.sap_status, r.sap_reason)}</td>
+                <td>${canVoid ? statusActionHtml : statusActionHtml}</td>
+            </tr>
+        `;
+    }).join('') || '<tr><td colspan="10" class="text-muted py-3">查無資料</td></tr>';
 
     const sumMap = new Map();
     filteredExportTransactions.filter(r => r.record_status === '正常').forEach(r => {
-        const key = `${r.inv_code}__${r.record_category}`;
+        const key = `${r.inv_code}__${r.out_dept || ''}__${r.in_dept || ''}`;
         if (!sumMap.has(key)) {
-            sumMap.set(key, { inv_code: r.inv_code, price_code: r.price_code, drug_name: r.drug_name, record_category: r.record_category, tx_count: 0, total_qty: 0 });
+            sumMap.set(key, {
+                inv_code: r.inv_code,
+                price_code: r.price_code,
+                drug_name: r.drug_name,
+                tx_count: 0,
+                total_qty: 0
+            });
         }
         const s = sumMap.get(key);
         s.tx_count += 1;
@@ -451,12 +447,48 @@ function renderExportDetailView() {
 
     summaryBody.innerHTML = summaryList.map(s => `
         <tr>
-            <td class="fw-bold">${API.escapeHtml(s.inv_code)}</td>
-            <td>${API.escapeHtml(s.price_code)}</td>
+            <td class="fw-bold font-monospace">${API.escapeHtml(s.inv_code)}</td>
+            <td class="font-monospace">${API.escapeHtml(s.price_code || '-')}</td>
             <td class="text-start">${API.escapeHtml(s.drug_name)}</td>
-            <td>${API.escapeHtml(s.record_category)}</td>
             <td>${s.tx_count}</td>
             <td class="fw-bold text-primary">${s.total_qty}</td>
         </tr>
-    `).join('') || '<tr><td colspan="6" class="text-muted py-3">無統計資料</td></tr>';
+    `).join('') || '<tr><td colspan="5" class="text-muted py-3">無統計資料</td></tr>';
 }
+
+window.voidSapSummaryDetailRow = async function(txId) {
+    const target = filteredExportTransactions.find(x => Number(x.id) === Number(txId));
+    if (target?.sap_status) {
+        Swal.fire('無法作廢', `此筆紀錄已標記為「${target.sap_status}」，不可作廢`, 'warning');
+        return;
+    }
+
+    const ask = await Swal.fire({
+        icon: 'warning',
+        title: '確認作廢此筆調撥紀錄？',
+        input: 'text',
+        inputLabel: '作廢原因（非必填，預設為「輸入錯誤」，作廢後僅留檔不刪除）',
+        inputValue: '輸入錯誤',
+        inputPlaceholder: '輸入錯誤',
+        showCancelButton: true,
+        confirmButtonText: '確認作廢',
+        cancelButtonText: '取消',
+        confirmButtonColor: '#dc3545'
+    });
+    if (!ask.isConfirmed) return;
+
+    const reason = (ask.value ?? '').trim() || '輸入錯誤';
+    try {
+        await API.post("updateTransactionStatus", {
+            id: txId,
+            mode: "void",
+            reason,
+            operator_id: window.currentUser?.empId || "",
+            operator_name: window.currentUser?.name || ""
+        });
+        await fetchAndRenderExportSummary();
+        Swal.fire({ icon: 'success', title: '已作廢留檔', timer: 1200, showConfirmButton: false });
+    } catch (err) {
+        Swal.fire('作廢失敗', err.message, 'error');
+    }
+};
