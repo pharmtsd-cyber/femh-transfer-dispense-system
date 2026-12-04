@@ -10,6 +10,7 @@ window.initTransferModule = function() {
     bindTransferOperatorEvents();
     bindTransferDeptEvents();
     bindTransferModeAndKeyboardEvents();
+    bindTransferSubmitEvents();
     bindTransferDaySwitchEvents();
     resetTransferModeToBarcode();
     window.applyTransferDefaultDepts?.();
@@ -102,20 +103,6 @@ function bindTransferDeptEvents() {
         inEl.dataset.bound = '1';
         inEl.addEventListener('change', updateTransferDeptAlert);
     }
-
-    const submitBtn = document.getElementById('submitTransferBtn');
-    if (submitBtn && submitBtn.dataset.bound !== '1') {
-        submitBtn.dataset.bound = '1';
-        submitBtn.addEventListener('click', async (e) => {
-            const outVal = document.getElementById('outDept')?.value || '';
-            const inVal = document.getElementById('inDept')?.value || '';
-            if (outVal && inVal && outVal === inVal) {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                await Swal.fire('無法成立', '撥出單位與撥入單位相同，請重新選擇。', 'error');
-            }
-        }, true);
-    }
 }
 
 function isTransferManualMode() {
@@ -138,6 +125,26 @@ function focusTransferInitialCursor() {
             focusTransferDrugInput();
         }
     }, 50);
+}
+
+function resetTransferModeToBarcode() {
+    const modeBarcode = document.getElementById('modeBarcode');
+    const modeManual = document.getElementById('modeManual');
+    const barcodeSec = document.getElementById('barcodeSection');
+    const manualSec = document.getElementById('manualSection');
+    const qtySec = document.getElementById('manualQtySection');
+    const qtyInput = document.getElementById('manualQtyInput');
+    const drugSearchInput = document.getElementById('drugSearchInput');
+
+    if (modeBarcode) modeBarcode.checked = true;
+    if (modeManual) modeManual.checked = false;
+    barcodeSec?.classList.remove('hidden');
+    manualSec?.classList.add('hidden');
+    qtySec?.classList.add('hidden');
+    if (qtyInput) qtyInput.value = '';
+    if (drugSearchInput) drugSearchInput.value = '';
+    selectedTransferDrug = null;
+    window.selectedTransferDrug = null;
 }
 
 function setTransferOperatorDefault(clearForPublic = false) {
@@ -190,8 +197,10 @@ function selectTransferOperatorItem(user) {
 function highlightTransferOpItems(listDiv) {
     const items = Array.from(listDiv.querySelectorAll('.autocomplete-item'));
     items.forEach((el, idx) => {
-        el.classList.toggle('active', idx === transferOpActiveIdx);
-        if (idx === transferOpActiveIdx) el.scrollIntoView({ block: 'nearest' });
+        const active = idx === transferOpActiveIdx;
+        el.classList.toggle('active', active);
+        el.style.backgroundColor = active ? '#e7f1ff' : '';
+        if (active) el.scrollIntoView({ block: 'nearest' });
     });
 }
 
@@ -236,7 +245,7 @@ function bindTransferOperatorEvents() {
 
             matches.forEach((u, idx) => {
                 const div = document.createElement('div');
-                div.className = 'autocomplete-item p-2';
+                div.className = 'autocomplete-item p-2 border-bottom';
                 div.style.cursor = 'pointer';
                 div.innerHTML = `<strong>${API.escapeHtml(u.name)}</strong> (${API.escapeHtml(u.user_id)})`;
                 div.addEventListener('click', () => selectTransferOperatorItem(u));
@@ -246,6 +255,10 @@ function bindTransferOperatorEvents() {
                 });
                 listDiv.appendChild(div);
             });
+
+            // 預設選擇清單第一個
+            transferOpActiveIdx = 0;
+            highlightTransferOpItems(listDiv);
         });
 
         inputEl.addEventListener('keydown', (e) => {
@@ -253,13 +266,13 @@ function bindTransferOperatorEvents() {
             if (e.key === 'ArrowDown') {
                 if (items.length) {
                     e.preventDefault();
-                    transferOpActiveIdx = (transferOpActiveIdx + 1) % items.length;
+                    transferOpActiveIdx = transferOpActiveIdx < 0 ? 0 : (transferOpActiveIdx + 1) % items.length;
                     highlightTransferOpItems(listDiv);
                 }
             } else if (e.key === 'ArrowUp') {
                 if (items.length) {
                     e.preventDefault();
-                    transferOpActiveIdx = (transferOpActiveIdx - 1 + items.length) % items.length;
+                    transferOpActiveIdx = transferOpActiveIdx <= 0 ? items.length - 1 : transferOpActiveIdx - 1;
                     highlightTransferOpItems(listDiv);
                 }
             } else if (e.key === 'Enter') {
@@ -268,16 +281,6 @@ function bindTransferOperatorEvents() {
                     const targetIdx = transferOpActiveIdx >= 0 ? transferOpActiveIdx : 0;
                     items[targetIdx]?.click();
                     return;
-                }
-                const q = inputEl.value.trim().toUpperCase();
-                if (q) {
-                    const exact = (window.realUserDB || []).find(
-                        u => (u.user_id || '').toUpperCase() === q || (u.name || '').toUpperCase() === q
-                    );
-                    if (exact) {
-                        selectTransferOperatorItem(exact);
-                        return;
-                    }
                 }
                 if (window.selectedTransferOperator?.empId) {
                     focusTransferDrugInput();
@@ -322,8 +325,10 @@ function selectTransferDrugItem(drug) {
 function highlightTransferDrugItems(listDiv) {
     const items = Array.from(listDiv.querySelectorAll('.autocomplete-item'));
     items.forEach((el, idx) => {
-        el.classList.toggle('active', idx === transferDrugActiveIdx);
-        if (idx === transferDrugActiveIdx) el.scrollIntoView({ block: 'nearest' });
+        const active = idx === transferDrugActiveIdx;
+        el.classList.toggle('active', active);
+        el.style.backgroundColor = active ? '#e7f1ff' : '';
+        if (active) el.scrollIntoView({ block: 'nearest' });
     });
 }
 
@@ -377,7 +382,7 @@ function bindTransferModeAndKeyboardEvents() {
 
             matches.forEach((d, idx) => {
                 const div = document.createElement('div');
-                div.className = 'autocomplete-item p-2';
+                div.className = 'autocomplete-item p-2 border-bottom';
                 div.style.cursor = 'pointer';
                 div.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code || '')}) - ${API.escapeHtml(d.drug_name)}`;
                 div.addEventListener('click', () => selectTransferDrugItem(d));
@@ -387,6 +392,10 @@ function bindTransferModeAndKeyboardEvents() {
                 });
                 listDiv.appendChild(div);
             });
+
+            // 預設選擇清單第一個
+            transferDrugActiveIdx = 0;
+            highlightTransferDrugItems(listDiv);
         });
 
         searchInput.addEventListener('keydown', (e) => {
@@ -394,13 +403,13 @@ function bindTransferModeAndKeyboardEvents() {
             if (e.key === 'ArrowDown') {
                 if (items.length) {
                     e.preventDefault();
-                    transferDrugActiveIdx = (transferDrugActiveIdx + 1) % items.length;
+                    transferDrugActiveIdx = transferDrugActiveIdx < 0 ? 0 : (transferDrugActiveIdx + 1) % items.length;
                     highlightTransferDrugItems(listDiv);
                 }
             } else if (e.key === 'ArrowUp') {
                 if (items.length) {
                     e.preventDefault();
-                    transferDrugActiveIdx = (transferDrugActiveIdx - 1 + items.length) % items.length;
+                    transferDrugActiveIdx = transferDrugActiveIdx <= 0 ? items.length - 1 : transferDrugActiveIdx - 1;
                     highlightTransferDrugItems(listDiv);
                 }
             } else if (e.key === 'Enter') {
@@ -421,11 +430,143 @@ function bindTransferModeAndKeyboardEvents() {
     }
 }
 
-// 供調撥紀錄寫入完成後呼叫：
-// 1. 重設撥出入單位為預設值
-// 2. 依模式重設操作藥師（公用模式清空等待下一位；個人模式回復登入藥師）
-// 3. 重新整理近兩日紀錄
-// 4. 公用模式游標回操作藥師；個人模式游標回刷條碼或手動搜尋框
+function resolveDrugFromBarcode(rawCode) {
+    const clean = (rawCode || '').trim().toUpperCase();
+    if (!clean) return { drug: null, qty: 1 };
+
+    // 若條碼以批價代碼或藥品代碼開頭，或符合多組條碼表
+    const bcMatch = (window.allCtrlBarcodesDB || []).find(b => (b.barcode || '').trim().toUpperCase() === clean);
+    if (bcMatch) {
+        const byInv = (window.realDrugDB || []).find(d => (d.inv_code || '').toUpperCase() === (bcMatch.inv_code || '').toUpperCase());
+        if (byInv) return { drug: byInv, qty: 1 };
+    }
+
+    // 常見藥袋條碼格式：前 6 碼為批價代碼，後面可能帶數量或序號（例如 EBUPR3001 或 EBUPR3|2）
+    const pipeParts = clean.split('|');
+    const codePart = pipeParts[0].trim();
+    const pipeQty = pipeParts[1] ? parseInt(pipeParts[1], 10) : NaN;
+
+    let drug = (window.realDrugDB || []).find(d =>
+        (d.price_code || '').toUpperCase() === codePart ||
+        (d.inv_code || '').toUpperCase() === codePart
+    );
+
+    if (!drug && codePart.length >= 6) {
+        const prefix6 = codePart.substring(0, 6);
+        drug = (window.realDrugDB || []).find(d => (d.price_code || '').toUpperCase() === prefix6);
+    }
+
+    const qty = !isNaN(pipeQty) && pipeQty > 0 ? pipeQty : 1;
+    return { drug: drug || null, qty };
+}
+
+async function submitTransferLog({ drug, quantity, inputMode, rawBarcode }) {
+    const outDept = document.getElementById('outDept')?.value || '';
+    const inDept = document.getElementById('inDept')?.value || '';
+    const op = window.selectedTransferOperator || (
+        window.workMode !== 'public' && window.currentUser?.empId
+            ? { empId: window.currentUser.empId, name: window.currentUser.name }
+            : null
+    );
+
+    if (!op || !op.empId) {
+        await Swal.fire('請先選擇操作藥師', '請輸入員編或姓名選擇操作藥師', 'warning');
+        document.getElementById('operatorSearchInput')?.focus();
+        return;
+    }
+    if (!outDept || !inDept) {
+        await Swal.fire('請選擇單位', '撥出與撥入單位皆為必填', 'warning');
+        return;
+    }
+    if (outDept === inDept) {
+        await Swal.fire('無法成立', '撥出單位與撥入單位相同，請重新選擇', 'error');
+        return;
+    }
+    const qtyNum = parseInt(quantity, 10);
+    if (!drug || isNaN(qtyNum) || qtyNum <= 0) {
+        await Swal.fire('資料不完整', '請確認藥品與大於 0 的數量', 'warning');
+        return;
+    }
+
+    const isCtrl = (window.ctrlDrugDB || []).some(
+        c => (c.inv_code || '').toUpperCase() === (drug.inv_code || '').toUpperCase() ||
+             (c.price_code && (c.price_code || '').toUpperCase() === (drug.price_code || '').toUpperCase())
+    );
+
+    await API.post("createTransaction", {
+        record_category: "調撥",
+        station: window.currentUser?.station || document.getElementById('stationSelect')?.value || "門診藥局",
+        action_type: "一般調撥",
+        out_dept: outDept,
+        in_dept: inDept,
+        is_ctrl: isCtrl ? 1 : 0,
+        price_code: drug.price_code || "",
+        inv_code: drug.inv_code || "",
+        drug_name: drug.drug_name || "",
+        quantity: qtyNum,
+        input_mode: inputMode,
+        raw_barcode: rawBarcode || "",
+        operator_id: op.empId,
+        operator_name: op.name,
+        remark: (document.getElementById('remarkInput')?.value || "").trim()
+    });
+
+    await window.onTransferSubmittedSuccess?.();
+}
+
+function bindTransferSubmitEvents() {
+    const barcodeInput = document.getElementById('barcodeInput');
+    if (barcodeInput && barcodeInput.dataset.bound !== '1') {
+        barcodeInput.dataset.bound = '1';
+        barcodeInput.addEventListener('keydown', async (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            const raw = barcodeInput.value.trim();
+            if (!raw) return;
+
+            const { drug, qty } = resolveDrugFromBarcode(raw);
+            if (!drug) {
+                await Swal.fire('查無此藥品', `條碼「${API.escapeHtml(raw)}」在藥品主檔中找不到對應品項`, 'warning');
+                barcodeInput.select();
+                return;
+            }
+
+            try {
+                await submitTransferLog({ drug, quantity: qty, inputMode: "條碼", rawBarcode: raw });
+            } catch (err) {
+                await Swal.fire('寫入失敗', err.message, 'error');
+            }
+        });
+    }
+
+    const qtyInput = document.getElementById('manualQtyInput');
+    if (qtyInput && qtyInput.dataset.bound !== '1') {
+        qtyInput.dataset.bound = '1';
+        qtyInput.addEventListener('keydown', async (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            const drug = selectedTransferDrug || window.selectedTransferDrug;
+            if (!drug) {
+                await Swal.fire('請先選擇藥品', '請先搜尋並選擇藥品', 'warning');
+                document.getElementById('drugSearchInput')?.focus();
+                return;
+            }
+            const qty = parseInt(qtyInput.value, 10);
+            if (isNaN(qty) || qty <= 0) {
+                await Swal.fire('數量錯誤', '請輸入大於 0 的數量', 'warning');
+                qtyInput.focus();
+                return;
+            }
+
+            try {
+                await submitTransferLog({ drug, quantity: qty, inputMode: "手動", rawBarcode: "" });
+            } catch (err) {
+                await Swal.fire('寫入失敗', err.message, 'error');
+            }
+        });
+    }
+}
+
 window.onTransferSubmittedSuccess = async function() {
     window.applyTransferDefaultDepts?.();
     resetTransferModeToBarcode();
@@ -557,23 +698,3 @@ window.voidRecentTransferRecord = async function(txId) {
         await Swal.fire('作廢失敗', err.message, 'error');
     }
 };
-
-function resetTransferModeToBarcode() {
-    const modeBarcode = document.getElementById('modeBarcode');
-    const modeManual = document.getElementById('modeManual');
-    const barcodeSec = document.getElementById('barcodeSection');
-    const manualSec = document.getElementById('manualSection');
-    const qtySec = document.getElementById('manualQtySection');
-    const qtyInput = document.getElementById('manualQtyInput');
-    const drugSearchInput = document.getElementById('drugSearchInput');
-
-    if (modeBarcode) modeBarcode.checked = true;
-    if (modeManual) modeManual.checked = false;
-    barcodeSec?.classList.remove('hidden');
-    manualSec?.classList.add('hidden');
-    qtySec?.classList.add('hidden');
-    if (qtyInput) qtyInput.value = '';
-    if (drugSearchInput) drugSearchInput.value = '';
-    selectedTransferDrug = null;
-    window.selectedTransferDrug = null;
-}
