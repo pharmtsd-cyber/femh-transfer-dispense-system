@@ -295,7 +295,7 @@ async function handleLogin() {
 }
 
 window.switchTab = function(tabName) {
-    if (tabName === 'export-summary' && !window.currentUser?.canManageSap) {
+    if (tabName === 'sap-summary' && !window.currentUser?.canManageSap) {
         tabName = 'transfer';
     }
 
@@ -324,6 +324,9 @@ window.switchTab = function(tabName) {
     }
     if (tabName === 'ctrl-history') {
         window.fetchCtrlHistoryFromDB?.();
+    }
+    if (tabName === 'sap-summary') {
+        window.initSapSummaryView?.();
     }
     if (tabName === 'export-summary') {
         window.initExportSummaryView?.();
