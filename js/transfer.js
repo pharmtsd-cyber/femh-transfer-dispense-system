@@ -3,6 +3,7 @@ let transferSelectedDay = 'today'; // 'today' | 'yesterday'
 let recentTwoDaysCache = [];
 
 window.initTransferModule = function() {
+    initTransferOperator();
     ensureTransferAlertElement();
     bindTransferDeptEvents();
     bindTransferDaySwitchEvents();
