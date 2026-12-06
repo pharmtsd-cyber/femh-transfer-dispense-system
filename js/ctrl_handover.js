@@ -978,52 +978,6 @@ async function unlockToRehandover() {
     }
 }
 
-async function confirmPendingHandover() {
-    const pending = getPendingHandover();
-    if (!pending) {
-        Swal.fire('尚無待確認單', '請先由交班人員執行「鎖定即時結存並產生／更新交班單」', 'info');
-        return;
-    }
-
-    const form = validateHandoverForConfirm();
-    if (!form) return;
-
-    await recalculateHandoverInventory(true);
-    const snapshot = buildSnapshotPayload();
-
-    try {
-        await API.post("confirmHandover", {
-            id: pending.id,
-            station: getCurrentStationName(),
-            shift_type: form.shiftType,
-            handover_emp_id: form.handoverEmpId,
-            receiver_emp_id: form.receiverEmpId,
-            receiver_password: form.receiverPassword,
-            remark: form.remark,
-            period_start: currentPeriodStartStr,
-            locked_end: currentLockedEndStr,
-            snapshot
-        });
-
-        actualQtyDraftMap = {};
-        const remarkEl = document.getElementById('handoverRemark');
-        if (remarkEl) remarkEl.value = '';
-        initDefaultHandoverOperatorFromLogin();
-        initDefaultReceiverOperatorEmpty();
-
-        await window.fetchHandoverHistoryFromDB();
-        Swal.fire({
-            icon: 'success',
-            title: '接班確認完成，快照已封存',
-            text: '可前往「交接班點交紀錄」查看本次快照數量。',
-            timer: 1600,
-            showConfirmButton: false
-        });
-    } catch (err) {
-        Swal.fire('接班確認失敗', err.message, 'error');
-    }
-}
-
 function renderHandoverHistory() {
     const tbody = document.getElementById('handoverHistTableBody');
     if (!tbody) return;
