@@ -715,7 +715,7 @@ async function lockAndUpsertHandover() {
             Swal.fire({
                 icon: 'success',
                 title: '已更新鎖定時間與結存數量',
-                html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>在接班確認前可隨時再次按此按鈕更新。`,
+                html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>請接班人接續完成接班確認；確認前可再次鎖定更新。`,
                 timer: 1800,
                 showConfirmButton: false
             });
@@ -735,8 +735,8 @@ async function lockAndUpsertHandover() {
             await window.fetchHandoverHistoryFromDB();
             Swal.fire({
                 icon: 'success',
-                title: '已鎖定即時結存並建立交班單',
-                html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>請核對右方藥品清單；接班確認前可重複更新。`,
+                title: '交班鎖定完成',
+                html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>已產生待接班確認單，請接班人接續完成接班確認。`,
                 timer: 1800,
                 showConfirmButton: false
             });
@@ -749,7 +749,7 @@ async function lockAndUpsertHandover() {
 async function confirmPendingHandover() {
     const pending = getPendingHandover();
     if (!pending) {
-        Swal.fire('尚無待確認單', '請先按「鎖定即時結存並產生／更新交班單」', 'info');
+        Swal.fire('尚無待確認單', '請先由交班人員執行「鎖定即時結存並產生／更新交班單」', 'info');
         return;
     }
 
