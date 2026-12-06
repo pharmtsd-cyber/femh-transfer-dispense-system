@@ -345,6 +345,7 @@ window.fetchHandoverHistoryFromDB = async function() {
         window.handoverList = await API.get("getHandovers", { station });
         updateHandoverLockAndOptions();
         renderPendingHandoverBox();
+        syncHandoverCardLockState();
         await recalculateHandoverInventory(false);
         renderHandoverHistory();
     } catch (err) {
