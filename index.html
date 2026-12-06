@@ -305,7 +305,7 @@
                     </div>
                 </div>
 
-<!-- 管藥交接班 -->
+                <!-- 管藥交接班 -->
                 <div id="content-ctrl-handover" class="hidden">
                     <div class="card academic-card p-3 p-md-4 border-danger border-2">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
@@ -313,31 +313,54 @@
                             <span class="badge bg-danger" id="handoverStationBadge"></span>
                         </div>
 
-                        <div class="alert alert-warning fw-bold py-2 px-3" id="handoverStatusText">載入中...</div>
-                        <div class="small text-muted mb-3" id="handoverWindowInfo">鎖定區間：尚未鎖定</div>
+                        <!-- 合併顯示開台/關台狀態與統計區間 -->
+                        <div class="alert alert-warning py-2 px-3 mb-3" id="handoverCombinedStatusBox">
+                            <div class="fw-bold" id="handoverStatusText">載入中...</div>
+                            <div class="small text-muted mt-1" id="handoverWindowInfo">鎖定區間：尚未鎖定</div>
+                        </div>
 
                         <div class="row g-3">
-                            <!-- 左半邊：交班鎖定、同一人備註檢核與接班確認 -->
+                            <!-- 左半邊：交班區塊與接班區塊分段 -->
                             <div class="col-lg-4">
-                                <div class="p-3 bg-light border rounded mb-3">
-                                    <label class="form-label fw-bold small">選擇交班班別：</label>
+                                <!-- 區塊一：交班設定與鎖定 -->
+                                <div class="p-3 bg-light border border-danger rounded mb-3">
+                                    <div class="fw-bold text-danger mb-2">📤 交班作業</div>
+
+                                    <label class="form-label fw-bold small mb-1">選擇交班班別：</label>
                                     <select class="form-select form-select-sm border-danger mb-2" id="handoverShiftSelect"></select>
 
-                                    <label class="form-label fw-bold small">交班人員編：</label>
-                                    <input type="text" class="form-control form-control-sm mb-2" id="handoverEmpOutput">
+                                    <label class="form-label fw-bold small mb-1">交班藥師（必填，選取後需驗證密碼）：</label>
+                                    <div class="position-relative mb-1">
+                                        <div class="input-group input-group-sm">
+                                            <input type="text" class="form-control" id="handoverOpSearchInput" placeholder="姓名或員編..." autocomplete="off">
+                                            <button class="btn btn-outline-secondary" type="button" id="handoverResetOpBtn">重置</button>
+                                        </div>
+                                        <div id="handover-op-autocomplete-list" class="autocomplete-items shadow w-100"></div>
+                                    </div>
+                                    <div class="small text-danger fw-bold mb-2" id="handoverOpDisplay">尚未驗證</div>
 
-                                    <label class="form-label fw-bold small text-primary">接班人員編：</label>
-                                    <input type="text" class="form-control form-control-sm mb-2" id="receiverEmpInput" placeholder="輸入接班人員編">
-
-                                    <label class="form-label fw-bold small text-primary">接班人密碼驗證：</label>
-                                    <input type="password" class="form-control form-control-sm mb-2" id="receiverPwdInput" placeholder="接班確認時驗證密碼">
-
-                                    <label class="form-label fw-bold small">備註（交／接班同人時必填）：</label>
-                                    <textarea class="form-control form-control-sm mb-3" id="handoverRemark" rows="2" placeholder="若交班與接班為同一人，請務必填寫原因備註"></textarea>
-
-                                    <button type="button" class="btn btn-danger btn-sm w-100 fw-bold mb-2" id="lockAndSaveHandoverBtn">
+                                    <button type="button" class="btn btn-danger btn-sm w-100 fw-bold" id="lockAndSaveHandoverBtn">
                                         🔒 鎖定即時結存並產生／更新交班單
                                     </button>
+                                </div>
+
+                                <!-- 區塊二：接班確認與封存 -->
+                                <div class="p-3 bg-light border border-primary rounded mb-3">
+                                    <div class="fw-bold text-primary mb-2">📥 接班作業</div>
+
+                                    <label class="form-label fw-bold small text-primary mb-1">接班藥師（必填，選取後需驗證密碼）：</label>
+                                    <div class="position-relative mb-1">
+                                        <div class="input-group input-group-sm">
+                                            <input type="text" class="form-control" id="receiverOpSearchInput" placeholder="輸入接班人姓名或員編..." autocomplete="off">
+                                            <button class="btn btn-outline-secondary" type="button" id="receiverResetOpBtn">重置</button>
+                                        </div>
+                                        <div id="receiver-op-autocomplete-list" class="autocomplete-items shadow w-100"></div>
+                                    </div>
+                                    <div class="small text-primary fw-bold mb-2" id="receiverOpDisplay">尚未選擇</div>
+
+                                    <label class="form-label fw-bold small mb-1">備註（交／接班為同一人時必填）：</label>
+                                    <textarea class="form-control form-control-sm mb-3" id="handoverRemark" rows="2" placeholder="若交班與接班為同一人，請務必填寫原因備註"></textarea>
+
                                     <button type="button" class="btn btn-success btn-sm w-100 fw-bold" id="confirmHandoverBtn">
                                         ✅ 接班確認並封存快照
                                     </button>
