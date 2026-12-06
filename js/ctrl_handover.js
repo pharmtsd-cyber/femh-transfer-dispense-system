@@ -372,13 +372,13 @@ function updateHandoverLockAndOptions() {
 }
 
 function renderPendingHandoverBox() {
-    const textEl = document.getElementById('pendingHandoverDetailText');
+    const infoEl = document.getElementById('handoverPendingInfo');
     const remarkEl = document.getElementById('handoverRemark');
-    if (!textEl) return;
+    if (!infoEl) return;
 
     const pending = getPendingHandover();
     if (!pending) {
-        textEl.innerHTML = '目前無待接班確認的交班單。按「鎖定即時結存」建立後，在接班確認前可隨時再按一次更新時間與數量。';
+        infoEl.innerHTML = '待接班確認單：無（交班鎖定後，接班人可於本頁接續完成接班確認）';
         return;
     }
 
@@ -387,12 +387,13 @@ function renderPendingHandoverBox() {
     const startStr = toTaipeiTimeStr(pending.period_start || pending.created_at);
     const endStr = toTaipeiTimeStr(pending.locked_end || pending.created_at);
 
-    textEl.innerHTML = `
-        <div><strong>單號：</strong><span class="font-monospace">${API.escapeHtml(pending.id)}</span>（${API.escapeHtml(pending.shift_type)}）</div>
-        <div><strong>交班人：</strong>${API.escapeHtml(pending.handover_name)} (${API.escapeHtml(pending.handover_emp_id)})</div>
-        <div><strong>接班人：</strong>${API.escapeHtml(pending.receiver_name)} (${API.escapeHtml(pending.receiver_emp_id)})</div>
-        <div><strong>鎖定區間：</strong><span class="font-monospace">${API.escapeHtml(startStr)} ~ ${API.escapeHtml(endStr)}</span></div>
-        <div class="text-danger mt-1">※ 尚未接班確認，可再次按「鎖定即時結存」更新時間與數量。</div>
+    infoEl.innerHTML = `
+        <strong class="text-dark">待接班確認單：</strong>
+        <span class="font-monospace">${API.escapeHtml(pending.id)}</span>
+        （${API.escapeHtml(pending.shift_type)}｜交班：${API.escapeHtml(pending.handover_name)} (${API.escapeHtml(pending.handover_emp_id)})
+        ${pending.receiver_emp_id ? `／目前接班：${API.escapeHtml(pending.receiver_name || '')} (${API.escapeHtml(pending.receiver_emp_id)})` : '／尚未指定接班人'}
+        ｜區間：<span class="font-monospace">${API.escapeHtml(startStr)} ~ ${API.escapeHtml(endStr)}</span>）
+        <span class="text-danger fw-bold">—— 請接班人接續完成接班確認</span>
     `;
 }
 
@@ -625,7 +626,7 @@ function validateHandoverForLock() {
     const remark = (document.getElementById('handoverRemark')?.value || '').trim();
 
     if (!verifiedHandoverUser || !verifiedHandoverUser.empId) {
-        Swal.fire('資料不完整', '請先選擇並驗證交班藥師', 'warning');
+        Swal.fire('交班資料不完整', '交班作業為必填，請先選擇並驗證交班藥師', 'warning');
         document.getElementById('handoverOpSearchInput')?.focus();
         return null;
     }
@@ -649,13 +650,13 @@ function validateHandoverForConfirm() {
     const remark = (document.getElementById('handoverRemark')?.value || '').trim();
 
     if (!verifiedHandoverUser || !verifiedHandoverUser.empId) {
-        Swal.fire('資料不完整', '請先選擇並驗證交班藥師', 'warning');
+        Swal.fire('交班資料不完整', '缺少交班藥師資訊，請先確認交班藥師', 'warning');
         document.getElementById('handoverOpSearchInput')?.focus();
         return null;
     }
 
     if (!verifiedReceiverUser || !verifiedReceiverUser.empId || !verifiedReceiverUser.password) {
-        Swal.fire('資料不完整', '請先選擇並完成接班藥師密碼驗證', 'warning');
+        Swal.fire('接班資料不完整', '接班確認為必填，請先選擇並完成接班藥師密碼驗證', 'warning');
         document.getElementById('receiverOpSearchInput')?.focus();
         return null;
     }
