@@ -313,17 +313,14 @@
                             <span class="badge bg-danger" id="handoverStationBadge"></span>
                         </div>
 
-                        <!-- 合併顯示開台/關台狀態、統計區間與待接班確認單資訊 -->
                         <div class="alert alert-warning py-2 px-3 mb-3" id="handoverCombinedStatusBox">
                             <div class="fw-bold" id="handoverStatusText">載入中...</div>
                             <div class="small text-muted mt-1" id="handoverWindowInfo">鎖定區間：尚未鎖定</div>
-                            <div class="small mt-1" id="handoverPendingInfo">目前無待接班確認的交班單</div>
+                            <div class="small mt-1" id="handoverPendingInfo">待接班確認單：無</div>
                         </div>
 
-                        <div class="row g-3">
-                            <!-- 左半邊：交班區塊與接班區塊分段 -->
+                        <div class="row g-3 align-items-start">
                             <div class="col-lg-4">
-                            <!-- 區塊一：交班作業（交班必填） -->
                                 <div class="p-3 bg-light border border-danger rounded mb-3" id="handoverLockCard">
                                     <div class="d-flex justify-content-between align-items-center mb-2">
                                         <div class="fw-bold text-danger">📤 交班作業（交班必填）</div>
@@ -353,11 +350,10 @@
                                     </div>
                                 </div>
 
-                                <!-- 區塊二：接班作業（接班確認必填） -->
                                 <div class="p-3 bg-light border border-primary rounded" id="receiverConfirmCard">
                                     <div class="d-flex justify-content-between align-items-center mb-2">
                                         <div class="fw-bold text-primary">📥 接班作業（接班確認必填）</div>
-                                        <span class="badge bg-secondary" id="receiverLockStateBadge">待確認</span>
+                                        <span class="badge bg-secondary" id="receiverLockStateBadge">尚未鎖定</span>
                                     </div>
 
                                     <label class="form-label fw-bold small text-primary mb-1">接班藥師（接班確認必填，選取後需驗證密碼）：</label>
@@ -380,8 +376,8 @@
                                         🔓 解鎖重新交班
                                     </button>
                                 </div>
+                            </div>
 
-                            <!-- 右半邊：藥品清單、前班結存、當班加總、即時結存、實體量與可展開明細 -->
                             <div class="col-lg-8">
                                 <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
                                     <div class="fw-bold small text-dark">
@@ -409,7 +405,6 @@
                         </div>
                     </div>
                 </div>
-
                 <!-- 交接班點交紀錄 -->
                 <div id="content-ctrl-handover-history" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
