@@ -22,10 +22,22 @@ function bindHandoverFormEvents() {
         lockBtn.addEventListener('click', lockAndUpsertHandover);
     }
 
+    const unlockUpdateBtn = document.getElementById('unlockUpdateHandoverBtn');
+    if (unlockUpdateBtn && unlockUpdateBtn.dataset.bound !== '1') {
+        unlockUpdateBtn.dataset.bound = '1';
+        unlockUpdateBtn.addEventListener('click', unlockHandoverForUpdate);
+    }
+
     const confirmBtn = document.getElementById('confirmHandoverBtn');
     if (confirmBtn && confirmBtn.dataset.bound !== '1') {
         confirmBtn.dataset.bound = '1';
         confirmBtn.addEventListener('click', confirmPendingHandover);
+    }
+
+    const unlockRehandoverBtn = document.getElementById('unlockRehandoverBtn');
+    if (unlockRehandoverBtn && unlockRehandoverBtn.dataset.bound !== '1') {
+        unlockRehandoverBtn.dataset.bound = '1';
+        unlockRehandoverBtn.addEventListener('click', unlockToRehandover);
     }
 
     bindPharmacistSelector({
@@ -688,9 +700,97 @@ function buildSnapshotPayload() {
     }));
 }
 
+function syncHandoverCardLockState() {
+    const pending = getPendingHandover();
+    const lastValid = (window.handoverList || []).find(r => r.check_status !== '已作廢');
+    const isCompletedLatest = Boolean(lastValid && lastValid.check_status === '已完成');
+
+    const shiftSel = document.getElementById('handoverShiftSelect');
+    const hoInput = document.getElementById('handoverOpSearchInput');
+    const hoReset = document.getElementById('handoverResetOpBtn');
+    const lockBtn = document.getElementById('lockAndSaveHandoverBtn');
+    const unlockUpdateBtn = document.getElementById('unlockUpdateHandoverBtn');
+    const hoBadge = document.getElementById('handoverLockStateBadge');
+
+    const recInput = document.getElementById('receiverOpSearchInput');
+    const recReset = document.getElementById('receiverResetOpBtn');
+    const remarkEl = document.getElementById('handoverRemark');
+    const confirmBtn = document.getElementById('confirmHandoverBtn');
+    const unlockRehandoverBtn = document.getElementById('unlockRehandoverBtn');
+    const recBadge = document.getElementById('receiverLockStateBadge');
+
+    // 接班確認完成後：交班作業不可重新解鎖操作，接班確認區顯示「解鎖重新交班」
+    if (isCompletedLatest) {
+        if (shiftSel) shiftSel.disabled = true;
+        if (hoInput) hoInput.disabled = true;
+        if (hoReset) hoReset.disabled = true;
+        lockBtn?.classList.add('hidden');
+        unlockUpdateBtn?.classList.add('hidden');
+        if (hoBadge) {
+            hoBadge.className = 'badge bg-dark';
+            hoBadge.innerText = '已封存鎖定';
+        }
+
+        if (recInput) recInput.disabled = true;
+        if (recReset) recReset.disabled = true;
+        if (remarkEl) remarkEl.disabled = true;
+        confirmBtn?.classList.add('hidden');
+        unlockRehandoverBtn?.classList.remove('hidden');
+        if (recBadge) {
+            recBadge.className = 'badge bg-success';
+            recBadge.innerText = '已完成封存';
+        }
+        return;
+    }
+
+    // 尚未接班確認前：若已有待核對交班單，交班表單鎖定，可按「解鎖更新」重新鎖定時間與結存
+    if (pending) {
+        if (shiftSel) shiftSel.disabled = true;
+        if (hoInput) hoInput.disabled = true;
+        if (hoReset) hoReset.disabled = true;
+        lockBtn?.classList.add('hidden');
+        unlockUpdateBtn?.classList.remove('hidden');
+        if (hoBadge) {
+            hoBadge.className = 'badge bg-danger';
+            hoBadge.innerText = '已鎖定待接班';
+        }
+    } else {
+        if (shiftSel) shiftSel.disabled = false;
+        if (hoInput) hoInput.disabled = false;
+        if (hoReset) hoReset.disabled = false;
+        lockBtn?.classList.remove('hidden');
+        unlockUpdateBtn?.classList.add('hidden');
+        if (hoBadge) {
+            hoBadge.className = 'badge bg-warning text-dark';
+            hoBadge.innerText = '未鎖定';
+        }
+    }
+
+    if (recInput) recInput.disabled = false;
+    if (recReset) recReset.disabled = false;
+    if (remarkEl) remarkEl.disabled = false;
+    confirmBtn?.classList.remove('hidden');
+    unlockRehandoverBtn?.classList.add('hidden');
+    if (recBadge) {
+        recBadge.className = pending ? 'badge bg-primary' : 'badge bg-secondary';
+        recBadge.innerText = pending ? '待接班確認' : '尚未鎖定';
+    }
+}
+
 async function lockAndUpsertHandover() {
     const form = validateHandoverForLock();
     if (!form) return;
+
+    const ask = await Swal.fire({
+        icon: 'question',
+        title: '確認鎖定目前時間點結存？',
+        html: `交班人員：<strong>${API.escapeHtml(verifiedHandoverUser.name)} (${API.escapeHtml(verifiedHandoverUser.empId)})</strong><br>班別：<strong>${API.escapeHtml(form.shiftType)}</strong><br>鎖定後將產生／更新交班單，確定要執行嗎？`,
+        showCancelButton: true,
+        confirmButtonText: '確定鎖定',
+        cancelButtonText: '取消',
+        confirmButtonColor: '#dc3545'
+    });
+    if (!ask.isConfirmed) return;
 
     await recalculateHandoverInventory(true);
 
@@ -714,8 +814,8 @@ async function lockAndUpsertHandover() {
             await window.fetchHandoverHistoryFromDB();
             Swal.fire({
                 icon: 'success',
-                title: '已更新鎖定時間與結存數量',
-                html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>請接班人接續完成接班確認；確認前可再次鎖定更新。`,
+                title: '已鎖定並更新交班單',
+                html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>交班表單已鎖定，如需再次更新請按「解鎖更新」。`,
                 timer: 1800,
                 showConfirmButton: false
             });
@@ -736,13 +836,144 @@ async function lockAndUpsertHandover() {
             Swal.fire({
                 icon: 'success',
                 title: '交班鎖定完成',
-                html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>已產生待接班確認單，請接班人接續完成接班確認。`,
+                html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>交班表單已鎖定，請接班人接續完成接班確認。`,
                 timer: 1800,
                 showConfirmButton: false
             });
         }
     } catch (err) {
         Swal.fire('鎖定失敗', err.message, 'error');
+    }
+}
+
+async function unlockHandoverForUpdate() {
+    const pending = getPendingHandover();
+    if (!pending) return;
+
+    const ask = await Swal.fire({
+        icon: 'warning',
+        title: '確認解鎖交班表單以重新更新？',
+        text: '解鎖後可重新選擇班別或交班藥師，並再次按「鎖定交班」更新時間與結存數量。',
+        showCancelButton: true,
+        confirmButtonText: '確定解鎖更新',
+        cancelButtonText: '取消',
+        confirmButtonColor: '#dc3545'
+    });
+    if (!ask.isConfirmed) return;
+
+    const shiftSel = document.getElementById('handoverShiftSelect');
+    const hoInput = document.getElementById('handoverOpSearchInput');
+    const hoReset = document.getElementById('handoverResetOpBtn');
+    const lockBtn = document.getElementById('lockAndSaveHandoverBtn');
+    const unlockUpdateBtn = document.getElementById('unlockUpdateHandoverBtn');
+    const hoBadge = document.getElementById('handoverLockStateBadge');
+
+    if (shiftSel) shiftSel.disabled = false;
+    if (hoInput) hoInput.disabled = false;
+    if (hoReset) hoReset.disabled = false;
+    lockBtn?.classList.remove('hidden');
+    unlockUpdateBtn?.classList.add('hidden');
+    if (hoBadge) {
+        hoBadge.className = 'badge bg-warning text-dark';
+        hoBadge.innerText = '解鎖更新中';
+    }
+}
+
+async function confirmPendingHandover() {
+    const pending = getPendingHandover();
+    if (!pending) {
+        Swal.fire('尚無待確認單', '請先由交班人員執行「鎖定交班」', 'info');
+        return;
+    }
+
+    const form = validateHandoverForConfirm();
+    if (!form) return;
+
+    const ask = await Swal.fire({
+        icon: 'question',
+        title: '確認鎖定並完成接班封存？',
+        html: `交班人：<strong>${API.escapeHtml(form.handoverEmpId)}</strong><br>接班人：<strong>${API.escapeHtml(verifiedReceiverUser.name)} (${API.escapeHtml(form.receiverEmpId)})</strong><br>確認後快照將正式封存，確定要執行嗎？`,
+        showCancelButton: true,
+        confirmButtonText: '確定封存確認',
+        cancelButtonText: '取消',
+        confirmButtonColor: '#198754'
+    });
+    if (!ask.isConfirmed) return;
+
+    await recalculateHandoverInventory(true);
+    const snapshot = buildSnapshotPayload();
+
+    try {
+        await API.post("confirmHandover", {
+            id: pending.id,
+            station: getCurrentStationName(),
+            shift_type: form.shiftType,
+            handover_emp_id: form.handoverEmpId,
+            receiver_emp_id: form.receiverEmpId,
+            receiver_password: form.receiverPassword,
+            remark: form.remark,
+            period_start: currentPeriodStartStr,
+            locked_end: currentLockedEndStr,
+            snapshot
+        });
+
+        actualQtyDraftMap = {};
+        const remarkEl = document.getElementById('handoverRemark');
+        if (remarkEl) remarkEl.value = '';
+        initDefaultHandoverOperatorFromLogin();
+        initDefaultReceiverOperatorEmpty();
+
+        await window.fetchHandoverHistoryFromDB();
+        Swal.fire({
+            icon: 'success',
+            title: '接班確認完成，快照已封存',
+            text: '交班作業已封存鎖定；若需重新交班可按「解鎖重新交班」。',
+            timer: 1800,
+            showConfirmButton: false
+        });
+    } catch (err) {
+        Swal.fire('接班確認失敗', err.message, 'error');
+    }
+}
+
+async function unlockToRehandover() {
+    const lastValid = (window.handoverList || []).find(r => r.check_status !== '已作廢');
+    if (!lastValid || lastValid.check_status !== '已完成') return;
+
+    const ask = await Swal.fire({
+        icon: 'warning',
+        title: '確認解鎖重新交班？',
+        html: `這將會作廢目前最新一筆已完成的交班紀錄（<span class="font-monospace">${API.escapeHtml(lastValid.id)}</span>）並開放重新交班，確定要執行嗎？`,
+        input: 'text',
+        inputLabel: '解鎖重新交班原因',
+        inputValue: '接班確認誤按或需重新交班',
+        showCancelButton: true,
+        confirmButtonText: '確定解鎖重作',
+        cancelButtonText: '取消',
+        confirmButtonColor: '#dc3545'
+    });
+    if (!ask.isConfirmed) return;
+
+    try {
+        await API.post("updateHandoverStatus", {
+            id: lastValid.id,
+            check_status: "已作廢",
+            cancel_reason: (ask.value || '').trim() || "解鎖重新交班",
+            operator_id: window.currentUser?.empId || "",
+            operator_name: window.currentUser?.name || ""
+        });
+        actualQtyDraftMap = {};
+        initDefaultHandoverOperatorFromLogin();
+        initDefaultReceiverOperatorEmpty();
+        await window.fetchHandoverHistoryFromDB();
+        Swal.fire({
+            icon: 'success',
+            title: '已解鎖並開放重新交班',
+            timer: 1400,
+            showConfirmButton: false
+        });
+    } catch (err) {
+        Swal.fire('解鎖失敗', err.message, 'error');
     }
 }
 
@@ -807,9 +1038,13 @@ function renderHandoverHistory() {
         const lockedAt = toTaipeiTimeStr(item.locked_end || item.created_at);
         const startAt = toTaipeiTimeStr(item.period_start || item.created_at);
 
-        const badgeCls = item.check_status === '已完成'
+        const isLatestRow = idx === 0;
+        const isCompleted = item.check_status === '已完成';
+        const isVoid = item.check_status === '已作廢';
+
+        const badgeCls = isCompleted
             ? 'bg-success'
-            : (item.check_status === '已作廢' ? 'bg-secondary' : 'bg-warning text-dark');
+            : (isVoid ? 'bg-secondary' : 'bg-warning text-dark');
 
         const snapRowsHtml = snapList.length
             ? snapList.map(s => `
@@ -824,8 +1059,17 @@ function renderHandoverHistory() {
             `).join('')
             : '<tr><td colspan="6" class="text-muted py-2">無快照明細</td></tr>';
 
+        let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="toggleHandoverDetail('${snapId}')">快照 (${snapList.length})</button>`;
+
+        if (isLatestRow && !isVoid) {
+            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-success me-1" onclick="switchTab('ctrl-handover')">返回</button>`;
+            if (!isCompleted) {
+                actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${item.id}')">作廢</button>`;
+            }
+        }
+
         return `
-            <tr class="${item.check_status === '已作廢' ? 'table-secondary text-muted' : ''}">
+            <tr class="${isVoid ? 'table-secondary text-muted' : ''}">
                 <td class="font-monospace small">${API.escapeHtml(lockedAt)}</td>
                 <td class="font-monospace small">${API.escapeHtml(startAt)}<br>~ ${API.escapeHtml(lockedAt)}</td>
                 <td class="fw-bold text-danger">${API.escapeHtml(item.shift_type)}</td>
@@ -833,12 +1077,7 @@ function renderHandoverHistory() {
                 <td>${API.escapeHtml(item.receiver_name || '-')} ${item.receiver_emp_id ? `(${API.escapeHtml(item.receiver_emp_id)})` : ''}</td>
                 <td class="text-start small">${API.escapeHtml(item.remark || '-')}</td>
                 <td><span class="badge ${badgeCls}">${API.escapeHtml(item.check_status)}</span></td>
-                <td>
-                    <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="toggleHandoverDetail('${snapId}')">快照 (${snapList.length})</button>
-                    ${item.check_status !== '已作廢'
-                        ? `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${item.id}')">作廢</button>`
-                        : ''}
-                </td>
+                <td>${actionButtonsHtml}</td>
             </tr>
             <tr id="${snapId}" class="hidden bg-light">
                 <td colspan="8" class="p-2">
