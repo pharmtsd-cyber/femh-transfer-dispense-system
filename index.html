@@ -323,9 +323,12 @@
                         <div class="row g-3">
                             <!-- 左半邊：交班區塊與接班區塊分段 -->
                             <div class="col-lg-4">
-                                <!-- 區塊一：交班作業（交班必填） -->
-                                <div class="p-3 bg-light border border-danger rounded mb-3">
-                                    <div class="fw-bold text-danger mb-2">📤 交班作業（交班必填）</div>
+                            <!-- 區塊一：交班作業（交班必填） -->
+                                <div class="p-3 bg-light border border-danger rounded mb-3" id="handoverLockCard">
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <div class="fw-bold text-danger">📤 交班作業（交班必填）</div>
+                                        <span class="badge bg-warning text-dark" id="handoverLockStateBadge">未鎖定</span>
+                                    </div>
 
                                     <label class="form-label fw-bold small mb-1">選擇交班班別：</label>
                                     <select class="form-select form-select-sm border-danger mb-2" id="handoverShiftSelect"></select>
@@ -340,14 +343,22 @@
                                     </div>
                                     <div class="small text-danger fw-bold mb-2" id="handoverOpDisplay">尚未驗證</div>
 
-                                    <button type="button" class="btn btn-danger btn-sm w-100 fw-bold" id="lockAndSaveHandoverBtn">
-                                        🔒 鎖定即時結存並產生／更新交班單
-                                    </button>
+                                    <div class="d-flex gap-2">
+                                        <button type="button" class="btn btn-danger btn-sm flex-fill fw-bold" id="lockAndSaveHandoverBtn">
+                                            🔒 鎖定交班
+                                        </button>
+                                        <button type="button" class="btn btn-outline-danger btn-sm flex-fill fw-bold hidden" id="unlockUpdateHandoverBtn">
+                                            🔓 解鎖更新
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <!-- 區塊二：接班作業（接班確認必填） -->
-                                <div class="p-3 bg-light border border-primary rounded">
-                                    <div class="fw-bold text-primary mb-2">📥 接班作業（接班確認必填）</div>
+                                <div class="p-3 bg-light border border-primary rounded" id="receiverConfirmCard">
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <div class="fw-bold text-primary">📥 接班作業（接班確認必填）</div>
+                                        <span class="badge bg-secondary" id="receiverLockStateBadge">待確認</span>
+                                    </div>
 
                                     <label class="form-label fw-bold small text-primary mb-1">接班藥師（接班確認必填，選取後需驗證密碼）：</label>
                                     <div class="position-relative mb-1">
@@ -362,11 +373,13 @@
                                     <label class="form-label fw-bold small mb-1">備註（交／接班為同一人時必填）：</label>
                                     <textarea class="form-control form-control-sm mb-3" id="handoverRemark" rows="2" placeholder="若交班與接班為同一人，請務必填寫原因備註"></textarea>
 
-                                    <button type="button" class="btn btn-success btn-sm w-100 fw-bold" id="confirmHandoverBtn">
-                                        ✅ 接班確認並封存快照
+                                    <button type="button" class="btn btn-success btn-sm w-100 fw-bold mb-2" id="confirmHandoverBtn">
+                                        🔒 鎖定並接班確認封存
+                                    </button>
+                                    <button type="button" class="btn btn-outline-dark btn-sm w-100 fw-bold hidden" id="unlockRehandoverBtn">
+                                        🔓 解鎖重新交班
                                     </button>
                                 </div>
-                            </div>
 
                             <!-- 右半邊：藥品清單、前班結存、當班加總、即時結存、實體量與可展開明細 -->
                             <div class="col-lg-8">
