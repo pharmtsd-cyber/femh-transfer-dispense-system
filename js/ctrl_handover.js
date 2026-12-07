@@ -949,8 +949,19 @@ function syncHandoverCardLockState() {
 }
 
 async function lockAndUpsertHandover() {
-    const activeRec = getActiveDetailRecord();
-    if (!activeRec || !isViewingLatestValidRecord(activeRec) || activeRec.check_status === '已完成') return;
+    const targetRec = getActiveDetailRecord() || getPendingHandover() || getLatestValidHandover();
+    if (!targetRec || !isViewingLatestValidRecord(targetRec) || targetRec.check_status === '已完成') {
+        Swal.fire('無法鎖定', '僅最新一筆未完成且未作廢的交接紀錄可執行鎖定交班', 'warning');
+        return;
+    }
+
+    if (!verifiedHandoverUser?.empId && window.currentUser?.empId) {
+        verifiedHandoverUser = {
+            empId: window.currentUser.empId,
+            name: window.currentUser.name || '',
+            password: ''
+        };
+    }
 
     const form = validateHandoverForLock();
     if (!form) return;
@@ -966,25 +977,38 @@ async function lockAndUpsertHandover() {
     });
     if (!ask.isConfirmed) return;
 
-    await recalculateHandoverInventory(true);
-
-    const station = getCurrentStationName();
-    const snapshot = buildSnapshotPayload();
+    Swal.fire({
+        title: '鎖定交班中...',
+        text: '正在重新計算結存與寫入交接單，請稍候',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => Swal.showLoading()
+    });
 
     try {
+        await recalculateHandoverInventory(true);
+
+        const station = getCurrentStationName();
+        const snapshot = buildSnapshotPayload();
+        const handoverId = targetRec.id;
+        const receiverId = form.receiverEmpId || targetRec.receiver_emp_id || '';
+
         await API.post("upsertPendingHandover", {
-            id: activeRec.id,
+            id: handoverId,
             station,
             shift_type: form.shiftType,
             handover_emp_id: form.handoverEmpId,
-            receiver_emp_id: form.receiverEmpId || activeRec.receiver_emp_id || '',
+            receiver_emp_id: receiverId,
             remark: form.remark,
             period_start: currentPeriodStartStr,
             locked_end: currentLockedEndStr,
             snapshot
         });
+
+        activeViewingHandoverId = handoverId;
         await window.fetchHandoverHistoryFromDB();
-        Swal.fire({
+
+        await Swal.fire({
             icon: 'success',
             title: '已鎖定並更新交班單',
             html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>交班表單已鎖定，如需再次更新請按「解鎖更新」。`,
@@ -992,7 +1016,7 @@ async function lockAndUpsertHandover() {
             showConfirmButton: false
         });
     } catch (err) {
-        Swal.fire('鎖定失敗', err.message, 'error');
+        await Swal.fire('鎖定失敗', err.message, 'error');
     }
 }
 
