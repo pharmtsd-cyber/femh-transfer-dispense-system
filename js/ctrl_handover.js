@@ -439,7 +439,6 @@ async function createHandoverAndOpenDetail() {
     const station = getCurrentStationName();
     const shiftType = document.getElementById('handoverListShiftSelect')?.value || '開門班';
     const empId = (window.currentUser?.empId || '').trim();
-    const name = (window.currentUser?.name || '').trim();
 
     const latestValid = getLatestValidHandover();
     if (latestValid && latestValid.check_status === '待核對') {
@@ -454,14 +453,19 @@ async function createHandoverAndOpenDetail() {
 
     Swal.fire({
         title: '建立交接班中...',
-        text: '正在鎖定前班結存並建立交接紀錄，請稍候',
+        text: '正在鎖定當前時間與結存並建立交接紀錄，請稍候',
         allowOutsideClick: false,
         allowEscapeKey: false,
         didOpen: () => Swal.showLoading()
     });
 
     try {
+        // 先清空 activeViewingHandoverId，確保以當前台灣時間為統計結束時間
+        activeViewingHandoverId = null;
         await recalculateHandoverInventory(true);
+
+        const lockedStart = toTaipeiTimeStr(currentPeriodStartStr);
+        const lockedEnd = toTaipeiTimeStr(currentLockedEndStr);
         const snapshot = buildSnapshotPayload();
 
         const res = await API.post("createHandover", {
@@ -471,14 +475,19 @@ async function createHandoverAndOpenDetail() {
             receiver_emp_id: "",
             receiver_password: "",
             remark: "",
-            period_start: currentPeriodStartStr,
-            locked_end: currentLockedEndStr,
+            period_start: lockedStart,
+            locked_end: lockedEnd,
             skip_password_check: true,
             snapshot
         });
 
         await window.fetchHandoverHistoryFromDB();
         activeViewingHandoverId = res?.id || (getLatestValidHandover()?.id ?? null);
+
+        // 切換至詳細頁後，再依該筆已記錄的起迄時間重算明細（不覆蓋已鎖定的 locked_end）
+        await recalculateHandoverInventory(false);
+        renderPendingHandoverBox();
+        syncHandoverCardLockState();
 
         initDefaultHandoverOperatorFromLogin();
         initDefaultReceiverOperatorEmpty();
