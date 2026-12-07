@@ -570,49 +570,50 @@ async function recalculateHandoverInventory(lockNow = false) {
     const activeRec = getActiveDetailRecord();
     const canEditLatest = !activeRec || (isViewingLatestValidRecord(activeRec) && activeRec.check_status !== '已完成');
 
-    // 找到該筆紀錄之前最近一筆「已完成」的交接紀錄（跳過已作廢與待核對）
-    const allList = window.handoverList || [];
-    const activeIdxInAll = activeRec
-        ? allList.findIndex(r => String(r.id) === String(activeRec.id))
-        : -1;
-
-    let prevCompleted = null;
-    if (activeIdxInAll >= 0) {
-        prevCompleted = allList.slice(activeIdxInAll + 1).find(r => r.check_status === '已完成') || null;
-    } else {
-        prevCompleted = allList.find(r => r.check_status === '已完成') || null;
-    }
-
     const nowTp = nowTaipeiStr();
     const todayPrefix = nowTp.substring(0, 10);
+    const lastCompleted = getLastCompletedHandover();
 
-    // 若檢視的是非最新一筆或已封存舊單且有既有 period_start，保留該單起點；
-    // 若是最新一筆可編輯單或新建／鎖定中，一律接續前一筆「已完成」交接的結束時間
-    const latestCompletedStart = prevCompleted
-        ? toTaipeiTimeStr(prevCompleted.locked_end || prevCompleted.completed_at || prevCompleted.created_at)
+    const completedEndStart = lastCompleted
+        ? toTaipeiTimeStr(lastCompleted.locked_end || lastCompleted.completed_at || lastCompleted.created_at)
         : `${todayPrefix} 00:00:00`;
 
-    const periodStart = (canEditLatest || !activeRec?.period_start)
-        ? latestCompletedStart
-        : toTaipeiTimeStr(activeRec.period_start);
+    let periodStart = '';
+    let lockedEnd = '';
 
-    const lockedEnd = lockNow
-        ? nowTp
-        : (activeRec && !canEditLatest && activeRec.locked_end
-            ? toTaipeiTimeStr(activeRec.locked_end)
-            : nowTp);
+    if (lockNow && canEditLatest) {
+        // 只有在按下「鎖定交班」時，才更新統計起迄時間
+        periodStart = completedEndStart;
+        lockedEnd = nowTp;
+    } else if (activeRec && activeRec.period_start && activeRec.locked_end) {
+        // 進入詳細頁或一般檢視：直接鎖定該單已記錄的起迄時間
+        periodStart = toTaipeiTimeStr(activeRec.period_start);
+        lockedEnd = toTaipeiTimeStr(activeRec.locked_end);
+    } else {
+        periodStart = completedEndStart;
+        lockedEnd = nowTp;
+    }
 
-    currentPeriodStartStr = periodStart;
-    currentLockedEndStr = lockedEnd;
+    await recalculateHandoverInventoryWithRange(periodStart, lockedEnd, canEditLatest, !canEditLatest && Boolean(activeRec));
+}
+
+async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, canEditLatest, useSavedSnapshotOnly) {
+    const station = getCurrentStationName();
+    if (!station) return;
+
+    const activeRec = getActiveDetailRecord();
+    currentPeriodStartStr = toTaipeiTimeStr(periodStart);
+    currentLockedEndStr = toTaipeiTimeStr(lockedEnd);
 
     const rangeEl = document.getElementById('handoverPeriodRangeText');
     if (rangeEl) {
         rangeEl.innerText = `統計區間（台灣時間）：起 ${currentPeriodStartStr} ～ 迄 ${currentLockedEndStr}`;
     }
 
+    const lastCompleted = getLastCompletedHandover();
     const prevSnapshotMap = new Map();
-    if (prevCompleted && Array.isArray(prevCompleted.snapshot)) {
-        prevCompleted.snapshot.forEach(s => {
+    if (lastCompleted && Array.isArray(lastCompleted.snapshot)) {
+        lastCompleted.snapshot.forEach(s => {
             const val = Number(s.closing_qty ?? s.actual_qty ?? s.theoretical_qty ?? 0);
             prevSnapshotMap.set((s.inv_code || '').toUpperCase(), val);
         });
@@ -665,7 +666,7 @@ async function recalculateHandoverInventory(lockNow = false) {
         const inv = (d.inv_code || '').toUpperCase();
         const savedSnap = activeSnapMap.get(inv);
 
-        if (activeRec && !canEditLatest && savedSnap) {
+        if (useSavedSnapshotOnly && savedSnap) {
             return {
                 inv_code: d.inv_code,
                 price_code: d.price_code || '',
