@@ -1054,10 +1054,18 @@ async function unlockHandoverForUpdate() {
 }
 
 async function confirmPendingHandover() {
-    const activeRec = getActiveDetailRecord();
-    if (!activeRec || !isViewingLatestValidRecord(activeRec) || activeRec.check_status !== '待核對') {
+    const targetRec = getActiveDetailRecord() || getPendingHandover();
+    if (!targetRec || !isViewingLatestValidRecord(targetRec) || targetRec.check_status !== '待核對') {
         Swal.fire('無法確認', '僅最新一筆待核對的交接單可執行接班確認', 'info');
         return;
+    }
+
+    if (!verifiedHandoverUser?.empId && targetRec.handover_emp_id) {
+        verifiedHandoverUser = {
+            empId: targetRec.handover_emp_id,
+            name: targetRec.handover_name || '',
+            password: ''
+        };
     }
 
     const form = validateHandoverForConfirm();
@@ -1074,12 +1082,20 @@ async function confirmPendingHandover() {
     });
     if (!ask.isConfirmed) return;
 
-    await recalculateHandoverInventory(true);
-    const snapshot = buildSnapshotPayload();
+    Swal.fire({
+        title: '接班確認與封存中...',
+        text: '正在鎖定最終快照並完成交接確認，請稍候',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => Swal.showLoading()
+    });
 
     try {
+        await recalculateHandoverInventory(true);
+        const snapshot = buildSnapshotPayload();
+
         await API.post("confirmHandover", {
-            id: activeRec.id,
+            id: targetRec.id,
             station: getCurrentStationName(),
             shift_type: form.shiftType,
             handover_emp_id: form.handoverEmpId,
@@ -1098,7 +1114,8 @@ async function confirmPendingHandover() {
         initDefaultReceiverOperatorEmpty();
 
         await window.fetchHandoverHistoryFromDB();
-        Swal.fire({
+
+        await Swal.fire({
             icon: 'success',
             title: '接班確認完成，快照已封存',
             text: '交班作業已封存鎖定；若需重新交班可按「解鎖重新交班」。',
@@ -1106,7 +1123,7 @@ async function confirmPendingHandover() {
             showConfirmButton: false
         });
     } catch (err) {
-        Swal.fire('接班確認失敗', err.message, 'error');
+        await Swal.fire('接班確認失敗', err.message, 'error');
     }
 }
 
