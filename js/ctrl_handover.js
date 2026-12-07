@@ -974,7 +974,7 @@ async function lockAndUpsertHandover() {
     const handoverId = String(targetRec?.id || '').trim();
 
     if (!handoverId || !isViewingLatestValidRecord(targetRec) || targetRec.check_status === '已完成') {
-        Swal.fire('無法鎖定', '僅最新一筆未完成且未作廢的交接紀錄可執行鎖定交班', 'warning');
+        await Swal.fire('無法鎖定', '僅最新一筆未完成且未作廢的交接紀錄可執行鎖定交班', 'warning');
         return;
     }
 
@@ -993,16 +993,23 @@ async function lockAndUpsertHandover() {
     const form = validateHandoverForLock();
     if (!form) return;
 
+    const station = String(getCurrentStationName() || targetRec.station || '').trim();
+    const shiftType = String(form.shiftType || targetRec.shift_type || '開門班').trim();
     const cleanHandoverEmpId = String(form.handoverEmpId || '').trim();
-    if (!handoverId || !cleanHandoverEmpId) {
-        Swal.fire('缺少交接單編號或人員資訊', '請重新確認交班單與交班藥師後再試', 'error');
+
+    if (!handoverId || !station || !shiftType || !cleanHandoverEmpId) {
+        await Swal.fire(
+            '缺少交接單編號或人員資訊',
+            `單號：${handoverId || '無'}／單位：${station || '無'}／班別：${shiftType || '無'}／交班員編：${cleanHandoverEmpId || '無'}`,
+            'error'
+        );
         return;
     }
 
     const ask = await Swal.fire({
         icon: 'question',
         title: '確認鎖定目前時間點結存？',
-        html: `交班人員：<strong>${API.escapeHtml(verifiedHandoverUser.name)} (${API.escapeHtml(cleanHandoverEmpId)})</strong><br>班別：<strong>${API.escapeHtml(form.shiftType)}</strong><br>鎖定後將更新交班單時間與結存，確定要執行嗎？`,
+        html: `交班人員：<strong>${API.escapeHtml(verifiedHandoverUser.name)} (${API.escapeHtml(cleanHandoverEmpId)})</strong><br>班別：<strong>${API.escapeHtml(shiftType)}</strong><br>鎖定後將更新交班單時間與結存，確定要執行嗎？`,
         showCancelButton: true,
         confirmButtonText: '確定鎖定',
         cancelButtonText: '取消',
@@ -1021,14 +1028,13 @@ async function lockAndUpsertHandover() {
     try {
         await recalculateHandoverInventory(true);
 
-        const station = getCurrentStationName();
         const snapshot = buildSnapshotPayload();
         const receiverId = String(form.receiverEmpId || targetRec.receiver_emp_id || '').trim();
 
         await API.post("upsertPendingHandover", {
             id: handoverId,
             station,
-            shift_type: form.shiftType,
+            shift_type: shiftType,
             handover_emp_id: cleanHandoverEmpId,
             receiver_emp_id: receiverId,
             remark: form.remark,
@@ -1048,7 +1054,8 @@ async function lockAndUpsertHandover() {
             showConfirmButton: false
         });
     } catch (err) {
-        await Swal.fire('鎖定失敗', err.message, 'error');
+        const errMsg = err?.message || '未知錯誤';
+        await Swal.fire('鎖定失敗 (400/API)', errMsg, 'error');
     }
 }
 
