@@ -543,16 +543,13 @@ function renderPendingHandoverBox() {
 
     if (remarkEl && !remarkEl.value && activeRec.remark) remarkEl.value = activeRec.remark;
 
-    const startStr = toTaipeiTimeStr(activeRec.period_start || activeRec.created_at);
-    const endStr = toTaipeiTimeStr(activeRec.locked_end || activeRec.created_at);
     const shiftLabel = normalizeShiftLabel(activeRec.shift_type);
 
     infoEl.innerHTML = `
         <strong class="text-dark">檢視交接單：</strong>
         <span class="font-monospace">${API.escapeHtml(activeRec.id)}</span>
         （${API.escapeHtml(shiftLabel)}｜狀態：<strong>${API.escapeHtml(activeRec.check_status)}</strong>｜交班：${API.escapeHtml(activeRec.handover_name)} (${API.escapeHtml(activeRec.handover_emp_id)})
-        ${activeRec.receiver_emp_id ? `／接班：${API.escapeHtml(activeRec.receiver_name || '')} (${API.escapeHtml(activeRec.receiver_emp_id)})` : '／尚未指定接班人'}
-        ｜區間：<span class="font-monospace">${API.escapeHtml(startStr)} ~ ${API.escapeHtml(endStr)}</span>）
+        ${activeRec.receiver_emp_id ? `／接班：${API.escapeHtml(activeRec.receiver_name || '')} (${API.escapeHtml(activeRec.receiver_emp_id)})` : '／尚未指定接班人'}）
     `;
 }
 
@@ -573,47 +570,44 @@ async function recalculateHandoverInventory(lockNow = false) {
     const activeRec = getActiveDetailRecord();
     const canEditLatest = !activeRec || (isViewingLatestValidRecord(activeRec) && activeRec.check_status !== '已完成');
 
-    // 只找「已完成」的交接紀錄（跳過「已作廢」與「待核對」）
-    const list = (window.handoverList || []).filter(r => r.check_status === '已完成');
+    // 找到該筆紀錄之前最近一筆「已完成」的交接紀錄（跳過已作廢與待核對）
+    const allList = window.handoverList || [];
     const activeIdxInAll = activeRec
-        ? (window.handoverList || []).findIndex(r => String(r.id) === String(activeRec.id))
+        ? allList.findIndex(r => String(r.id) === String(activeRec.id))
         : -1;
 
     let prevCompleted = null;
     if (activeIdxInAll >= 0) {
-        const olderRecords = (window.handoverList || []).slice(activeIdxInAll + 1);
-        prevCompleted = olderRecords.find(r => r.check_status === '已完成') || null;
+        prevCompleted = allList.slice(activeIdxInAll + 1).find(r => r.check_status === '已完成') || null;
     } else {
-        prevCompleted = list[0] || null;
+        prevCompleted = allList.find(r => r.check_status === '已完成') || null;
     }
 
     const nowTp = nowTaipeiStr();
     const todayPrefix = nowTp.substring(0, 10);
 
-    // 統計起始時間：
-    // - 若是重新鎖定（lockNow）或尚未建立單據：接續前一個「已完成」交接的 locked_end（無則當日 00:00:00）
-    // - 若是檢視既有單據且未重新鎖定：優先使用該單已記錄的 period_start
-    const defaultStart = prevCompleted
+    // 若檢視的是非最新一筆或已封存舊單且有既有 period_start，保留該單起點；
+    // 若是最新一筆可編輯單或新建／鎖定中，一律接續前一筆「已完成」交接的結束時間
+    const latestCompletedStart = prevCompleted
         ? toTaipeiTimeStr(prevCompleted.locked_end || prevCompleted.completed_at || prevCompleted.created_at)
         : `${todayPrefix} 00:00:00`;
 
-    const periodStart = (lockNow || !activeRec || !activeRec.period_start)
-        ? defaultStart
+    const periodStart = (canEditLatest || !activeRec?.period_start)
+        ? latestCompletedStart
         : toTaipeiTimeStr(activeRec.period_start);
 
-    // 統計結束時間：
-    // - 按下鎖定（lockNow）時以當下台灣時間 nowTp 為準
-    // - 若既有單據已有 locked_end 且非 lockNow，直接沿用該單的 locked_end，避免顯示時間跳動
     const lockedEnd = lockNow
         ? nowTp
-        : (activeRec?.locked_end ? toTaipeiTimeStr(activeRec.locked_end) : nowTp);
+        : (activeRec && !canEditLatest && activeRec.locked_end
+            ? toTaipeiTimeStr(activeRec.locked_end)
+            : nowTp);
 
     currentPeriodStartStr = periodStart;
     currentLockedEndStr = lockedEnd;
 
-    const windowInfoEl = document.getElementById('handoverWindowInfo');
-    if (windowInfoEl) {
-        windowInfoEl.innerText = `統計區間（台灣時間）：起 ${currentPeriodStartStr} ～ 迄 ${currentLockedEndStr}`;
+    const rangeEl = document.getElementById('handoverPeriodRangeText');
+    if (rangeEl) {
+        rangeEl.innerText = `統計區間（台灣時間）：起 ${currentPeriodStartStr} ～ 迄 ${currentLockedEndStr}`;
     }
 
     const prevSnapshotMap = new Map();
