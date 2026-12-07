@@ -1241,21 +1241,34 @@ function renderHandoverHistory() {
     if (!tbody) return;
 
     if (!window.handoverList || !window.handoverList.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="text-muted py-4">尚無交接紀錄</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="12" class="text-muted py-4">尚無交接紀錄</td></tr>';
         return;
     }
 
     const latestValid = getLatestValidHandover();
 
     tbody.innerHTML = window.handoverList.map((item) => {
-        const snapList = Array.isArray(item.snapshot) ? item.snapshot : [];
         const lockedAt = toTaipeiTimeStr(item.locked_end || item.created_at);
         const startAt = toTaipeiTimeStr(item.period_start || item.created_at);
+        const endAt = toTaipeiTimeStr(item.locked_end || item.created_at);
         const shiftLabel = normalizeShiftLabel(item.shift_type);
 
         const isLatestValidRow = Boolean(latestValid && String(item.id) === String(latestValid.id));
         const isCompleted = item.check_status === '已完成';
         const isVoid = item.check_status === '已作廢';
+
+        const voidReasonText = isVoid
+            ? (item.void_reason || item.cancel_reason || item.remark || '-')
+            : '-';
+
+        const updatedAtText = (item.updated_at || item.edited_at || item.completed_at)
+            ? toTaipeiTimeStr(item.updated_at || item.edited_at || item.completed_at)
+            : lockedAt;
+
+        const updatedByText = item.updated_by_name
+            || item.operator_name
+            || (isCompleted ? item.receiver_name : item.handover_name)
+            || '-';
 
         const badgeCls = isCompleted
             ? 'bg-success'
@@ -1270,11 +1283,15 @@ function renderHandoverHistory() {
         return `
             <tr class="${isVoid ? 'table-secondary text-muted' : ''}">
                 <td class="font-monospace small">${API.escapeHtml(lockedAt)}</td>
-                <td class="font-monospace small">${API.escapeHtml(startAt)}<br>~ ${API.escapeHtml(lockedAt)}</td>
-                <td class="fw-bold text-danger">${API.escapeHtml(shiftLabel)}（${snapList.length} 項快照）</td>
-                <td>${API.escapeHtml(item.handover_name)} (${API.escapeHtml(item.handover_emp_id)})</td>
-                <td>${API.escapeHtml(item.receiver_name || '-')} ${item.receiver_emp_id ? `(${API.escapeHtml(item.receiver_emp_id)})` : ''}</td>
+                <td class="font-monospace small">${API.escapeHtml(startAt)}</td>
+                <td class="font-monospace small">${API.escapeHtml(endAt)}</td>
+                <td class="fw-bold text-danger">${API.escapeHtml(shiftLabel)}</td>
+                <td>${API.escapeHtml(item.handover_name || '-')}</td>
+                <td>${API.escapeHtml(item.receiver_name || '-')}</td>
                 <td class="text-start small">${API.escapeHtml(item.remark || '-')}</td>
+                <td class="text-start small text-danger">${API.escapeHtml(voidReasonText)}</td>
+                <td class="font-monospace small">${API.escapeHtml(updatedAtText)}</td>
+                <td class="small">${API.escapeHtml(updatedByText)}</td>
                 <td><span class="badge ${badgeCls}">${API.escapeHtml(item.check_status)}</span></td>
                 <td>${actionButtonsHtml}</td>
             </tr>
