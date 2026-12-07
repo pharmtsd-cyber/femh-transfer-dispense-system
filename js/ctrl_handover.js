@@ -1228,10 +1228,8 @@ function renderHandoverHistory() {
 
         let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="openHandoverDetailById('${API.escapeHtml(item.id)}')">詳細</button>`;
 
-        if (isLatestValidRow && !isVoid) {
-            if (!isCompleted) {
-                actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${item.id}')">作廢</button>`;
-            }
+        if (isLatestValidRow && !isVoid && !isCompleted) {
+            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${item.id}')">作廢</button>`;
         }
 
         return `
