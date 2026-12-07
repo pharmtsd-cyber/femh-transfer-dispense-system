@@ -57,8 +57,7 @@
                     <a class="nav-link text-primary fw-bold" id="navExportSummaryTab" data-tab="export-summary" href="#">📊 調撥明細</a>
                     <a class="nav-link text-primary fw-bold hidden" id="navSapSummaryTab" data-tab="sap-summary" href="#">📦 藥庫SAP登帳匯總</a>
                     <hr class="my-2">
-                    <a class="nav-link text-danger fw-bold" data-tab="ctrl-handover" href="#">🔄 管藥交接班作業</a>
-                    <a class="nav-link text-danger" data-tab="ctrl-handover-history" href="#">📜 交接班點交紀錄</a>
+                    <a class="nav-link text-danger fw-bold" data-tab="ctrl-handover-history" href="#">🔄 管藥交接班作業</a>
                     <a class="nav-link text-danger" data-tab="ctrl-drug" href="#">💊 1-3級管藥/調劑</a>
                     <a class="nav-link text-danger" data-tab="ctrl-return" href="#">🔙 1-3級管藥/退藥</a>
                     <a class="nav-link text-danger" data-tab="ctrl-history" href="#">📊 1-3級管藥紀錄</a>
@@ -305,18 +304,24 @@
                     </div>
                 </div>
 
-                <!-- 管藥交接班 -->
+                <!-- 管藥交接班作業(詳細) -->
                 <div id="content-ctrl-handover" class="hidden">
                     <div class="card academic-card p-3 p-md-4 border-danger border-2">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                            <h4 class="text-danger fw-bold mb-0">🔄 管制藥品點交與交接班作業</h4>
-                            <span class="badge bg-danger" id="handoverStationBadge"></span>
+                            <div class="d-flex align-items-center gap-2">
+                                <h4 class="text-danger fw-bold mb-0">🔄 管藥交接班作業(詳細)</h4>
+                                <span class="badge bg-danger" id="handoverStationBadge"></span>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline-danger fw-bold" id="backToHandoverListBtn">
+                                ↩️ 返回
+                            </button>
                         </div>
 
                         <div class="alert alert-warning py-2 px-3 mb-3" id="handoverCombinedStatusBox">
                             <div class="fw-bold" id="handoverStatusText">載入中...</div>
                             <div class="small text-muted mt-1" id="handoverWindowInfo">鎖定區間：尚未鎖定</div>
                             <div class="small mt-1" id="handoverPendingInfo">待接班確認單：無</div>
+                            <div class="small fw-bold text-dark mt-1 hidden" id="handoverReadonlyNotice">🔒 目前檢視的不是最新一筆有效交接紀錄，僅供檢視快照與明細（不可修改）。</div>
                         </div>
 
                         <div class="row g-3 align-items-start">
@@ -328,7 +333,11 @@
                                     </div>
 
                                     <label class="form-label fw-bold small mb-1">選擇交班班別：</label>
-                                    <select class="form-select form-select-sm border-danger mb-2" id="handoverShiftSelect"></select>
+                                    <select class="form-select form-select-sm border-danger mb-2" id="handoverShiftSelect">
+                                        <option value="開門班">開門班</option>
+                                        <option value="交接班">交接班</option>
+                                        <option value="關門班">關門班</option>
+                                    </select>
 
                                     <label class="form-label fw-bold small mb-1">交班藥師（必填，選取後需驗證密碼）：</label>
                                     <div class="position-relative mb-1">
@@ -405,12 +414,36 @@
                         </div>
                     </div>
                 </div>
-                <!-- 交接班點交紀錄 -->
+                <!-- 管藥交接班作業（主頁：班別選擇、新增與紀錄清單） -->
                 <div id="content-ctrl-handover-history" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                            <h5 class="text-danger fw-bold mb-0">📜 管制藥品交接班點交紀錄（含快照數量）</h5>
+                            <h5 class="text-danger fw-bold mb-0">🔄 管藥交接班作業</h5>
+                            <span class="badge bg-danger" id="handoverHistStationBadge"></span>
                         </div>
+
+                        <!-- 新增交接班資料列區塊 -->
+                        <div class="p-3 bg-light border border-danger rounded mb-3">
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-4">
+                                    <label for="handoverListShiftSelect" class="form-label small fw-bold text-danger mb-1">選擇交班班別：</label>
+                                    <select class="form-select form-select-sm border-danger fw-bold" id="handoverListShiftSelect">
+                                        <option value="開門班">開門班</option>
+                                        <option value="交接班">交接班</option>
+                                        <option value="關門班">關門班</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-5">
+                                    <div class="small text-muted" id="handoverNextShiftHint">依前次有效交接紀錄自動帶入預設班別</div>
+                                </div>
+                                <div class="col-md-3 text-md-end">
+                                    <button type="button" class="btn btn-danger btn-sm w-100 fw-bold" id="createHandoverFromListBtn">
+                                        ➕ 新增交接班並前往詳細
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="table-responsive">
                             <table class="table table-bordered table-sm text-center align-middle">
                                 <thead class="table-danger">
@@ -422,7 +455,7 @@
                                         <th>接班人</th>
                                         <th>備註</th>
                                         <th>狀態</th>
-                                        <th>快照／操作</th>
+                                        <th>詳細／操作</th>
                                     </tr>
                                 </thead>
                                 <tbody id="handoverHistTableBody"></tbody>
