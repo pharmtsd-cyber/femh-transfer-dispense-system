@@ -460,7 +460,6 @@ async function createHandoverAndOpenDetail() {
     });
 
     try {
-        // 先清空 activeViewingHandoverId，確保以當前台灣時間為統計結束時間
         activeViewingHandoverId = null;
         await recalculateHandoverInventory(true);
 
@@ -484,7 +483,7 @@ async function createHandoverAndOpenDetail() {
         await window.fetchHandoverHistoryFromDB();
         activeViewingHandoverId = res?.id || (getLatestValidHandover()?.id ?? null);
 
-        // 切換至詳細頁後，再依該筆已記錄的起迄時間重算明細（不覆蓋已鎖定的 locked_end）
+        // 沿用剛寫入單據的 period_start 與 locked_end 重新計算明細，保持起迄時間完全一致
         await recalculateHandoverInventory(false);
         renderPendingHandoverBox();
         syncHandoverCardLockState();
