@@ -574,7 +574,7 @@ async function recalculateHandoverInventory(lockNow = false) {
     const activeRec = getActiveDetailRecord();
     const canEditLatest = !activeRec || (isViewingLatestValidRecord(activeRec) && activeRec.check_status !== '已完成');
 
-    // 只找「已完成」的交接紀錄（跳過「已作廢」與「待核對」），依目前檢視位置往後找前一筆已完成紀錄
+    // 只找「已完成」的交接紀錄（跳過「已作廢」與「待核對」）
     const list = (window.handoverList || []).filter(r => r.check_status === '已完成');
     const activeIdxInAll = activeRec
         ? (window.handoverList || []).findIndex(r => String(r.id) === String(activeRec.id))
@@ -591,17 +591,23 @@ async function recalculateHandoverInventory(lockNow = false) {
     const nowTp = nowTaipeiStr();
     const todayPrefix = nowTp.substring(0, 10);
 
-    // 統計起始時間：接續前一個「已完成」交接的統計結束時間；無則從當日 00:00:00 起算
-    const periodStart = prevCompleted
+    // 統計起始時間：
+    // - 若是重新鎖定（lockNow）或尚未建立單據：接續前一個「已完成」交接的 locked_end（無則當日 00:00:00）
+    // - 若是檢視既有單據且未重新鎖定：優先使用該單已記錄的 period_start
+    const defaultStart = prevCompleted
         ? toTaipeiTimeStr(prevCompleted.locked_end || prevCompleted.completed_at || prevCompleted.created_at)
         : `${todayPrefix} 00:00:00`;
 
-    // 統計結束時間：新增或鎖定當下皆以當前台灣時間為準；檢視已封存舊單則顯示該單 locked_end
+    const periodStart = (lockNow || !activeRec || !activeRec.period_start)
+        ? defaultStart
+        : toTaipeiTimeStr(activeRec.period_start);
+
+    // 統計結束時間：
+    // - 按下鎖定（lockNow）時以當下台灣時間 nowTp 為準
+    // - 若既有單據已有 locked_end 且非 lockNow，直接沿用該單的 locked_end，避免顯示時間跳動
     const lockedEnd = lockNow
         ? nowTp
-        : (activeRec && !canEditLatest && activeRec.locked_end
-            ? toTaipeiTimeStr(activeRec.locked_end)
-            : nowTp);
+        : (activeRec?.locked_end ? toTaipeiTimeStr(activeRec.locked_end) : nowTp);
 
     currentPeriodStartStr = periodStart;
     currentLockedEndStr = lockedEnd;
