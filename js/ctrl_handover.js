@@ -1195,41 +1195,44 @@ async function unlockToRehandover() {
     const latestValid = getLatestValidHandover();
     if (!latestValid || latestValid.check_status !== '已完成') return;
 
-    const ask = await Swal.fire({
-        icon: 'warning',
-        title: '確認解鎖重新交班？',
-        html: `這將會作廢目前最新一筆已完成的交班紀錄（<span class="font-monospace">${API.escapeHtml(latestValid.id)}</span>）並開放重新交班，確定要執行嗎？`,
-        input: 'text',
-        inputLabel: '解鎖重新交班原因',
-        inputValue: '接班確認誤按或需重新交班',
-        showCancelButton: true,
-        confirmButtonText: '確定解鎖重作',
-        cancelButtonText: '取消',
-        confirmButtonColor: '#dc3545'
+    const auth = await promptVoidHandoverWithPharmacist(
+        '接班確認誤按或需重新交班',
+        '作廢重新交班驗證'
+    );
+    if (!auth) return;
+
+    Swal.fire({
+        title: '作廢並開放重新交班中...',
+        text: '正在更新交接紀錄狀態，請稍候',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => Swal.showLoading()
     });
-    if (!ask.isConfirmed) return;
 
     try {
         await API.post("updateHandoverStatus", {
             id: latestValid.id,
             check_status: "已作廢",
-            cancel_reason: (ask.value || '').trim() || "解鎖重新交班",
-            operator_id: window.currentUser?.empId || "",
-            operator_name: window.currentUser?.name || ""
+            cancel_reason: auth.reason,
+            void_reason: auth.reason,
+            updated_at: auth.edited_at,
+            edited_at: auth.edited_at,
+            operator_id: auth.operator_id,
+            operator_name: auth.operator_name
         });
         actualQtyDraftMap = {};
         activeViewingHandoverId = null;
         initDefaultHandoverOperatorFromLogin();
         initDefaultReceiverOperatorEmpty();
         await window.fetchHandoverHistoryFromDB();
-        Swal.fire({
+        await Swal.fire({
             icon: 'success',
-            title: '已解鎖並開放重新交班',
+            title: '已作廢並開放重新交班',
             timer: 1400,
             showConfirmButton: false
         });
     } catch (err) {
-        Swal.fire('解鎖失敗', err.message, 'error');
+        await Swal.fire('作廢失敗', err.message, 'error');
     }
 }
 
@@ -1286,33 +1289,44 @@ window.voidHandover = async function(id) {
         return;
     }
     if (latestValid.check_status === '已完成') {
-        Swal.fire('無法作廢', '已完成交班的紀錄不可直接作廢，請於詳細頁使用「解鎖重新交班」', 'warning');
+        Swal.fire('無法作廢', '已完成交班的紀錄不可直接作廢，請於詳細頁使用「作廢重新交班」', 'warning');
         return;
     }
 
-    const ask = await Swal.fire({
-        icon: 'warning',
-        title: '確認作廢此筆交接紀錄？',
-        input: 'text',
-        inputLabel: '作廢原因（作廢後前一筆未作廢紀錄將開放重新更新）',
-        inputValue: '數量不符或重作',
-        showCancelButton: true,
-        confirmButtonText: '確認作廢',
-        cancelButtonText: '取消',
-        confirmButtonColor: '#dc3545'
-    });
-    if (!ask.isConfirmed) return;
+    const auth = await promptVoidHandoverWithPharmacist('輸入錯誤', '作廢交接紀錄驗證');
+    if (!auth) return;
 
-    await API.post("updateHandoverStatus", {
-        id,
-        check_status: "已作廢",
-        cancel_reason: (ask.value || '').trim() || "數量不符或重作",
-        operator_id: window.currentUser?.empId || "",
-        operator_name: window.currentUser?.name || ""
+    Swal.fire({
+        title: '作廢處理中...',
+        text: '正在寫入作廢紀錄，請稍候',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => Swal.showLoading()
     });
-    actualQtyDraftMap = {};
-    activeViewingHandoverId = null;
-    await window.fetchHandoverHistoryFromDB();
+
+    try {
+        await API.post("updateHandoverStatus", {
+            id,
+            check_status: "已作廢",
+            cancel_reason: auth.reason,
+            void_reason: auth.reason,
+            updated_at: auth.edited_at,
+            edited_at: auth.edited_at,
+            operator_id: auth.operator_id,
+            operator_name: auth.operator_name
+        });
+        actualQtyDraftMap = {};
+        activeViewingHandoverId = null;
+        await window.fetchHandoverHistoryFromDB();
+        await Swal.fire({
+            icon: 'success',
+            title: '已完成作廢',
+            timer: 1200,
+            showConfirmButton: false
+        });
+    } catch (err) {
+        await Swal.fire('作廢失敗', err.message, 'error');
+    }
 };
 
 async function promptVoidHandoverWithPharmacist(defaultReason = '輸入錯誤', titleText = '作廢交接紀錄驗證') {
