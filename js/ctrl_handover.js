@@ -6,6 +6,7 @@ let currentLockedEndStr = '';
 let currentPeriodTransactions = [];
 let actualQtyDraftMap = {};
 
+let activeViewingHandoverId = null;
 let verifiedHandoverUser = null; // { empId, name, password }
 let verifiedReceiverUser = null; // { empId, name, password }
 let handoverOpActiveIdx = -1;
@@ -16,6 +17,21 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function bindHandoverFormEvents() {
+    const createBtn = document.getElementById('createHandoverFromListBtn');
+    if (createBtn && createBtn.dataset.bound !== '1') {
+        createBtn.dataset.bound = '1';
+        createBtn.addEventListener('click', createHandoverAndOpenDetail);
+    }
+
+    const backBtn = document.getElementById('backToHandoverListBtn');
+    if (backBtn && backBtn.dataset.bound !== '1') {
+        backBtn.dataset.bound = '1';
+        backBtn.addEventListener('click', () => {
+            activeViewingHandoverId = null;
+            window.switchTab?.('ctrl-handover-history');
+        });
+    }
+
     const lockBtn = document.getElementById('lockAndSaveHandoverBtn');
     if (lockBtn && lockBtn.dataset.bound !== '1') {
         lockBtn.dataset.bound = '1';
@@ -63,6 +79,42 @@ function bindHandoverFormEvents() {
         onVerified: (u) => { verifiedReceiverUser = u; },
         onCleared: () => { verifiedReceiverUser = null; }
     });
+}
+
+function normalizeShiftLabel(rawShift) {
+    const s = (rawShift || '').trim();
+    if (s === '開門班' || s === '開台交接') return '開門班';
+    if (s === '交接班' || s === '換班交接') return '交接班';
+    if (s === '關門班' || s === '當日結算交接') return '關門班';
+    return s || '開門班';
+}
+
+function computeNextRecommendedShift(lastValidRecord) {
+    if (!lastValidRecord) return '開門班';
+    const prevNormalized = normalizeShiftLabel(lastValidRecord.shift_type);
+    if (prevNormalized === '關門班') return '開門班';
+    if (prevNormalized === '開門班') return '交接班';
+    if (prevNormalized === '交接班') return '關門班';
+    return '開門班';
+}
+
+function getLatestValidHandover() {
+    return (window.handoverList || []).find(r => r.check_status !== '已作廢') || null;
+}
+
+function isViewingLatestValidRecord(record) {
+    const latestValid = getLatestValidHandover();
+    if (!record || !latestValid) return false;
+    return String(record.id) === String(latestValid.id);
+}
+
+function getActiveDetailRecord() {
+    const list = window.handoverList || [];
+    if (activeViewingHandoverId) {
+        const found = list.find(r => String(r.id) === String(activeViewingHandoverId));
+        if (found) return found;
+    }
+    return getLatestValidHandover() || null;
 }
 
 function findUserInDB(empId) {
@@ -330,7 +382,9 @@ window.initCtrlHandoverSection = async function() {
 
     const station = getCurrentStationName();
     const badge = document.getElementById('handoverStationBadge');
+    const listBadge = document.getElementById('handoverHistStationBadge');
     if (badge) badge.innerText = station ? `📍 ${station}` : '';
+    if (listBadge) listBadge.innerText = station ? `📍 ${station}` : '';
 
     initDefaultHandoverOperatorFromLogin();
     initDefaultReceiverOperatorEmpty();
@@ -343,6 +397,7 @@ window.fetchHandoverHistoryFromDB = async function() {
     if (!station) return;
     try {
         window.handoverList = await API.get("getHandovers", { station });
+        updateHandoverListDefaultShift();
         updateHandoverLockAndOptions();
         renderPendingHandoverBox();
         syncHandoverCardLockState();
@@ -353,34 +408,101 @@ window.fetchHandoverHistoryFromDB = async function() {
     }
 };
 
+function updateHandoverListDefaultShift() {
+    const select = document.getElementById('handoverListShiftSelect');
+    const hint = document.getElementById('handoverNextShiftHint');
+    if (!select) return;
+
+    const latestValid = getLatestValidHandover();
+    const recommended = computeNextRecommendedShift(latestValid);
+    select.value = recommended;
+
+    if (hint) {
+        if (!latestValid) {
+            hint.innerText = '尚無有效交接紀錄，預設班別為「開門班」';
+        } else {
+            const prevShift = normalizeShiftLabel(latestValid.shift_type);
+            hint.innerText = `前一筆有效交接為「${prevShift}」（${latestValid.check_status}），已自動預設為「${recommended}」`;
+        }
+    }
+}
+
+async function createHandoverAndOpenDetail() {
+    const station = getCurrentStationName();
+    const shiftType = document.getElementById('handoverListShiftSelect')?.value || '開門班';
+    const empId = (window.currentUser?.empId || '').trim();
+    const name = (window.currentUser?.name || '').trim();
+
+    if (!empId) {
+        Swal.fire('尚未登入人員', '找不到目前登入的交班人員編', 'warning');
+        return;
+    }
+
+    const pending = getPendingHandover();
+    if (pending) {
+        activeViewingHandoverId = pending.id;
+        window.switchTab?.('ctrl-handover');
+        return;
+    }
+
+    await recalculateHandoverInventory(false);
+    const snapshot = buildSnapshotPayload();
+
+    try {
+        const res = await API.post("createHandover", {
+            station,
+            shift_type: shiftType,
+            handover_emp_id: empId,
+            receiver_emp_id: "",
+            receiver_password: "",
+            remark: "",
+            period_start: currentPeriodStartStr,
+            locked_end: currentLockedEndStr,
+            skip_password_check: true,
+            snapshot
+        });
+
+        await window.fetchHandoverHistoryFromDB();
+        activeViewingHandoverId = res?.id || (getLatestValidHandover()?.id ?? null);
+
+        initDefaultHandoverOperatorFromLogin();
+        initDefaultReceiverOperatorEmpty();
+        const detailShiftSel = document.getElementById('handoverShiftSelect');
+        if (detailShiftSel) detailShiftSel.value = shiftType;
+
+        window.switchTab?.('ctrl-handover');
+    } catch (err) {
+        Swal.fire('新增交接班失敗', err.message, 'error');
+    }
+}
+
+window.openHandoverDetailById = function(handoverId) {
+    activeViewingHandoverId = handoverId || null;
+    window.switchTab?.('ctrl-handover');
+};
+
 function updateHandoverLockAndOptions() {
-    const lastValid = (window.handoverList || []).find(r => r.check_status !== '已作廢');
-    const isOpenState = lastValid && lastValid.check_status === '已完成' && lastValid.shift_type !== '當日結算交接';
-    window.ctrlSystemStatus = isOpenState ? 'OPEN' : (lastValid?.shift_type === '當日結算交接' ? 'LOCKED_POST' : 'LOCKED_PRE');
+    const lastValid = getLatestValidHandover();
+    const normShift = normalizeShiftLabel(lastValid?.shift_type);
+    const isOpenState = lastValid && lastValid.check_status === '已完成' && normShift !== '關門班';
+    window.ctrlSystemStatus = isOpenState ? 'OPEN' : (normShift === '關門班' ? 'LOCKED_POST' : 'LOCKED_PRE');
 
     const statusText = document.getElementById('handoverStatusText');
     const boxEl = document.getElementById('handoverCombinedStatusBox');
     if (statusText) {
         statusText.innerText = isOpenState
-            ? '🟢 開台中（可執行換班交接或當日結算交接；未接班確認前可重複鎖定更新）'
-            : '🔴 關台中（需執行開台交接；未接班確認前可重複鎖定更新）';
+            ? '🟢 開台中（可執行交接班或關門班；只有最新一筆未作廢紀錄可進來更新）'
+            : '🔴 關台中（需執行開門班；只有最新一筆未作廢紀錄可進來更新）';
     }
     if (boxEl) {
         boxEl.classList.toggle('alert-success', Boolean(isOpenState));
         boxEl.classList.toggle('alert-warning', !isOpenState);
     }
 
-    const pending = getPendingHandover();
+    const activeRec = getActiveDetailRecord();
     const select = document.getElementById('handoverShiftSelect');
-    if (select) {
-        if (pending && pending.shift_type) {
-            select.innerHTML = `<option value="${API.escapeHtml(pending.shift_type)}">${API.escapeHtml(pending.shift_type)}（待確認中）</option>`;
-            select.value = pending.shift_type;
-        } else if (!isOpenState) {
-            select.innerHTML = '<option value="開台交接">開台交接 (開門)</option>';
-        } else {
-            select.innerHTML = '<option value="換班交接">換班交接</option><option value="當日結算交接">當日結算交接 (關門)</option>';
-        }
+    if (select && activeRec) {
+        select.value = normalizeShiftLabel(activeRec.shift_type);
     }
 }
 
@@ -389,24 +511,24 @@ function renderPendingHandoverBox() {
     const remarkEl = document.getElementById('handoverRemark');
     if (!infoEl) return;
 
-    const pending = getPendingHandover();
-    if (!pending) {
-        infoEl.innerHTML = '待接班確認單：無（交班鎖定後，接班人可於本頁接續完成接班確認）';
+    const activeRec = getActiveDetailRecord();
+    if (!activeRec) {
+        infoEl.innerHTML = '目前無交接紀錄。請於「管藥交接班作業」清單上方選擇班別並按「新增」。';
         return;
     }
 
-    if (remarkEl && !remarkEl.value && pending.remark) remarkEl.value = pending.remark;
+    if (remarkEl && !remarkEl.value && activeRec.remark) remarkEl.value = activeRec.remark;
 
-    const startStr = toTaipeiTimeStr(pending.period_start || pending.created_at);
-    const endStr = toTaipeiTimeStr(pending.locked_end || pending.created_at);
+    const startStr = toTaipeiTimeStr(activeRec.period_start || activeRec.created_at);
+    const endStr = toTaipeiTimeStr(activeRec.locked_end || activeRec.created_at);
+    const shiftLabel = normalizeShiftLabel(activeRec.shift_type);
 
     infoEl.innerHTML = `
-        <strong class="text-dark">待接班確認單：</strong>
-        <span class="font-monospace">${API.escapeHtml(pending.id)}</span>
-        （${API.escapeHtml(pending.shift_type)}｜交班：${API.escapeHtml(pending.handover_name)} (${API.escapeHtml(pending.handover_emp_id)})
-        ${pending.receiver_emp_id ? `／目前接班：${API.escapeHtml(pending.receiver_name || '')} (${API.escapeHtml(pending.receiver_emp_id)})` : '／尚未指定接班人'}
+        <strong class="text-dark">檢視交接單：</strong>
+        <span class="font-monospace">${API.escapeHtml(activeRec.id)}</span>
+        （${API.escapeHtml(shiftLabel)}｜狀態：<strong>${API.escapeHtml(activeRec.check_status)}</strong>｜交班：${API.escapeHtml(activeRec.handover_name)} (${API.escapeHtml(activeRec.handover_emp_id)})
+        ${activeRec.receiver_emp_id ? `／接班：${API.escapeHtml(activeRec.receiver_name || '')} (${API.escapeHtml(activeRec.receiver_emp_id)})` : '／尚未指定接班人'}
         ｜區間：<span class="font-monospace">${API.escapeHtml(startStr)} ~ ${API.escapeHtml(endStr)}</span>）
-        <span class="text-danger fw-bold">—— 請接班人接續完成接班確認</span>
     `;
 }
 
@@ -424,24 +546,27 @@ async function recalculateHandoverInventory(lockNow = false) {
     const station = getCurrentStationName();
     if (!station) return;
 
-    const pending = getPendingHandover();
+    const activeRec = getActiveDetailRecord();
+    const canEditLatest = isViewingLatestValidRecord(activeRec) && activeRec?.check_status !== '已完成';
     const lastCompleted = getLastCompletedHandover();
     const todayPrefix = nowTaipeiStr().substring(0, 10);
 
-    const periodStart = lastCompleted
-        ? toTaipeiTimeStr(lastCompleted.locked_end || lastCompleted.completed_at || lastCompleted.created_at)
-        : `${todayPrefix} 00:00:00`;
+    const periodStart = activeRec?.period_start
+        ? toTaipeiTimeStr(activeRec.period_start)
+        : (lastCompleted
+            ? toTaipeiTimeStr(lastCompleted.locked_end || lastCompleted.completed_at || lastCompleted.created_at)
+            : `${todayPrefix} 00:00:00`);
 
-    const lockedEnd = lockNow
+    const lockedEnd = (lockNow && canEditLatest)
         ? nowTaipeiStr()
-        : (pending ? toTaipeiTimeStr(pending.locked_end || pending.created_at) : nowTaipeiStr());
+        : (activeRec?.locked_end ? toTaipeiTimeStr(activeRec.locked_end) : nowTaipeiStr());
 
     currentPeriodStartStr = periodStart;
     currentLockedEndStr = lockedEnd;
 
     const windowInfoEl = document.getElementById('handoverWindowInfo');
     if (windowInfoEl) {
-        windowInfoEl.innerText = `統計區間（台灣時間）：${periodStart} ～ ${lockedEnd}（${lockNow ? '已鎖定當下時間點' : (pending ? '待接班確認中，可再次鎖定更新' : '即時預覽，按按鈕鎖定')}）`;
+        windowInfoEl.innerText = `統計區間（台灣時間）：${periodStart} ～ ${lockedEnd}`;
     }
 
     const prevSnapshotMap = new Map();
@@ -484,22 +609,38 @@ async function recalculateHandoverInventory(lockNow = false) {
         return false;
     });
 
+    const activeSnapMap = new Map();
+    if (activeRec && Array.isArray(activeRec.snapshot)) {
+        activeRec.snapshot.forEach(s => {
+            activeSnapMap.set((s.inv_code || '').toUpperCase(), s);
+        });
+    }
+
     const drugs = window.ctrlDrugDB || [];
     const countBadge = document.getElementById('handoverDrugCountBadge');
     if (countBadge) countBadge.innerText = `${drugs.length} 項`;
 
-    if (pending && Array.isArray(pending.snapshot) && !Object.keys(actualQtyDraftMap).length) {
-        pending.snapshot.forEach(s => {
-            if (s.actual_qty !== undefined && s.actual_qty !== null && s.actual_qty !== '') {
-                actualQtyDraftMap[(s.inv_code || '').toUpperCase()] = Number(s.actual_qty);
-            }
-        });
-    }
-
     currentHandoverCalcRows = drugs.map(d => {
         const inv = (d.inv_code || '').toUpperCase();
-        const prevBalance = prevSnapshotMap.get(inv) ?? 0;
+        const savedSnap = activeSnapMap.get(inv);
 
+        // 若檢視的是非最新一筆或已完成紀錄，優先顯示該筆快照封存數值
+        if (activeRec && !canEditLatest && savedSnap) {
+            return {
+                inv_code: d.inv_code,
+                price_code: d.price_code || '',
+                drug_name: d.drug_name || '',
+                prev_balance: Number(savedSnap.prev_balance ?? 0),
+                dispense_qty: 0,
+                transfer_qty: 0,
+                period_net_change: Number(savedSnap.period_net_change ?? 0),
+                current_balance: Number(savedSnap.theoretical_qty ?? 0),
+                actual_qty: Number(savedSnap.actual_qty ?? 0),
+                txList: []
+            };
+        }
+
+        const prevBalance = prevSnapshotMap.get(inv) ?? 0;
         const drugTxList = currentPeriodTransactions.filter(t => (t.inv_code || '').toUpperCase() === inv);
 
         let dispenseAdjQty = 0;
@@ -529,7 +670,9 @@ async function recalculateHandoverInventory(lockNow = false) {
 
         const periodNetChange = dispenseAdjQty + transferAdjQty;
         const currentBalance = prevBalance + periodNetChange;
-        const actualQty = actualQtyDraftMap[inv] !== undefined ? actualQtyDraftMap[inv] : currentBalance;
+        const actualQty = actualQtyDraftMap[inv] !== undefined
+            ? actualQtyDraftMap[inv]
+            : (savedSnap && savedSnap.actual_qty !== undefined ? Number(savedSnap.actual_qty) : currentBalance);
 
         return {
             inv_code: d.inv_code,
@@ -545,10 +688,10 @@ async function recalculateHandoverInventory(lockNow = false) {
         };
     });
 
-    renderHandoverInventoryTable();
+    renderHandoverInventoryTable(canEditLatest);
 }
 
-function renderHandoverInventoryTable() {
+function renderHandoverInventoryTable(editable = true) {
     const tbody = document.getElementById('handoverInventoryBody');
     if (!tbody) return;
 
@@ -576,7 +719,7 @@ function renderHandoverInventoryTable() {
                     </tr>
                 `;
             }).join('')
-            : '<tr><td colspan="5" class="text-muted py-2">此時間區間內無異動紀錄</td></tr>';
+            : '<tr><td colspan="5" class="text-muted py-2">無異動紀錄或已封存快照</td></tr>';
 
         return `
             <tr>
@@ -590,7 +733,7 @@ function renderHandoverInventoryTable() {
                 <td class="fw-bold text-primary fs-6">${row.current_balance}</td>
                 <td>
                     <input type="number" class="form-control form-control-sm text-center" style="width:76px;margin:0 auto;"
-                        value="${row.actual_qty}"
+                        value="${row.actual_qty}" ${editable ? '' : 'disabled'}
                         onchange="onActualHandoverQtyChange('${API.escapeHtml(row.inv_code)}', this.value)">
                 </td>
                 <td>
@@ -702,9 +845,9 @@ function buildSnapshotPayload() {
 }
 
 function syncHandoverCardLockState() {
-    const pending = getPendingHandover();
-    const lastValid = (window.handoverList || []).find(r => r.check_status !== '已作廢');
-    const isCompletedLatest = Boolean(lastValid && lastValid.check_status === '已完成');
+    const activeRec = getActiveDetailRecord();
+    const isLatestValid = isViewingLatestValidRecord(activeRec);
+    const readonlyNotice = document.getElementById('handoverReadonlyNotice');
 
     const shiftSel = document.getElementById('handoverShiftSelect');
     const hoInput = document.getElementById('handoverOpSearchInput');
@@ -720,7 +863,35 @@ function syncHandoverCardLockState() {
     const unlockRehandoverBtn = document.getElementById('unlockRehandoverBtn');
     const recBadge = document.getElementById('receiverLockStateBadge');
 
-    // 接班確認完成後：交班作業不可重新解鎖操作，接班確認區顯示「解鎖重新交班」
+    // 非最新一筆未作廢紀錄：全部唯讀檢視
+    if (!activeRec || !isLatestValid) {
+        readonlyNotice?.classList.remove('hidden');
+        if (shiftSel) shiftSel.disabled = true;
+        if (hoInput) hoInput.disabled = true;
+        if (hoReset) hoReset.disabled = true;
+        lockBtn?.classList.add('hidden');
+        unlockUpdateBtn?.classList.add('hidden');
+        if (hoBadge) {
+            hoBadge.className = 'badge bg-secondary';
+            hoBadge.innerText = '唯讀檢視';
+        }
+
+        if (recInput) recInput.disabled = true;
+        if (recReset) recReset.disabled = true;
+        if (remarkEl) remarkEl.disabled = true;
+        confirmBtn?.classList.add('hidden');
+        unlockRehandoverBtn?.classList.add('hidden');
+        if (recBadge) {
+            recBadge.className = 'badge bg-secondary';
+            recBadge.innerText = activeRec?.check_status || '歷史紀錄';
+        }
+        return;
+    }
+
+    readonlyNotice?.classList.add('hidden');
+    const isCompletedLatest = activeRec.check_status === '已完成';
+    const pending = activeRec.check_status === '待核對' ? activeRec : null;
+
     if (isCompletedLatest) {
         if (shiftSel) shiftSel.disabled = true;
         if (hoInput) hoInput.disabled = true;
@@ -744,7 +915,6 @@ function syncHandoverCardLockState() {
         return;
     }
 
-    // 尚未接班確認前：若已有待核對交班單，交班表單鎖定，可按「解鎖更新」重新鎖定時間與結存
     if (pending) {
         if (shiftSel) shiftSel.disabled = true;
         if (hoInput) hoInput.disabled = true;
@@ -779,13 +949,16 @@ function syncHandoverCardLockState() {
 }
 
 async function lockAndUpsertHandover() {
+    const activeRec = getActiveDetailRecord();
+    if (!activeRec || !isViewingLatestValidRecord(activeRec) || activeRec.check_status === '已完成') return;
+
     const form = validateHandoverForLock();
     if (!form) return;
 
     const ask = await Swal.fire({
         icon: 'question',
         title: '確認鎖定目前時間點結存？',
-        html: `交班人員：<strong>${API.escapeHtml(verifiedHandoverUser.name)} (${API.escapeHtml(verifiedHandoverUser.empId)})</strong><br>班別：<strong>${API.escapeHtml(form.shiftType)}</strong><br>鎖定後將產生／更新交班單，確定要執行嗎？`,
+        html: `交班人員：<strong>${API.escapeHtml(verifiedHandoverUser.name)} (${API.escapeHtml(verifiedHandoverUser.empId)})</strong><br>班別：<strong>${API.escapeHtml(form.shiftType)}</strong><br>鎖定後將更新交班單時間與結存，確定要執行嗎？`,
         showCancelButton: true,
         confirmButtonText: '確定鎖定',
         cancelButtonText: '取消',
@@ -796,60 +969,36 @@ async function lockAndUpsertHandover() {
     await recalculateHandoverInventory(true);
 
     const station = getCurrentStationName();
-    const pending = getPendingHandover();
     const snapshot = buildSnapshotPayload();
 
     try {
-        if (pending) {
-            await API.post("upsertPendingHandover", {
-                id: pending.id,
-                station,
-                shift_type: form.shiftType,
-                handover_emp_id: form.handoverEmpId,
-                receiver_emp_id: form.receiverEmpId || pending.receiver_emp_id || '',
-                remark: form.remark,
-                period_start: currentPeriodStartStr,
-                locked_end: currentLockedEndStr,
-                snapshot
-            });
-            await window.fetchHandoverHistoryFromDB();
-            Swal.fire({
-                icon: 'success',
-                title: '已鎖定並更新交班單',
-                html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>交班表單已鎖定，如需再次更新請按「解鎖更新」。`,
-                timer: 1800,
-                showConfirmButton: false
-            });
-        } else {
-            await API.post("createHandover", {
-                station,
-                shift_type: form.shiftType,
-                handover_emp_id: form.handoverEmpId,
-                receiver_emp_id: form.receiverEmpId,
-                receiver_password: '',
-                remark: form.remark,
-                period_start: currentPeriodStartStr,
-                locked_end: currentLockedEndStr,
-                skip_password_check: true,
-                snapshot
-            });
-            await window.fetchHandoverHistoryFromDB();
-            Swal.fire({
-                icon: 'success',
-                title: '交班鎖定完成',
-                html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>交班表單已鎖定，請接班人接續完成接班確認。`,
-                timer: 1800,
-                showConfirmButton: false
-            });
-        }
+        await API.post("upsertPendingHandover", {
+            id: activeRec.id,
+            station,
+            shift_type: form.shiftType,
+            handover_emp_id: form.handoverEmpId,
+            receiver_emp_id: form.receiverEmpId || activeRec.receiver_emp_id || '',
+            remark: form.remark,
+            period_start: currentPeriodStartStr,
+            locked_end: currentLockedEndStr,
+            snapshot
+        });
+        await window.fetchHandoverHistoryFromDB();
+        Swal.fire({
+            icon: 'success',
+            title: '已鎖定並更新交班單',
+            html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>交班表單已鎖定，如需再次更新請按「解鎖更新」。`,
+            timer: 1800,
+            showConfirmButton: false
+        });
     } catch (err) {
         Swal.fire('鎖定失敗', err.message, 'error');
     }
 }
 
 async function unlockHandoverForUpdate() {
-    const pending = getPendingHandover();
-    if (!pending) return;
+    const activeRec = getActiveDetailRecord();
+    if (!activeRec || !isViewingLatestValidRecord(activeRec) || activeRec.check_status !== '待核對') return;
 
     const ask = await Swal.fire({
         icon: 'warning',
@@ -881,9 +1030,9 @@ async function unlockHandoverForUpdate() {
 }
 
 async function confirmPendingHandover() {
-    const pending = getPendingHandover();
-    if (!pending) {
-        Swal.fire('尚無待確認單', '請先由交班人員執行「鎖定交班」', 'info');
+    const activeRec = getActiveDetailRecord();
+    if (!activeRec || !isViewingLatestValidRecord(activeRec) || activeRec.check_status !== '待核對') {
+        Swal.fire('無法確認', '僅最新一筆待核對的交接單可執行接班確認', 'info');
         return;
     }
 
@@ -906,7 +1055,7 @@ async function confirmPendingHandover() {
 
     try {
         await API.post("confirmHandover", {
-            id: pending.id,
+            id: activeRec.id,
             station: getCurrentStationName(),
             shift_type: form.shiftType,
             handover_emp_id: form.handoverEmpId,
@@ -938,13 +1087,13 @@ async function confirmPendingHandover() {
 }
 
 async function unlockToRehandover() {
-    const lastValid = (window.handoverList || []).find(r => r.check_status !== '已作廢');
-    if (!lastValid || lastValid.check_status !== '已完成') return;
+    const latestValid = getLatestValidHandover();
+    if (!latestValid || latestValid.check_status !== '已完成') return;
 
     const ask = await Swal.fire({
         icon: 'warning',
         title: '確認解鎖重新交班？',
-        html: `這將會作廢目前最新一筆已完成的交班紀錄（<span class="font-monospace">${API.escapeHtml(lastValid.id)}</span>）並開放重新交班，確定要執行嗎？`,
+        html: `這將會作廢目前最新一筆已完成的交班紀錄（<span class="font-monospace">${API.escapeHtml(latestValid.id)}</span>）並開放重新交班，確定要執行嗎？`,
         input: 'text',
         inputLabel: '解鎖重新交班原因',
         inputValue: '接班確認誤按或需重新交班',
@@ -957,13 +1106,14 @@ async function unlockToRehandover() {
 
     try {
         await API.post("updateHandoverStatus", {
-            id: lastValid.id,
+            id: latestValid.id,
             check_status: "已作廢",
             cancel_reason: (ask.value || '').trim() || "解鎖重新交班",
             operator_id: window.currentUser?.empId || "",
             operator_name: window.currentUser?.name || ""
         });
         actualQtyDraftMap = {};
+        activeViewingHandoverId = null;
         initDefaultHandoverOperatorFromLogin();
         initDefaultReceiverOperatorEmpty();
         await window.fetchHandoverHistoryFromDB();
@@ -987,13 +1137,15 @@ function renderHandoverHistory() {
         return;
     }
 
-    tbody.innerHTML = window.handoverList.map((item, idx) => {
-        const snapId = `hoSnapRow_${idx}`;
+    const latestValid = getLatestValidHandover();
+
+    tbody.innerHTML = window.handoverList.map((item) => {
         const snapList = Array.isArray(item.snapshot) ? item.snapshot : [];
         const lockedAt = toTaipeiTimeStr(item.locked_end || item.created_at);
         const startAt = toTaipeiTimeStr(item.period_start || item.created_at);
+        const shiftLabel = normalizeShiftLabel(item.shift_type);
 
-        const isLatestRow = idx === 0;
+        const isLatestValidRow = Boolean(latestValid && String(item.id) === String(latestValid.id));
         const isCompleted = item.check_status === '已完成';
         const isVoid = item.check_status === '已作廢';
 
@@ -1001,23 +1153,9 @@ function renderHandoverHistory() {
             ? 'bg-success'
             : (isVoid ? 'bg-secondary' : 'bg-warning text-dark');
 
-        const snapRowsHtml = snapList.length
-            ? snapList.map(s => `
-                <tr>
-                    <td class="fw-bold font-monospace">${API.escapeHtml(s.inv_code)}</td>
-                    <td class="text-start">${API.escapeHtml(s.drug_name)}</td>
-                    <td>${s.prev_balance ?? 0}</td>
-                    <td>${s.period_net_change ?? 0}</td>
-                    <td class="fw-bold text-primary">${s.theoretical_qty ?? 0}</td>
-                    <td class="fw-bold text-success">${s.actual_qty ?? 0}</td>
-                </tr>
-            `).join('')
-            : '<tr><td colspan="6" class="text-muted py-2">無快照明細</td></tr>';
+        let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="openHandoverDetailById('${API.escapeHtml(item.id)}')">詳細</button>`;
 
-        let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="toggleHandoverDetail('${snapId}')">快照 (${snapList.length})</button>`;
-
-        if (isLatestRow && !isVoid) {
-            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-success me-1" onclick="switchTab('ctrl-handover')">返回</button>`;
+        if (isLatestValidRow && !isVoid) {
             if (!isCompleted) {
                 actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${item.id}')">作廢</button>`;
             }
@@ -1027,40 +1165,33 @@ function renderHandoverHistory() {
             <tr class="${isVoid ? 'table-secondary text-muted' : ''}">
                 <td class="font-monospace small">${API.escapeHtml(lockedAt)}</td>
                 <td class="font-monospace small">${API.escapeHtml(startAt)}<br>~ ${API.escapeHtml(lockedAt)}</td>
-                <td class="fw-bold text-danger">${API.escapeHtml(item.shift_type)}</td>
+                <td class="fw-bold text-danger">${API.escapeHtml(shiftLabel)}（${snapList.length} 項快照）</td>
                 <td>${API.escapeHtml(item.handover_name)} (${API.escapeHtml(item.handover_emp_id)})</td>
                 <td>${API.escapeHtml(item.receiver_name || '-')} ${item.receiver_emp_id ? `(${API.escapeHtml(item.receiver_emp_id)})` : ''}</td>
                 <td class="text-start small">${API.escapeHtml(item.remark || '-')}</td>
                 <td><span class="badge ${badgeCls}">${API.escapeHtml(item.check_status)}</span></td>
                 <td>${actionButtonsHtml}</td>
             </tr>
-            <tr id="${snapId}" class="hidden bg-light">
-                <td colspan="8" class="p-2">
-                    <table class="table table-sm table-bordered mb-0 bg-white small">
-                        <thead class="table-secondary">
-                            <tr>
-                                <th>藥品代碼</th>
-                                <th>藥品名稱</th>
-                                <th>前班結存</th>
-                                <th>當班異動</th>
-                                <th>系統結存快照</th>
-                                <th>實體點交快照</th>
-                            </tr>
-                        </thead>
-                        <tbody>${snapRowsHtml}</tbody>
-                    </table>
-                </td>
-            </tr>
         `;
     }).join('');
 }
 
 window.voidHandover = async function(id) {
+    const latestValid = getLatestValidHandover();
+    if (!latestValid || String(latestValid.id) !== String(id)) {
+        Swal.fire('無法作廢', '僅最新一筆未作廢的交接紀錄可執行作廢', 'warning');
+        return;
+    }
+    if (latestValid.check_status === '已完成') {
+        Swal.fire('無法作廢', '已完成交班的紀錄不可直接作廢，請於詳細頁使用「解鎖重新交班」', 'warning');
+        return;
+    }
+
     const ask = await Swal.fire({
         icon: 'warning',
         title: '確認作廢此筆交接紀錄？',
         input: 'text',
-        inputLabel: '作廢原因（作廢後可重新操作交接班）',
+        inputLabel: '作廢原因（作廢後前一筆未作廢紀錄將開放重新更新）',
         inputValue: '數量不符或重作',
         showCancelButton: true,
         confirmButtonText: '確認作廢',
@@ -1077,5 +1208,6 @@ window.voidHandover = async function(id) {
         operator_name: window.currentUser?.name || ""
     });
     actualQtyDraftMap = {};
+    activeViewingHandoverId = null;
     await window.fetchHandoverHistoryFromDB();
 };
