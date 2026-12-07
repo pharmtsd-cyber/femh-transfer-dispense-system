@@ -563,26 +563,36 @@ async function recalculateHandoverInventory(lockNow = false) {
     if (!station) return;
 
     const activeRec = getActiveDetailRecord();
-    const canEditLatest = isViewingLatestValidRecord(activeRec) && activeRec?.check_status !== '已完成';
+    const canEditLatest = !activeRec || (isViewingLatestValidRecord(activeRec) && activeRec.check_status !== '已完成');
 
-    // 找出目前檢視紀錄之前的最近一筆「已完成」交接紀錄，以接續其結束時間與結存
-    const list = window.handoverList || [];
-    const activeIdx = activeRec ? list.findIndex(r => String(r.id) === String(activeRec.id)) : -1;
-    const candidateHistory = activeIdx >= 0 ? list.slice(activeIdx + 1) : list;
-    const prevCompleted = candidateHistory.find(r => r.check_status === '已完成') || getLastCompletedHandover();
+    // 只找「已完成」的交接紀錄（跳過「已作廢」與「待核對」），依目前檢視位置往後找前一筆已完成紀錄
+    const list = (window.handoverList || []).filter(r => r.check_status === '已完成');
+    const activeIdxInAll = activeRec
+        ? (window.handoverList || []).findIndex(r => String(r.id) === String(activeRec.id))
+        : -1;
+
+    let prevCompleted = null;
+    if (activeIdxInAll >= 0) {
+        const olderRecords = (window.handoverList || []).slice(activeIdxInAll + 1);
+        prevCompleted = olderRecords.find(r => r.check_status === '已完成') || null;
+    } else {
+        prevCompleted = list[0] || null;
+    }
 
     const nowTp = nowTaipeiStr();
     const todayPrefix = nowTp.substring(0, 10);
 
-    // 統計起點：接續前一筆已完成交接的結束時間；若無前次已完成則從當日 00:00:00 起算
+    // 統計起始時間：接續前一個「已完成」交接的統計結束時間；無則從當日 00:00:00 起算
     const periodStart = prevCompleted
         ? toTaipeiTimeStr(prevCompleted.locked_end || prevCompleted.completed_at || prevCompleted.created_at)
-        : (activeRec?.period_start ? toTaipeiTimeStr(activeRec.period_start) : `${todayPrefix} 00:00:00`);
+        : `${todayPrefix} 00:00:00`;
 
-    // 統計迄點：按下鎖定時記錄當下台灣時間；否則沿用已鎖定迄點或目前台灣時間
-    const lockedEnd = (lockNow && canEditLatest)
+    // 統計結束時間：新增或鎖定當下皆以當前台灣時間為準；檢視已封存舊單則顯示該單 locked_end
+    const lockedEnd = lockNow
         ? nowTp
-        : (activeRec?.locked_end ? toTaipeiTimeStr(activeRec.locked_end) : nowTp);
+        : (activeRec && !canEditLatest && activeRec.locked_end
+            ? toTaipeiTimeStr(activeRec.locked_end)
+            : nowTp);
 
     currentPeriodStartStr = periodStart;
     currentLockedEndStr = lockedEnd;
