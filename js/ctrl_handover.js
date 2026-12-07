@@ -411,14 +411,24 @@ window.fetchHandoverHistoryFromDB = async function() {
 function updateHandoverListDefaultShift() {
     const select = document.getElementById('handoverListShiftSelect');
     const hint = document.getElementById('handoverNextShiftHint');
+    const createBtn = document.getElementById('createHandoverFromListBtn');
     if (!select) return;
 
     const latestValid = getLatestValidHandover();
+    const hasPendingLatest = Boolean(latestValid && latestValid.check_status === '待核對');
+
+    if (createBtn) {
+        createBtn.disabled = hasPendingLatest;
+        createBtn.classList.toggle('disabled', hasPendingLatest);
+    }
+
     const recommended = computeNextRecommendedShift(latestValid);
     select.value = recommended;
 
     if (hint) {
-        if (!latestValid) {
+        if (hasPendingLatest) {
+            hint.innerHTML = `<span class="text-danger fw-bold">⚠️ 目前最新一筆（${API.escapeHtml(latestValid.id)}）為「待核對」狀態，已停用新增；請先於列表點「詳細」完成接班確認或作廢。</span>`;
+        } else if (!latestValid) {
             hint.innerText = '尚無有效交接紀錄，預設班別為「開門班」';
         } else {
             const prevShift = normalizeShiftLabel(latestValid.shift_type);
@@ -433,22 +443,29 @@ async function createHandoverAndOpenDetail() {
     const empId = (window.currentUser?.empId || '').trim();
     const name = (window.currentUser?.name || '').trim();
 
+    const latestValid = getLatestValidHandover();
+    if (latestValid && latestValid.check_status === '待核對') {
+        await Swal.fire('尚有待核對單', '目前已有「待核對」狀態的最新交接單，請先完成接班確認或作廢', 'warning');
+        return;
+    }
+
     if (!empId) {
-        Swal.fire('尚未登入人員', '找不到目前登入的交班人員編', 'warning');
+        await Swal.fire('尚未登入人員', '找不到目前登入的交班人員編', 'warning');
         return;
     }
 
-    const pending = getPendingHandover();
-    if (pending) {
-        activeViewingHandoverId = pending.id;
-        window.switchTab?.('ctrl-handover');
-        return;
-    }
-
-    await recalculateHandoverInventory(false);
-    const snapshot = buildSnapshotPayload();
+    Swal.fire({
+        title: '建立交接班中...',
+        text: '正在鎖定前班結存並建立交接紀錄，請稍候',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => Swal.showLoading()
+    });
 
     try {
+        await recalculateHandoverInventory(true);
+        const snapshot = buildSnapshotPayload();
+
         const res = await API.post("createHandover", {
             station,
             shift_type: shiftType,
@@ -470,9 +487,10 @@ async function createHandoverAndOpenDetail() {
         const detailShiftSel = document.getElementById('handoverShiftSelect');
         if (detailShiftSel) detailShiftSel.value = shiftType;
 
+        Swal.close();
         window.switchTab?.('ctrl-handover');
     } catch (err) {
-        Swal.fire('新增交接班失敗', err.message, 'error');
+        await Swal.fire('新增交接班失敗', err.message, 'error');
     }
 }
 
@@ -548,14 +566,18 @@ async function recalculateHandoverInventory(lockNow = false) {
 
     const activeRec = getActiveDetailRecord();
     const canEditLatest = isViewingLatestValidRecord(activeRec) && activeRec?.check_status !== '已完成';
-    const lastCompleted = getLastCompletedHandover();
+
+    // 找出目前檢視紀錄之前的最近一筆「已完成」交接紀錄，以接續其結束時間與結存
+    const list = window.handoverList || [];
+    const activeIdx = activeRec ? list.findIndex(r => String(r.id) === String(activeRec.id)) : -1;
+    const candidateHistory = activeIdx >= 0 ? list.slice(activeIdx + 1) : list;
+    const prevCompleted = candidateHistory.find(r => r.check_status === '已完成') || getLastCompletedHandover();
+
     const todayPrefix = nowTaipeiStr().substring(0, 10);
 
-    const periodStart = activeRec?.period_start
-        ? toTaipeiTimeStr(activeRec.period_start)
-        : (lastCompleted
-            ? toTaipeiTimeStr(lastCompleted.locked_end || lastCompleted.completed_at || lastCompleted.created_at)
-            : `${todayPrefix} 00:00:00`);
+    const periodStart = prevCompleted
+        ? toTaipeiTimeStr(prevCompleted.locked_end || prevCompleted.completed_at || prevCompleted.created_at)
+        : (activeRec?.period_start ? toTaipeiTimeStr(activeRec.period_start) : `${todayPrefix} 00:00:00`);
 
     const lockedEnd = (lockNow && canEditLatest)
         ? nowTaipeiStr()
@@ -566,19 +588,19 @@ async function recalculateHandoverInventory(lockNow = false) {
 
     const windowInfoEl = document.getElementById('handoverWindowInfo');
     if (windowInfoEl) {
-        windowInfoEl.innerText = `統計區間（台灣時間）：${periodStart} ～ ${lockedEnd}`;
+        windowInfoEl.innerText = `統計區間（台灣時間）：${toTaipeiTimeStr(periodStart)} ～ ${toTaipeiTimeStr(lockedEnd)}`;
     }
 
     const prevSnapshotMap = new Map();
-    if (lastCompleted && Array.isArray(lastCompleted.snapshot)) {
-        lastCompleted.snapshot.forEach(s => {
+    if (prevCompleted && Array.isArray(prevCompleted.snapshot)) {
+        prevCompleted.snapshot.forEach(s => {
             const val = Number(s.closing_qty ?? s.actual_qty ?? s.theoretical_qty ?? 0);
             prevSnapshotMap.set((s.inv_code || '').toUpperCase(), val);
         });
     }
 
-    const startDateOnly = periodStart.substring(0, 10);
-    const endDateOnly = lockedEnd.substring(0, 10);
+    const startDateOnly = toTaipeiTimeStr(periodStart).substring(0, 10);
+    const endDateOnly = toTaipeiTimeStr(lockedEnd).substring(0, 10);
 
     let allTx = [];
     try {
@@ -596,7 +618,7 @@ async function recalculateHandoverInventory(lockNow = false) {
     currentPeriodTransactions = allTx.filter(r => {
         if (r.record_status === '已作廢') return false;
         const ts = toTaipeiTimeStr(r.created_at);
-        if (ts < periodStart || ts > lockedEnd) return false;
+        if (ts < toTaipeiTimeStr(periodStart) || ts > toTaipeiTimeStr(lockedEnd)) return false;
 
         if (r.record_category === '調劑') {
             return (r.station || '').trim() === station;
@@ -624,7 +646,6 @@ async function recalculateHandoverInventory(lockNow = false) {
         const inv = (d.inv_code || '').toUpperCase();
         const savedSnap = activeSnapMap.get(inv);
 
-        // 若檢視的是非最新一筆或已完成紀錄，優先顯示該筆快照封存數值
         if (activeRec && !canEditLatest && savedSnap) {
             return {
                 inv_code: d.inv_code,
@@ -950,26 +971,38 @@ function syncHandoverCardLockState() {
 
 async function lockAndUpsertHandover() {
     const targetRec = getActiveDetailRecord() || getPendingHandover() || getLatestValidHandover();
-    if (!targetRec || !isViewingLatestValidRecord(targetRec) || targetRec.check_status === '已完成') {
+    const handoverId = String(targetRec?.id || '').trim();
+
+    if (!handoverId || !isViewingLatestValidRecord(targetRec) || targetRec.check_status === '已完成') {
         Swal.fire('無法鎖定', '僅最新一筆未完成且未作廢的交接紀錄可執行鎖定交班', 'warning');
         return;
     }
 
-    if (!verifiedHandoverUser?.empId && window.currentUser?.empId) {
-        verifiedHandoverUser = {
-            empId: window.currentUser.empId,
-            name: window.currentUser.name || '',
-            password: ''
-        };
+    if (!verifiedHandoverUser?.empId) {
+        const fallbackEmp = String(window.currentUser?.empId || targetRec.handover_emp_id || '').trim();
+        const fallbackName = String(window.currentUser?.name || targetRec.handover_name || '').trim();
+        if (fallbackEmp) {
+            verifiedHandoverUser = {
+                empId: fallbackEmp,
+                name: fallbackName,
+                password: ''
+            };
+        }
     }
 
     const form = validateHandoverForLock();
     if (!form) return;
 
+    const cleanHandoverEmpId = String(form.handoverEmpId || '').trim();
+    if (!handoverId || !cleanHandoverEmpId) {
+        Swal.fire('缺少交接單編號或人員資訊', '請重新確認交班單與交班藥師後再試', 'error');
+        return;
+    }
+
     const ask = await Swal.fire({
         icon: 'question',
         title: '確認鎖定目前時間點結存？',
-        html: `交班人員：<strong>${API.escapeHtml(verifiedHandoverUser.name)} (${API.escapeHtml(verifiedHandoverUser.empId)})</strong><br>班別：<strong>${API.escapeHtml(form.shiftType)}</strong><br>鎖定後將更新交班單時間與結存，確定要執行嗎？`,
+        html: `交班人員：<strong>${API.escapeHtml(verifiedHandoverUser.name)} (${API.escapeHtml(cleanHandoverEmpId)})</strong><br>班別：<strong>${API.escapeHtml(form.shiftType)}</strong><br>鎖定後將更新交班單時間與結存，確定要執行嗎？`,
         showCancelButton: true,
         confirmButtonText: '確定鎖定',
         cancelButtonText: '取消',
@@ -990,18 +1023,17 @@ async function lockAndUpsertHandover() {
 
         const station = getCurrentStationName();
         const snapshot = buildSnapshotPayload();
-        const handoverId = targetRec.id;
-        const receiverId = form.receiverEmpId || targetRec.receiver_emp_id || '';
+        const receiverId = String(form.receiverEmpId || targetRec.receiver_emp_id || '').trim();
 
         await API.post("upsertPendingHandover", {
             id: handoverId,
             station,
             shift_type: form.shiftType,
-            handover_emp_id: form.handoverEmpId,
+            handover_emp_id: cleanHandoverEmpId,
             receiver_emp_id: receiverId,
             remark: form.remark,
-            period_start: currentPeriodStartStr,
-            locked_end: currentLockedEndStr,
+            period_start: toTaipeiTimeStr(currentPeriodStartStr),
+            locked_end: toTaipeiTimeStr(currentLockedEndStr),
             snapshot
         });
 
@@ -1011,7 +1043,7 @@ async function lockAndUpsertHandover() {
         await Swal.fire({
             icon: 'success',
             title: '已鎖定並更新交班單',
-            html: `鎖定時間：<strong>${API.escapeHtml(currentLockedEndStr)}</strong><br>交班表單已鎖定，如需再次更新請按「解鎖更新」。`,
+            html: `鎖定時間：<strong>${API.escapeHtml(toTaipeiTimeStr(currentLockedEndStr))}</strong><br>交班表單已鎖定，如需再次更新請按「解鎖更新」。`,
             timer: 1800,
             showConfirmButton: false
         });
