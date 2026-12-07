@@ -1314,3 +1314,155 @@ window.voidHandover = async function(id) {
     activeViewingHandoverId = null;
     await window.fetchHandoverHistoryFromDB();
 };
+
+async function promptVoidHandoverWithPharmacist(defaultReason = '輸入錯誤', titleText = '作廢交接紀錄驗證') {
+    const defaultOp = window.currentUser?.empId
+        ? { user_id: window.currentUser.empId, name: window.currentUser.name || '' }
+        : null;
+
+    let selectedVoidUser = defaultOp ? { ...defaultOp } : null;
+    let activeIdx = -1;
+
+    const result = await Swal.fire({
+        title: titleText,
+        html: `
+            <div class="text-start small">
+                <label class="form-label fw-bold mb-1">操作藥師（輸入員編或姓名篩選）：</label>
+                <div class="position-relative mb-2">
+                    <input type="text" id="swalVoidOpInput" class="form-control form-control-sm" autocomplete="off"
+                        value="${defaultOp ? API.escapeHtml(`${defaultOp.name} (${defaultOp.user_id})`) : ''}"
+                        placeholder="輸入員編或姓名...">
+                    <div id="swalVoidOpDropdown" class="list-group position-absolute w-100 shadow" style="z-index: 2050; max-height: 170px; overflow-y: auto;"></div>
+                </div>
+                <div class="text-primary fw-bold mb-2" id="swalVoidOpSelected">
+                    ${defaultOp ? `已選：${API.escapeHtml(defaultOp.name)} (${API.escapeHtml(defaultOp.user_id)})` : '尚未選擇藥師'}
+                </div>
+
+                <label for="swalVoidPwdInput" class="form-label fw-bold mb-1">藥師密碼：</label>
+                <input type="password" id="swalVoidPwdInput" class="form-control form-control-sm mb-2" placeholder="請輸入該藥師登入密碼">
+
+                <label for="swalVoidReasonInput" class="form-label fw-bold mb-1">作廢理由：</label>
+                <input type="text" id="swalVoidReasonInput" class="form-control form-control-sm mb-2" value="${API.escapeHtml(defaultReason)}" placeholder="請輸入作廢理由">
+
+                <div class="text-muted">紀錄編輯時間（台灣時間）：<span class="font-monospace">${API.escapeHtml(nowTaipeiStr())}</span></div>
+            </div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: '確認作廢',
+        cancelButtonText: '取消',
+        confirmButtonColor: '#dc3545',
+        didOpen: () => {
+            const inputEl = document.getElementById('swalVoidOpInput');
+            const dropEl = document.getElementById('swalVoidOpDropdown');
+            const selEl = document.getElementById('swalVoidOpSelected');
+            if (!inputEl || !dropEl) return;
+
+            const renderMatches = (q) => {
+                const kw = (q || '').trim().toUpperCase();
+                dropEl.innerHTML = '';
+                activeIdx = -1;
+                if (!kw) return;
+
+                const matches = (window.realUserDB || []).filter(u =>
+                    (u.user_id || '').toUpperCase().includes(kw) ||
+                    (u.name || '').toUpperCase().includes(kw)
+                ).slice(0, 12);
+
+                if (!matches.length) {
+                    dropEl.innerHTML = '<div class="list-group-item list-group-item-action small text-muted py-1">查無符合藥師</div>';
+                    return;
+                }
+
+                matches.forEach((u, idx) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'list-group-item list-group-item-action small py-1';
+                    btn.textContent = `${u.name} (${u.user_id})`;
+                    btn.addEventListener('click', () => {
+                        selectedVoidUser = { user_id: u.user_id, name: u.name };
+                        inputEl.value = `${u.name} (${u.user_id})`;
+                        if (selEl) selEl.textContent = `已選：${u.name} (${u.user_id})`;
+                        dropEl.innerHTML = '';
+                        activeIdx = -1;
+                        document.getElementById('swalVoidPwdInput')?.focus();
+                    });
+                    dropEl.appendChild(btn);
+                });
+                activeIdx = 0;
+                dropEl.firstElementChild?.classList.add('active');
+            };
+
+            inputEl.addEventListener('input', (e) => {
+                selectedVoidUser = null;
+                if (selEl) selEl.textContent = '請從下拉清單選擇藥師';
+                renderMatches(e.target.value);
+            });
+
+            inputEl.addEventListener('keydown', (e) => {
+                const items = Array.from(dropEl.querySelectorAll('button.list-group-item-action'));
+                if (!items.length) return;
+                if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    activeIdx = (activeIdx + 1) % items.length;
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    activeIdx = (activeIdx - 1 + items.length) % items.length;
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    items[activeIdx >= 0 ? activeIdx : 0]?.click();
+                    return;
+                }
+                items.forEach((el, i) => el.classList.toggle('active', i === activeIdx));
+            });
+        },
+        preConfirm: () => {
+            const rawInput = (document.getElementById('swalVoidOpInput')?.value || '').trim();
+            if (!selectedVoidUser && rawInput) {
+                const m = rawInput.match(/\(([^)]+)\)$/);
+                const idCandidate = (m ? m[1] : rawInput).trim().toUpperCase();
+                const found = (window.realUserDB || []).find(
+                    u => (u.user_id || '').trim().toUpperCase() === idCandidate ||
+                         (u.name || '').trim().toUpperCase() === rawInput.toUpperCase()
+                );
+                if (found) selectedVoidUser = { user_id: found.user_id, name: found.name };
+            }
+
+            const pwd = (document.getElementById('swalVoidPwdInput')?.value || '').trim();
+            const reason = (document.getElementById('swalVoidReasonInput')?.value || '').trim();
+
+            if (!selectedVoidUser || !selectedVoidUser.user_id) {
+                Swal.showValidationMessage('請先選擇操作藥師');
+                return false;
+            }
+            if (!pwd) {
+                Swal.showValidationMessage('請輸入藥師密碼');
+                return false;
+            }
+            if (!reason) {
+                Swal.showValidationMessage('請輸入作廢理由');
+                return false;
+            }
+
+            return {
+                operator_id: selectedVoidUser.user_id,
+                operator_name: selectedVoidUser.name,
+                password: pwd,
+                reason,
+                edited_at: nowTaipeiStr()
+            };
+        }
+    });
+
+    if (!result.isConfirmed || !result.value) return null;
+
+    try {
+        await API.post("login", {
+            userId: result.value.operator_id,
+            password: result.value.password
+        });
+        return result.value;
+    } catch (err) {
+        await Swal.fire('密碼驗證失敗', err.message || '藥師密碼不正確', 'error');
+        return null;
+    }
+}
