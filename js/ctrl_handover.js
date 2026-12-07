@@ -336,24 +336,22 @@ function initDefaultReceiverOperatorEmpty() {
 function toTaipeiTimeStr(raw) {
     if (!raw) return '';
     const str = String(raw).trim();
-    if (/^\d{4}-\d{2}-\d{2}T/.test(str) || str.endsWith('Z')) {
+
+    // 明確帶有時區 Z 或 +HH:MM / -HH:MM 的 ISO 字串
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
         const d = new Date(str);
         if (!isNaN(d.getTime())) {
-            return new Date(d.getTime() + 8 * 3600 * 1000)
-                .toISOString()
-                .replace('T', ' ')
-                .substring(0, 19);
+            const tpDate = new Date(d.getTime() + 8 * 3600 * 1000);
+            return tpDate.toISOString().replace('T', ' ').substring(0, 19);
         }
     }
-    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(str)) {
-        const d = new Date(str.replace(' ', 'T') + 'Z');
-        if (!isNaN(d.getTime())) {
-            return new Date(d.getTime() + 8 * 3600 * 1000)
-                .toISOString()
-                .replace('T', ' ')
-                .substring(0, 19);
-        }
+
+    // 已為無時區標記的 YYYY-MM-DD HH:mm:ss 或 YYYY-MM-DDTHH:mm:ss，視為台灣時間直接正規化
+    const matchLocal = str.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/);
+    if (matchLocal) {
+        return `${matchLocal[1]} ${matchLocal[2]}`;
     }
+
     return str;
 }
 
@@ -573,22 +571,25 @@ async function recalculateHandoverInventory(lockNow = false) {
     const candidateHistory = activeIdx >= 0 ? list.slice(activeIdx + 1) : list;
     const prevCompleted = candidateHistory.find(r => r.check_status === '已完成') || getLastCompletedHandover();
 
-    const todayPrefix = nowTaipeiStr().substring(0, 10);
+    const nowTp = nowTaipeiStr();
+    const todayPrefix = nowTp.substring(0, 10);
 
+    // 統計起點：接續前一筆已完成交接的結束時間；若無前次已完成則從當日 00:00:00 起算
     const periodStart = prevCompleted
         ? toTaipeiTimeStr(prevCompleted.locked_end || prevCompleted.completed_at || prevCompleted.created_at)
         : (activeRec?.period_start ? toTaipeiTimeStr(activeRec.period_start) : `${todayPrefix} 00:00:00`);
 
+    // 統計迄點：按下鎖定時記錄當下台灣時間；否則沿用已鎖定迄點或目前台灣時間
     const lockedEnd = (lockNow && canEditLatest)
-        ? nowTaipeiStr()
-        : (activeRec?.locked_end ? toTaipeiTimeStr(activeRec.locked_end) : nowTaipeiStr());
+        ? nowTp
+        : (activeRec?.locked_end ? toTaipeiTimeStr(activeRec.locked_end) : nowTp);
 
     currentPeriodStartStr = periodStart;
     currentLockedEndStr = lockedEnd;
 
     const windowInfoEl = document.getElementById('handoverWindowInfo');
     if (windowInfoEl) {
-        windowInfoEl.innerText = `統計區間（台灣時間）：${toTaipeiTimeStr(periodStart)} ～ ${toTaipeiTimeStr(lockedEnd)}`;
+        windowInfoEl.innerText = `統計區間（台灣時間）：起 ${currentPeriodStartStr} ～ 迄 ${currentLockedEndStr}`;
     }
 
     const prevSnapshotMap = new Map();
@@ -599,8 +600,8 @@ async function recalculateHandoverInventory(lockNow = false) {
         });
     }
 
-    const startDateOnly = toTaipeiTimeStr(periodStart).substring(0, 10);
-    const endDateOnly = toTaipeiTimeStr(lockedEnd).substring(0, 10);
+    const startDateOnly = currentPeriodStartStr.substring(0, 10);
+    const endDateOnly = currentLockedEndStr.substring(0, 10);
 
     let allTx = [];
     try {
@@ -618,7 +619,7 @@ async function recalculateHandoverInventory(lockNow = false) {
     currentPeriodTransactions = allTx.filter(r => {
         if (r.record_status === '已作廢') return false;
         const ts = toTaipeiTimeStr(r.created_at);
-        if (ts < toTaipeiTimeStr(periodStart) || ts > toTaipeiTimeStr(lockedEnd)) return false;
+        if (!ts || ts < currentPeriodStartStr || ts > currentLockedEndStr) return false;
 
         if (r.record_category === '調劑') {
             return (r.station || '').trim() === station;
