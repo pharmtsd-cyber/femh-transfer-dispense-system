@@ -15,6 +15,7 @@ let receiverOpActiveIdx = -1;
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('lockAndSaveHandoverBtn')?.addEventListener('click', lockAndSaveHandover);
     document.getElementById('unlockUpdateHandoverBtn')?.addEventListener('click', unlockUpdateHandover);
+    document.getElementById('confirmHandoverBtn')?.addEventListener('click', handleConfirmHandoverClick);
 });
 
 function bindHandoverFormEvents() {
