@@ -1350,6 +1350,7 @@ async function unlockToRehandover() {
             operator_id: auth.operator_id,
             operator_name: auth.operator_name
         });
+        lastVoidOperatorMap[String(latestValid.id)] = auth.operator_name || window.currentUser?.name || '';
         actualQtyDraftMap = {};
         activeViewingHandoverId = null;
         initDefaultHandoverOperatorFromLogin();
@@ -1477,6 +1478,7 @@ window.voidHandover = async function(id) {
             operator_id: auth.operator_id,
             operator_name: auth.operator_name
         });
+        lastVoidOperatorMap[String(id)] = auth.operator_name || window.currentUser?.name || '';
         actualQtyDraftMap = {};
         activeViewingHandoverId = null;
         await window.fetchHandoverHistoryFromDB();
