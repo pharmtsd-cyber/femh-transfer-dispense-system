@@ -110,9 +110,6 @@ function computeNextRecommendedShift(lastValidRecord) {
     return '開門班';
 }
 
-function getLatestValidHandover() {
-    return (window.handoverList || []).find(r => r.check_status !== '已作廢') || null;
-}
 
 function isViewingLatestValidRecord(record) {
     const latestValid = getLatestValidHandover();
@@ -1355,6 +1352,16 @@ function getShiftBadgeStyleClass(shiftLabel) {
     return 'badge bg-secondary';
 }
 
+function getLatestValidHandover() {
+    const validList = (window.handoverList || []).filter(r => r && r.check_status !== '已作廢');
+    if (!validList.length) return null;
+
+    const sorted = [...validList].sort((a, b) =>
+        getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a))
+    );
+    return sorted[0];
+}
+
 function renderHandoverHistory() {
     const tbody = document.getElementById('handoverHistTableBody');
     if (!tbody) return;
@@ -1365,6 +1372,7 @@ function renderHandoverHistory() {
     }
 
     const latestValid = getLatestValidHandover();
+    const latestValidId = latestValid ? String(latestValid.id) : '';
 
     tbody.innerHTML = window.handoverList.map((item) => {
         const lockedAt = toTaipeiTimeStr(item.locked_end || item.created_at);
@@ -1373,7 +1381,7 @@ function renderHandoverHistory() {
         const shiftLabel = normalizeShiftLabel(item.shift_type);
         const shiftBadgeCls = getShiftBadgeStyleClass(shiftLabel);
 
-        const isLatestValidRow = Boolean(latestValid && String(item.id) === String(latestValid.id));
+        const isLatestValidRow = Boolean(latestValidId && String(item.id) === latestValidId);
         const isCompleted = item.check_status === '已完成';
         const isVoid = item.check_status === '已作廢';
 
@@ -1397,7 +1405,7 @@ function renderHandoverHistory() {
         let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="openHandoverDetailById('${API.escapeHtml(item.id)}')">詳細</button>`;
 
         if (isLatestValidRow && !isVoid && !isCompleted) {
-            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${item.id}')">作廢</button>`;
+            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${API.escapeHtml(item.id)}')">作廢</button>`;
         }
 
         return `
