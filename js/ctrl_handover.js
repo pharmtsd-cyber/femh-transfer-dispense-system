@@ -529,7 +529,7 @@ function updateHandoverListDefaultShift() {
 async function createHandoverAndOpenDetail() {
     const station = getCurrentStationName();
     const shiftType = document.getElementById('handoverListShiftSelect')?.value || '開門班';
-    const empId = (window.currentUser?.empId || '').trim();
+    const loginEmpId = (window.currentUser?.empId || '').trim();
 
     const latestValid = getLatestValidHandover();
     if (latestValid && latestValid.check_status === '待核對') {
@@ -537,8 +537,11 @@ async function createHandoverAndOpenDetail() {
         return;
     }
 
-    if (!empId) {
-        await Swal.fire('尚未登入人員', '找不到目前登入的交班人員編', 'warning');
+    const { handoverOp } = resolveDefaultOperatorsForShift(shiftType);
+    const effectiveHandoverEmpId = (handoverOp?.empId || loginEmpId || '').trim();
+
+    if (!effectiveHandoverEmpId) {
+        await Swal.fire('缺少交班人員', '找不到預設交班人員編或目前登入人員編', 'warning');
         return;
     }
 
@@ -570,7 +573,7 @@ async function createHandoverAndOpenDetail() {
         const res = await API.post("createHandover", {
             station,
             shift_type: shiftType,
-            handover_emp_id: empId,
+            handover_emp_id: effectiveHandoverEmpId,
             receiver_emp_id: "",
             receiver_password: "",
             remark: "",
@@ -586,9 +589,8 @@ async function createHandoverAndOpenDetail() {
         await recalculateHandoverInventory(false);
         renderPendingHandoverBox();
         syncHandoverCardLockState();
+        applyDefaultHandoverAndReceiverForShift(shiftType);
 
-        initDefaultHandoverOperatorFromLogin();
-        initDefaultReceiverOperatorEmpty();
         const detailShiftSel = document.getElementById('handoverShiftSelect');
         if (detailShiftSel) detailShiftSel.value = shiftType;
 
