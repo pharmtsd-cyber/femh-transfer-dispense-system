@@ -1674,44 +1674,56 @@ function getLatestValidHandoverReceiver() {
     const empId = String(latest?.receiver_emp_id || '').trim();
     const name = String(latest?.receiver_name || '').trim();
     if (!empId && !name) return null;
-    return { empId, name };
+
+    // 若資料庫只有 receiver_name 沒存 receiver_emp_id，嘗試從 window.realUserDB 反查員編
+    let resolvedEmpId = empId;
+    if (!resolvedEmpId && name && Array.isArray(window.realUserDB)) {
+        const matched = window.realUserDB.find(u => String(u.name || '').trim() === name);
+        if (matched) resolvedEmpId = String(matched.user_id || '').trim();
+    }
+
+    return { empId: resolvedEmpId, name };
 }
 
-function applyDefaultHandoverAndReceiverForShift(shiftType) {
+function resolveDefaultOperatorsForShift(shiftType) {
     const normalizedShift = normalizeShiftLabel(
-        shiftType || document.getElementById('handoverShiftSelect')?.value || ''
+        shiftType || document.getElementById('handoverListShiftSelect')?.value || document.getElementById('handoverShiftSelect')?.value || ''
     );
     const loginEmpId = String(window.currentUser?.empId || '').trim();
     const loginName = String(window.currentUser?.name || '').trim();
 
-    let defaultHandover = null;
+    let handoverOp = { empId: loginEmpId, name: loginName };
 
     if (normalizedShift === '開門班') {
         const lastClose = getLatestValidCloseHandover();
-        const closeEmpId = String(lastClose?.receiver_emp_id || '').trim();
+        let closeEmpId = String(lastClose?.receiver_emp_id || '').trim();
         const closeName = String(lastClose?.receiver_name || '').trim();
+        if (!closeEmpId && closeName && Array.isArray(window.realUserDB)) {
+            const matched = window.realUserDB.find(u => String(u.name || '').trim() === closeName);
+            if (matched) closeEmpId = String(matched.user_id || '').trim();
+        }
         if (closeEmpId || closeName) {
-            defaultHandover = { empId: closeEmpId, name: closeName };
+            handoverOp = { empId: closeEmpId, name: closeName };
         }
     } else if (normalizedShift === '交接班' || normalizedShift === '關門班') {
-        defaultHandover = getLatestValidHandoverReceiver();
-    }
-
-    if (defaultHandover && (defaultHandover.empId || defaultHandover.name)) {
-        setHandoverOperatorDisplay(defaultHandover.empId, defaultHandover.name, false);
-    } else {
-        initDefaultHandoverOperatorFromLogin();
-    }
-
-    if (loginEmpId || loginName) {
-        if (typeof setReceiverOperatorDisplay === 'function') {
-            setReceiverOperatorDisplay(loginEmpId, loginName, false);
-        } else {
-            const recInput = document.getElementById('receiverEmpInput') || document.getElementById('handoverReceiverInput');
-            const recSel = document.getElementById('receiverSelectedText') || document.getElementById('handoverReceiverSelected');
-            if (recInput) recInput.value = loginName ? `${loginName} (${loginEmpId})` : loginEmpId;
-            if (recSel) recSel.innerText = `已選：${loginName} (${loginEmpId})`;
-            window.verifiedReceiverUser = { empId: loginEmpId, name: loginName, password: '' };
+        const prevRec = getLatestValidHandoverReceiver();
+        if (prevRec && (prevRec.empId || prevRec.name)) {
+            handoverOp = prevRec;
         }
+    }
+
+    const receiverOp = { empId: loginEmpId, name: loginName };
+    return { handoverOp, receiverOp };
+}
+
+function applyDefaultHandoverAndReceiverForShift(shiftType) {
+    const { handoverOp, receiverOp } = resolveDefaultOperatorsForShift(shiftType);
+
+    if (typeof setHandoverOperatorDisplay === 'function') {
+        setHandoverOperatorDisplay(handoverOp.empId, handoverOp.name, false);
+    }
+
+    if (typeof setReceiverOperatorDisplay === 'function') {
+        setReceiverOperatorDisplay(receiverOp.empId, receiverOp.name, false);
     }
 }
