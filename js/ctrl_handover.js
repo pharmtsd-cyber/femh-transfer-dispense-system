@@ -8,7 +8,7 @@ let actualQtyDraftMap = {};
 
 let activeViewingHandoverId = null;
 let verifiedHandoverUser = null; // { empId, name, password }
-let verifiedReceiverUser = null; // { empId, name, password }
+let verifiedReceiverUser = null; // { empId, name, password, isDefaultFromLogin }
 let handoverOpActiveIdx = -1;
 let receiverOpActiveIdx = -1;
 
@@ -85,7 +85,7 @@ function bindHandoverFormEvents() {
         getActiveIdx: () => receiverOpActiveIdx,
         setActiveIdx: (v) => { receiverOpActiveIdx = v; },
         onVerified: (u) => {
-            verifiedReceiverUser = u;
+            verifiedReceiverUser = { ...u, isDefaultFromLogin: false };
         },
         onCleared: () => {
             verifiedReceiverUser = null;
@@ -325,7 +325,7 @@ function initDefaultReceiverOperatorEmpty() {
     const inputEl = document.getElementById('receiverOpSearchInput');
     const displayEl = document.getElementById('receiverOpDisplay');
     if (inputEl) inputEl.value = '';
-    if (displayEl) displayEl.innerText = '尚未選擇（必填，選取後需驗證密碼）';
+    if (displayEl) displayEl.innerText = '尚未選擇（必填，確認時需驗證密碼）';
 }
 
 function toTaipeiTimeStr(raw) {
@@ -436,9 +436,9 @@ function renderHandoverFlowStepper(station, list) {
             ? `<span class="text-danger">● 尚未開門班（需先完成鑰匙交接／開門班）</span> ➔ 交接班／關門班 ➔ 鑰匙交接 ➔ 隔日開門班`
             : `<span class="text-danger">● 待執行開門班</span> ➔ 交接班／關門班 ➔ 關門班 ➔ 隔日開門班`;
     } else if (latestShift === '開門班' && latestDone) {
-        stepHtml = `開門班 (已完成) ➔ <span class="text-primary">● 可執行交接班／關門班</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
+        stepHtml = `開門班 (已完成) ➔ <span class="text-primary">● 可執行交接班／關門班（1-3級管藥調劑／退藥開放中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
     } else if (latestShift === '交接班' && latestDone) {
-        stepHtml = `開門班 ➔ 交接班 (已完成) ➔ <span class="text-primary">● 可執行關門班</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
+        stepHtml = `開門班 ➔ 交接班 (已完成) ➔ <span class="text-primary">● 可執行關門班（1-3級管藥調劑／退藥開放中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
     } else if (latestShift === '關門班' && latestDone) {
         if (isKeyStation && !hasKeyRecord) {
             stepHtml = `開門班 ➔ 關門班 (已完成) ➔ <span class="text-danger">● 待急診完成鑰匙交接（調劑／退藥鎖定）</span> ➔ 隔日開門班`;
@@ -448,7 +448,8 @@ function renderHandoverFlowStepper(station, list) {
             stepHtml = `開門班 ➔ 關門班 (已完成) ➔ 鑰匙交接 ➔ <span class="text-primary">● 可執行開門班（新循環）</span>`;
         }
     } else {
-        stepHtml = `開門班 ➔ <span class="text-warning text-dark">● ${API.escapeHtml(latestShift || '交接單')}（${API.escapeHtml(latestValid.check_status)}中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
+        const openReady = hasCompletedOpenShiftBeforeClose();
+        stepHtml = `開門班 ➔ <span class="text-warning text-dark">● ${API.escapeHtml(latestShift || '交接單')}（${API.escapeHtml(latestValid.check_status)}中${openReady ? '；1-3級管藥調劑／退藥開放中' : ''}）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
     }
 
     flowEl.innerHTML = `循環進度：${stepHtml}`;
@@ -596,23 +597,55 @@ window.openHandoverDetailById = function(handoverId) {
     window.switchTab?.('ctrl-handover');
 };
 
+function hasCompletedOpenShiftBeforeClose() {
+    const validList = (window.handoverList || [])
+        .filter(r => r && r.check_status !== '已作廢')
+        .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
+
+    if (!validList.length) return false;
+
+    const latest = validList[0];
+    const latestShift = normalizeShiftLabel(latest.shift_type);
+    const latestDone = latest.check_status === '已完成';
+
+    // 若最新一筆有效紀錄已是「已完成」的關門班，代表當日已關門，尚未進入新開門班
+    if (latestShift === '關門班' && latestDone) {
+        return false;
+    }
+
+    // 只要尚未完成關門班，且存在「已完成」的開門班，即屬「完成開門班後、完成關門班之前」
+    return validList.some(r => normalizeShiftLabel(r.shift_type) === '開門班' && r.check_status === '已完成');
+}
+
+function canUseCtrlDispenseOrReturn() {
+    return hasCompletedOpenShiftBeforeClose();
+}
+
+window.canUseCtrlDispenseOrReturn = canUseCtrlDispenseOrReturn;
+
 function updateHandoverLockAndOptions() {
     const lastValid = getLatestValidHandover();
     const normShift = normalizeShiftLabel(lastValid?.shift_type);
-    const isOpenState = lastValid && lastValid.check_status === '已完成' && normShift !== '關門班';
-    window.ctrlSystemStatus = isOpenState ? 'OPEN' : (normShift === '關門班' ? 'LOCKED_POST' : 'LOCKED_PRE');
+    const isOpenWindow = canUseCtrlDispenseOrReturn();
+
+    window.isCtrlDispenseReturnUnlocked = isOpenWindow;
+    window.ctrlSystemStatus = isOpenWindow
+        ? 'OPEN'
+        : (normShift === '關門班' && lastValid?.check_status === '已完成' ? 'LOCKED_POST' : 'LOCKED_PRE');
 
     const statusText = document.getElementById('handoverStatusText');
     const boxEl = document.getElementById('handoverCombinedStatusBox');
     if (statusText) {
-        statusText.innerText = isOpenState
-            ? '🟢 開台中（可執行交接班或關門班；只有最新一筆未作廢紀錄可進來更新）'
-            : '🔴 關台中（需執行開門班；只有最新一筆未作廢紀錄可進來更新）';
+        statusText.innerText = isOpenWindow
+            ? '🟢 開台中（已完成開門班且未完成關門班，1-3級管藥調劑／退藥開放使用；只有最新一筆未作廢紀錄可進來更新）'
+            : '🔴 關台中（需完成開門班後才開放 1-3級管藥調劑／退藥；只有最新一筆未作廢紀錄可進來更新）';
     }
     if (boxEl) {
-        boxEl.classList.toggle('alert-success', Boolean(isOpenState));
-        boxEl.classList.toggle('alert-warning', !isOpenState);
+        boxEl.classList.toggle('alert-success', Boolean(isOpenWindow));
+        boxEl.classList.toggle('alert-warning', !isOpenWindow);
     }
+
+    window.syncCtrlWorkLockUI?.();
 
     const activeRec = getActiveDetailRecord();
     const select = document.getElementById('handoverShiftSelect');
@@ -1054,7 +1087,6 @@ async function updateHandoverToCurrentTime() {
         await recalculateHandoverInventory(true);
 
         const snapshot = buildSnapshotPayload();
-        // 僅在「手動選取接班人」或「原單據已有接班人」時才帶入 receiver_emp_id；預設登入者不帶入
         const manualReceiverId = (verifiedReceiverUser && !verifiedReceiverUser.isDefaultFromLogin)
             ? String(verifiedReceiverUser.empId || '').trim()
             : '';
@@ -1085,145 +1117,6 @@ async function updateHandoverToCurrentTime() {
     } catch (err) {
         const errMsg = err?.message || '未知錯誤';
         await Swal.fire('更新失敗', errMsg, 'error');
-    }
-}
-
-
-async function lockAndUpsertHandover() {
-    const targetRec = getActiveDetailRecord() || getPendingHandover() || getLatestValidHandover();
-    const handoverId = String(targetRec?.id || '').trim();
-
-    if (!handoverId || !isViewingLatestValidRecord(targetRec) || targetRec.check_status === '已完成') {
-        await Swal.fire('無法鎖定', '僅最新一筆未完成且未作廢的交接紀錄可執行鎖定交班', 'warning');
-        return;
-    }
-
-    const remarkVal = (document.getElementById('handoverRemark')?.value || '').trim();
-    if (typeof ensureRemarkWhenBalanceDiffers === 'function' && !ensureRemarkWhenBalanceDiffers(remarkVal)) {
-        return;
-    }
-
-    if (!verifiedHandoverUser?.empId) {
-        const fallbackEmp = String(
-            window.selectedHandoverOperator?.empId ||
-            targetRec.handover_emp_id ||
-            window.currentUser?.empId ||
-            ''
-        ).trim();
-        const fallbackName = String(
-            window.selectedHandoverOperator?.name ||
-            targetRec.handover_name ||
-            window.currentUser?.name ||
-            ''
-        ).trim();
-        if (fallbackEmp) {
-            verifiedHandoverUser = {
-                empId: fallbackEmp,
-                name: fallbackName,
-                password: ''
-            };
-        }
-    }
-
-    const form = validateHandoverForLock();
-    if (!form) return;
-
-    const station = String(getCurrentStationName() || targetRec.station || '').trim();
-    const shiftType = String(form.shiftType || targetRec.shift_type || '開門班').trim();
-    const cleanHandoverEmpId = String(form.handoverEmpId || '').trim();
-
-    if (!handoverId || !station || !shiftType || !cleanHandoverEmpId) {
-        await Swal.fire(
-            '缺少交接單編號或人員資訊',
-            `單號：${handoverId || '無'}／單位：${station || '無'}／班別：${shiftType || '無'}／交班員編：${cleanHandoverEmpId || '無'}`,
-            'error'
-        );
-        return;
-    }
-
-    const ask = await Swal.fire({
-        icon: 'question',
-        title: '確認鎖定目前時間點結存？',
-        html: `交班人員：<strong>${API.escapeHtml(verifiedHandoverUser.name)} (${API.escapeHtml(cleanHandoverEmpId)})</strong><br>班別：<strong>${API.escapeHtml(shiftType)}</strong><br>鎖定後將更新交班單時間與結存，確定要執行嗎？`,
-        showCancelButton: true,
-        confirmButtonText: '確定鎖定',
-        cancelButtonText: '取消',
-        confirmButtonColor: '#dc3545'
-    });
-    if (!ask.isConfirmed) return;
-
-    Swal.fire({
-        title: '鎖定交班中...',
-        text: '正在重新計算結存與寫入交接單，請稍候',
-        allowOutsideClick: false,
-        allowEscapeKey: false,
-        didOpen: () => Swal.showLoading()
-    });
-
-    try {
-        await recalculateHandoverInventory(true);
-
-        const snapshot = buildSnapshotPayload();
-        const receiverId = String(form.receiverEmpId || targetRec.receiver_emp_id || '').trim();
-
-        await API.post("upsertPendingHandover", {
-            id: handoverId,
-            station,
-            shift_type: shiftType,
-            handover_emp_id: cleanHandoverEmpId,
-            receiver_emp_id: receiverId,
-            remark: form.remark,
-            period_start: toTaipeiTimeStr(currentPeriodStartStr),
-            locked_end: toTaipeiTimeStr(currentLockedEndStr),
-            snapshot
-        });
-
-        activeViewingHandoverId = handoverId;
-        await window.fetchHandoverHistoryFromDB();
-
-        await Swal.fire({
-            icon: 'success',
-            title: '已鎖定並更新交班單',
-            html: `鎖定時間：<strong>${API.escapeHtml(toTaipeiTimeStr(currentLockedEndStr))}</strong><br>交班表單已鎖定，如需再次更新請按「解鎖更新」。`,
-            timer: 1800,
-            showConfirmButton: false
-        });
-    } catch (err) {
-        const errMsg = err?.message || '未知錯誤';
-        await Swal.fire('鎖定失敗 (400/API)', errMsg, 'error');
-    }
-}
-
-async function unlockHandoverForUpdate() {
-    const activeRec = getActiveDetailRecord();
-    if (!activeRec || !isViewingLatestValidRecord(activeRec) || activeRec.check_status !== '待核對') return;
-
-    const ask = await Swal.fire({
-        icon: 'warning',
-        title: '確認解鎖交班表單以重新更新？',
-        text: '解鎖後可重新選擇班別或交班藥師，並再次按「鎖定交班」更新時間與結存數量。',
-        showCancelButton: true,
-        confirmButtonText: '確定解鎖更新',
-        cancelButtonText: '取消',
-        confirmButtonColor: '#dc3545'
-    });
-    if (!ask.isConfirmed) return;
-
-    const shiftSel = document.getElementById('handoverShiftSelect');
-    const hoInput = document.getElementById('handoverOpSearchInput');
-    const hoReset = document.getElementById('handoverResetOpBtn');
-    const lockBtn = document.getElementById('lockAndSaveHandoverBtn');
-    const unlockUpdateBtn = document.getElementById('unlockUpdateHandoverBtn');
-    const hoBadge = document.getElementById('handoverLockStateBadge');
-
-    if (shiftSel) shiftSel.disabled = false;
-    if (hoInput) hoInput.disabled = false;
-    if (hoReset) hoReset.disabled = false;
-    lockBtn?.classList.remove('hidden');
-    unlockUpdateBtn?.classList.add('hidden');
-    if (hoBadge) {
-        hoBadge.className = 'badge bg-warning text-dark';
-        hoBadge.innerText = '解鎖更新中';
     }
 }
 
@@ -1409,6 +1302,14 @@ async function unlockToRehandover() {
     }
 }
 
+function getShiftBadgeStyleClass(shiftLabel) {
+    const s = normalizeShiftLabel(shiftLabel);
+    if (s === '開門班') return 'badge bg-success';
+    if (s === '交接班') return 'badge bg-primary';
+    if (s === '關門班') return 'badge bg-dark';
+    return 'badge bg-secondary';
+}
+
 function renderHandoverHistory() {
     const tbody = document.getElementById('handoverHistTableBody');
     if (!tbody) return;
@@ -1425,6 +1326,7 @@ function renderHandoverHistory() {
         const startAt = toTaipeiTimeStr(item.period_start || item.created_at);
         const endAt = toTaipeiTimeStr(item.locked_end || item.created_at);
         const shiftLabel = normalizeShiftLabel(item.shift_type);
+        const shiftBadgeCls = getShiftBadgeStyleClass(shiftLabel);
 
         const isLatestValidRow = Boolean(latestValid && String(item.id) === String(latestValid.id));
         const isCompleted = item.check_status === '已完成';
@@ -1458,7 +1360,7 @@ function renderHandoverHistory() {
                 <td class="font-monospace small">${API.escapeHtml(lockedAt)}</td>
                 <td class="font-monospace small">${API.escapeHtml(startAt)}</td>
                 <td class="font-monospace small">${API.escapeHtml(endAt)}</td>
-                <td class="fw-bold text-danger">${API.escapeHtml(shiftLabel)}</td>
+                <td><span class="${shiftBadgeCls}">${API.escapeHtml(shiftLabel)}</span></td>
                 <td>${API.escapeHtml(item.handover_name || '-')}</td>
                 <td>${API.escapeHtml(item.receiver_name || '-')}</td>
                 <td class="text-start small">${API.escapeHtml(item.remark || '-')}</td>
@@ -1845,7 +1747,7 @@ function setReceiverOperatorDisplay(empId, name, isManual = false) {
     const hintEl = document.getElementById('receiverOpDisplay');
     if (hintEl) {
         if (!displayText) {
-            hintEl.innerText = '尚未選擇（必填，選取後需驗證密碼）';
+            hintEl.innerText = '尚未選擇（必填，確認時需驗證密碼）';
         } else {
             hintEl.innerText = isManual
                 ? `已選接班藥師：${displayText}`
