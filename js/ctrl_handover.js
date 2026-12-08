@@ -32,16 +32,10 @@ function bindHandoverFormEvents() {
         });
     }
 
-    const lockBtn = document.getElementById('lockAndSaveHandoverBtn');
-    if (lockBtn && lockBtn.dataset.bound !== '1') {
-        lockBtn.dataset.bound = '1';
-        lockBtn.addEventListener('click', lockAndUpsertHandover);
-    }
-
-    const unlockUpdateBtn = document.getElementById('unlockUpdateHandoverBtn');
-    if (unlockUpdateBtn && unlockUpdateBtn.dataset.bound !== '1') {
-        unlockUpdateBtn.dataset.bound = '1';
-        unlockUpdateBtn.addEventListener('click', unlockHandoverForUpdate);
+    const updateNowBtn = document.getElementById('updateToNowHandoverBtn');
+    if (updateNowBtn && updateNowBtn.dataset.bound !== '1') {
+        updateNowBtn.dataset.bound = '1';
+        updateNowBtn.addEventListener('click', updateHandoverToCurrentTime);
     }
 
     const confirmBtn = document.getElementById('confirmHandoverBtn');
@@ -961,19 +955,24 @@ function syncHandoverCardLockState() {
         ? window.isHandoverUnlockedForEdit
         : false;
 
-    const lockBtn = document.getElementById('lockAndSaveHandoverBtn');
-    const unlockBtn = document.getElementById('unlockUpdateHandoverBtn');
+    const updateNowBtn = document.getElementById('updateToNowHandoverBtn');
     const rehandoverBtn = document.getElementById('unlockRehandoverBtn');
     const confirmBtn = document.getElementById('confirmHandoverBtn');
     const shiftSel = document.getElementById('handoverShiftSelect');
     const remarkEl = document.getElementById('handoverRemark');
+    const hoInput = document.getElementById('handoverOpSearchInput');
+    const hoReset = document.getElementById('handoverResetOpBtn');
 
     const cardEditable = isLatestEditable && (unlockedFlag || activeRec?.check_status === '待核對');
 
     if (shiftSel) shiftSel.disabled = !isLatestEditable || isVoid;
+    if (hoInput) hoInput.disabled = !isLatestEditable || isVoid;
+    if (hoReset) hoReset.disabled = !isLatestEditable || isVoid;
     if (remarkEl) remarkEl.disabled = !isLatestEditable || isVoid;
-    if (lockBtn) lockBtn.classList.toggle('hidden', !isLatestEditable || isVoid);
-    if (unlockBtn) unlockBtn.classList.toggle('hidden', !isLatestEditable || isVoid);
+    if (updateNowBtn) {
+        updateNowBtn.classList.toggle('hidden', !isLatestEditable || isVoid);
+        updateNowBtn.disabled = !isLatestEditable || isVoid;
+    }
     if (rehandoverBtn) rehandoverBtn.classList.toggle('hidden', !isCompleted);
     if (confirmBtn) confirmBtn.disabled = !isLatestEditable || isVoid;
 
@@ -983,6 +982,100 @@ function syncHandoverCardLockState() {
 
     const currentShiftVal = shiftSel?.value || activeRec?.shift_type || '開門班';
     applyDefaultHandoverAndReceiverForShift(currentShiftVal);
+}
+
+async function updateHandoverToCurrentTime() {
+    const targetRec = getActiveDetailRecord() || getPendingHandover() || getLatestValidHandover();
+    const handoverId = String(targetRec?.id || '').trim();
+
+    if (!handoverId || !isViewingLatestValidRecord(targetRec) || targetRec.check_status === '已完成') {
+        await Swal.fire('無法更新', '僅最新一筆未完成且未作廢的交接紀錄可更新至目前時間', 'warning');
+        return;
+    }
+
+    const remarkVal = (document.getElementById('handoverRemark')?.value || '').trim();
+    if (typeof ensureRemarkWhenBalanceDiffers === 'function' && !ensureRemarkWhenBalanceDiffers(remarkVal)) {
+        return;
+    }
+
+    if (!verifiedHandoverUser?.empId) {
+        const fallbackEmp = String(
+            window.selectedHandoverOperator?.empId ||
+            targetRec.handover_emp_id ||
+            window.currentUser?.empId ||
+            ''
+        ).trim();
+        const fallbackName = String(
+            window.selectedHandoverOperator?.name ||
+            targetRec.handover_name ||
+            window.currentUser?.name ||
+            ''
+        ).trim();
+        if (fallbackEmp) {
+            verifiedHandoverUser = {
+                empId: fallbackEmp,
+                name: fallbackName,
+                password: ''
+            };
+        }
+    }
+
+    const form = validateHandoverForLock();
+    if (!form) return;
+
+    const station = String(getCurrentStationName() || targetRec.station || '').trim();
+    const shiftType = String(form.shiftType || targetRec.shift_type || '開門班').trim();
+    const cleanHandoverEmpId = String(form.handoverEmpId || '').trim();
+
+    if (!handoverId || !station || !shiftType || !cleanHandoverEmpId) {
+        await Swal.fire(
+            '缺少交接單編號或人員資訊',
+            `單號：${handoverId || '無'}／單位：${station || '無'}／班別：${shiftType || '無'}／交班員編：${cleanHandoverEmpId || '無'}`,
+            'error'
+        );
+        return;
+    }
+
+    Swal.fire({
+        title: '更新至目前時間中...',
+        text: '正在依目前台灣時間重新計算結存與寫入交接單，請稍候',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => Swal.showLoading()
+    });
+
+    try {
+        await recalculateHandoverInventory(true);
+
+        const snapshot = buildSnapshotPayload();
+        const receiverId = String(form.receiverEmpId || targetRec.receiver_emp_id || '').trim();
+
+        await API.post("upsertPendingHandover", {
+            id: handoverId,
+            station,
+            shift_type: shiftType,
+            handover_emp_id: cleanHandoverEmpId,
+            receiver_emp_id: receiverId,
+            remark: form.remark,
+            period_start: toTaipeiTimeStr(currentPeriodStartStr),
+            locked_end: toTaipeiTimeStr(currentLockedEndStr),
+            snapshot
+        });
+
+        activeViewingHandoverId = handoverId;
+        await window.fetchHandoverHistoryFromDB();
+
+        await Swal.fire({
+            icon: 'success',
+            title: '已更新至目前時間',
+            html: `統計結束時間：<strong>${API.escapeHtml(toTaipeiTimeStr(currentLockedEndStr))}</strong>`,
+            timer: 1500,
+            showConfirmButton: false
+        });
+    } catch (err) {
+        const errMsg = err?.message || '未知錯誤';
+        await Swal.fire('更新失敗', errMsg, 'error');
+    }
 }
 
 async function lockAndUpsertHandover() {
