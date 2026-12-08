@@ -1054,7 +1054,11 @@ async function updateHandoverToCurrentTime() {
         await recalculateHandoverInventory(true);
 
         const snapshot = buildSnapshotPayload();
-        const receiverId = String(form.receiverEmpId || targetRec.receiver_emp_id || '').trim();
+        // 僅在「手動選取接班人」或「原單據已有接班人」時才帶入 receiver_emp_id；預設登入者不帶入
+        const manualReceiverId = (verifiedReceiverUser && !verifiedReceiverUser.isDefaultFromLogin)
+            ? String(verifiedReceiverUser.empId || '').trim()
+            : '';
+        const receiverId = manualReceiverId || String(targetRec.receiver_emp_id || '').trim();
 
         await API.post("upsertPendingHandover", {
             id: handoverId,
@@ -1083,6 +1087,7 @@ async function updateHandoverToCurrentTime() {
         await Swal.fire('更新失敗', errMsg, 'error');
     }
 }
+
 
 async function lockAndUpsertHandover() {
     const targetRec = getActiveDetailRecord() || getPendingHandover() || getLatestValidHandover();
