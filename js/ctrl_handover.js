@@ -1374,6 +1374,8 @@ function getShiftBadgeStyleClass(shiftLabel) {
     return 'badge bg-secondary';
 }
 
+let lastVoidOperatorMap = {};
+
 function renderHandoverHistory() {
     const tbody = document.getElementById('handoverHistTableBody');
     if (!tbody) return;
@@ -1405,7 +1407,10 @@ function renderHandoverHistory() {
             ? toTaipeiTimeStr(item.updated_at || item.edited_at || item.completed_at)
             : lockedAt;
 
-        const updatedByText = item.updated_by_name
+        const cachedVoidOp = isVoid ? lastVoidOperatorMap[String(item.id)] : '';
+        const updatedByText = cachedVoidOp
+            || item.updated_by_name
+            || item.void_by_name
             || item.operator_name
             || (isCompleted ? item.receiver_name : item.handover_name)
             || '-';
