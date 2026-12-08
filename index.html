@@ -58,6 +58,7 @@
                     <a class="nav-link text-primary fw-bold hidden" id="navSapSummaryTab" data-tab="sap-summary" href="#">📦 藥庫SAP登帳匯總</a>
                     <hr class="my-2">
                     <a class="nav-link text-danger fw-bold" data-tab="ctrl-handover-history" href="#">🔄 管藥交接班作業</a>
+                    <a class="nav-link text-danger fw-bold" data-tab="ctrl-key-handover" href="#">🔑 管藥鑰匙交接</a>
                     <a class="nav-link text-danger" data-tab="ctrl-drug" href="#">💊 1-3級管藥/調劑</a>
                     <a class="nav-link text-danger" data-tab="ctrl-return" href="#">🔙 1-3級管藥/退藥</a>
                     <a class="nav-link text-danger" data-tab="ctrl-history" href="#">📊 1-3級管藥紀錄</a>
@@ -468,6 +469,44 @@
                     </div>
                 </div>
 
+                <!-- 管藥鑰匙交接 -->
+                <div id="content-ctrl-key-handover" class="hidden">
+                    <div class="card academic-card p-3 p-md-4 border-danger border-2">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <h4 class="text-danger fw-bold mb-0">🔑 管藥鑰匙交接</h4>
+                                <span class="badge bg-danger" id="keyHandoverStationBadge"></span>
+                            </div>
+                        </div>
+
+                        <div class="alert alert-info py-2 px-3 mb-3" id="keyHandoverStatusBanner">
+                            <div class="fw-bold" id="keyHandoverStatusText">載入中...</div>
+                            <div class="small text-muted mt-1" id="keyHandoverRuleHint">僅門診藥局與住院藥局執行每日鑰匙交接；完成保管鑰匙後將鎖定調劑與退藥作業，直到完成開門班作業才啟用。</div>
+                        </div>
+
+                        <div class="table-responsive">
+                            <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
+                                <thead class="table-danger">
+                                    <tr>
+                                        <th>日期</th>
+                                        <th>站別</th>
+                                        <th>開門班藥師</th>
+                                        <th>開門班時間</th>
+                                        <th>關門班藥師</th>
+                                        <th>關門班時間</th>
+                                        <th>保管鑰匙藥師</th>
+                                        <th>保管鑰匙時間</th>
+                                        <th>作業狀態</th>
+                                        <th>操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="keyHandoverTableBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                
+
                 <!-- 管藥調劑 -->
                 <div id="content-ctrl-drug" class="row g-3 hidden position-relative">
                     <div id="ctrlSystemLockOverlay1" class="lock-overlay position-absolute top-0 start-0 w-100 h-100 d-flex flex-column justify-content-center align-items-center hidden">
@@ -794,6 +833,7 @@
 <script src="js/ctrl_return.js"></script>
 <script src="js/ctrl_history.js"></script>
 <script src="js/ctrl_handover.js"></script>
+<script src="js/ctrl_key_handover.js"></script>
 <script src="js/unit_setup.js"></script>
 <script src="js/drug_master_setup.js"></script>
 <script src="js/ctrl_list_setup.js"></script>
