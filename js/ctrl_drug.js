@@ -13,6 +13,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 });
 
+// 進入或刷新 1-3級管藥/調劑 與 1-3級管藥/退藥 時同步鎖定遮罩
+window.syncCtrlWorkLockUI?.();
+
+// 送出調劑或退藥前攔截
+if (!(await window.ensureCtrlOperationUnlocked('1-3級管藥作業'))) {
+    return;
+}
+
 window.initCtrlDrugSection = function() {
     if (!window.currentUser?.station) return;
     document.getElementById('ctrlStationDisplay').innerText = `📍 目前工作站：${window.currentUser.station}`;
