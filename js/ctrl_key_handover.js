@@ -1,7 +1,6 @@
 // js/ctrl_key_handover.js
 window.keyHandoverOpdList = [];
 window.keyHandoverIpdList = [];
-window.selectedKeyIds = new Set();
 
 const KEY_TARGET_STATIONS = ['門診藥局', '住院藥局'];
 
@@ -41,28 +40,6 @@ function classifyShift(rawShift) {
     return '';
 }
 
-function getStorageKeyForStation(station) {
-    return `femh_key_handover_records_${station}`;
-}
-
-function loadStationKeyRecords(station) {
-    try {
-        const raw = localStorage.getItem(getStorageKeyForStation(station));
-        const arr = raw ? JSON.parse(raw) : [];
-        return Array.isArray(arr) ? arr : [];
-    } catch (_) {
-        return [];
-    }
-}
-
-function saveStationKeyRecords(station, arr) {
-    try {
-        localStorage.setItem(getStorageKeyForStation(station), JSON.stringify(arr || []));
-    } catch (_) {
-        // ignore storage quota errors
-    }
-}
-
 function getShiftPharmacist(rec) {
     if (!rec) return '';
     return (rec.receiver_name || rec.handover_name || rec.handover_emp_id || '').trim();
@@ -74,7 +51,7 @@ function getShiftTime(rec) {
 }
 
 async function fetchDbKeyHandovers(startDate, endDate) {
-    if (typeof API === 'undefined' || !API.get) return null;
+    if (typeof API === 'undefined' || !API.get) return [];
     try {
         const rows = await API.get("getKeyHandovers", {
             station: "門診藥局,住院藥局",
@@ -83,33 +60,33 @@ async function fetchDbKeyHandovers(startDate, endDate) {
         });
         return Array.isArray(rows) ? rows : [];
     } catch (_) {
-        return null;
+        return [];
     }
 }
 
-function buildStationKeyRowsFromHandovers(station, existingArr, handoverList, dbStationRows = null) {
+function buildStationKeyRowsFromHandovers(station, handoverList, dbStationRows = []) {
     const byDate = new Map();
-    (existingArr || []).forEach(item => {
-        if (item && item.date) byDate.set(item.date, { ...item });
-    });
 
+    // 先以資料庫（D1）紀錄為主
     (dbStationRows || []).forEach(dbRow => {
         if (!dbRow || !dbRow.date) return;
-        const prev = byDate.get(dbRow.date) || {};
+        const isCustodianDone = Boolean(Number(dbRow.custodian_done) === 1 || dbRow.custodian_done === true);
         byDate.set(dbRow.date, {
-            ...prev,
-            id: dbRow.id || prev.id || `KH_${station}_${dbRow.date}`,
+            id: dbRow.id || `KH_${station}_${dbRow.date}`,
             date: dbRow.date,
             station,
-            custodian_pharmacist: dbRow.custodian_pharmacist || prev.custodian_pharmacist || '',
-            custodian_emp_id: dbRow.custodian_emp_id || prev.custodian_emp_id || '',
-            custodian_time: dbRow.custodian_time ? normalizeTaipeiTime(dbRow.custodian_time) : (prev.custodian_time || ''),
-            custodian_done: Boolean(Number(dbRow.custodian_done) === 1 || dbRow.custodian_done === true || prev.custodian_done),
-            updated_at: dbRow.updated_at ? normalizeTaipeiTime(dbRow.updated_at) : (prev.updated_at || ''),
-            updated_by: dbRow.updated_by || prev.updated_by || ''
+            open_pharmacist: dbRow.open_pharmacist || '',
+            open_time: dbRow.open_time ? normalizeTaipeiTime(dbRow.open_time) : '',
+            close_pharmacist: dbRow.close_pharmacist || '',
+            close_time: dbRow.close_time ? normalizeTaipeiTime(dbRow.close_time) : '',
+            custodian_pharmacist: isCustodianDone ? (dbRow.custodian_pharmacist || '') : '',
+            custodian_emp_id: isCustodianDone ? (dbRow.custodian_emp_id || '') : '',
+            custodian_time: isCustodianDone && dbRow.custodian_time ? normalizeTaipeiTime(dbRow.custodian_time) : '',
+            custodian_done: isCustodianDone
         });
     });
 
+    // 再依每日有效（非作廢）交接紀錄同步開門班與關門班
     const openByDate = new Map();
     const closeByDate = new Map();
 
@@ -118,7 +95,8 @@ function buildStationKeyRowsFromHandovers(station, existingArr, handoverList, db
         if (!ho || ho.check_status === '已作廢') return;
         const kind = classifyShift(ho.shift_type);
         const effTime = getShiftTime(ho);
-        const dateKey = (effTime || getTaipeiDateStr()).substring(0, 10);
+        const dateKey = (effTime || '').substring(0, 10);
+        if (!dateKey) return;
 
         if (ho.check_status === '已完成') {
             if (kind === 'OPEN') {
@@ -138,8 +116,7 @@ function buildStationKeyRowsFromHandovers(station, existingArr, handoverList, db
     const allDates = new Set([
         ...byDate.keys(),
         ...openByDate.keys(),
-        ...closeByDate.keys(),
-        getTaipeiDateStr()
+        ...closeByDate.keys()
     ]);
 
     allDates.forEach(dateStr => {
@@ -197,14 +174,13 @@ window.syncKeyHandoverWithHandoverList = async function(stationOverride, handove
     const startDate = document.getElementById('keyHandoverStartDate')?.value || "";
     const endDate = document.getElementById('keyHandoverEndDate')?.value || "";
     const dbAll = await fetchDbKeyHandovers(startDate, endDate);
-    const dbOpd = dbAll ? dbAll.filter(r => r.station === '門診藥局') : null;
-    const dbIpd = dbAll ? dbAll.filter(r => r.station === '住院藥局') : null;
+    const dbOpd = dbAll.filter(r => r.station === '門診藥局');
+    const dbIpd = dbAll.filter(r => r.station === '住院藥局');
 
     if (KEY_TARGET_STATIONS.includes(sourceStation)) {
         const targetList = list || window.handoverList || [];
         const dbRows = sourceStation === '門診藥局' ? dbOpd : dbIpd;
-        const merged = buildStationKeyRowsFromHandovers(sourceStation, loadStationKeyRecords(sourceStation), targetList, dbRows);
-        saveStationKeyRecords(sourceStation, merged);
+        const merged = buildStationKeyRowsFromHandovers(sourceStation, targetList, dbRows);
         if (sourceStation === '門診藥局') window.keyHandoverOpdList = merged;
         if (sourceStation === '住院藥局') window.keyHandoverIpdList = merged;
         if (merged[0]) await persistShiftsToDB(sourceStation, merged[0]);
@@ -215,20 +191,15 @@ window.syncKeyHandoverWithHandoverList = async function(stationOverride, handove
                 API.get("getHandovers", { station: "住院藥局" }).catch(() => [])
             ]);
 
-            const opdMerged = buildStationKeyRowsFromHandovers('門診藥局', loadStationKeyRecords('門診藥局'), opdHandovers || [], dbOpd);
-            const ipdMerged = buildStationKeyRowsFromHandovers('住院藥局', loadStationKeyRecords('住院藥局'), ipdHandovers || [], dbIpd);
-
-            saveStationKeyRecords('門診藥局', opdMerged);
-            saveStationKeyRecords('住院藥局', ipdMerged);
-            window.keyHandoverOpdList = opdMerged;
-            window.keyHandoverIpdList = ipdMerged;
+            window.keyHandoverOpdList = buildStationKeyRowsFromHandovers('門診藥局', opdHandovers || [], dbOpd);
+            window.keyHandoverIpdList = buildStationKeyRowsFromHandovers('住院藥局', ipdHandovers || [], dbIpd);
         } catch (_) {
-            window.keyHandoverOpdList = buildStationKeyRowsFromHandovers('門診藥局', loadStationKeyRecords('門診藥局'), [], dbOpd);
-            window.keyHandoverIpdList = buildStationKeyRowsFromHandovers('住院藥局', loadStationKeyRecords('住院藥局'), [], dbIpd);
+            window.keyHandoverOpdList = buildStationKeyRowsFromHandovers('門診藥局', [], dbOpd);
+            window.keyHandoverIpdList = buildStationKeyRowsFromHandovers('住院藥局', [], dbIpd);
         }
     } else {
-        window.keyHandoverOpdList = buildStationKeyRowsFromHandovers('門診藥局', loadStationKeyRecords('門診藥局'), [], dbOpd);
-        window.keyHandoverIpdList = buildStationKeyRowsFromHandovers('住院藥局', loadStationKeyRecords('住院藥局'), [], dbIpd);
+        window.keyHandoverOpdList = buildStationKeyRowsFromHandovers('門診藥局', [], dbOpd);
+        window.keyHandoverIpdList = buildStationKeyRowsFromHandovers('住院藥局', [], dbIpd);
     }
 
     window.evaluateKeyLockForStation?.(currentStation);
@@ -242,7 +213,10 @@ window.evaluateKeyLockForStation = function(stationOverride) {
         return false;
     }
 
-    const list = loadStationKeyRecords(station);
+    const list = station === '門診藥局'
+        ? (window.keyHandoverOpdList || [])
+        : (window.keyHandoverIpdList || []);
+
     const latestCustody = list.find(r => r && r.custodian_done);
     if (!latestCustody) {
         window.keyCustodyLocked = false;
@@ -279,7 +253,9 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
         return;
     }
 
-    const list = loadStationKeyRecords(targetStation);
+    const list = targetStation === '門診藥局'
+        ? (window.keyHandoverOpdList || [])
+        : (window.keyHandoverIpdList || []);
     const idx = list.findIndex(r => String(r.id) === String(recordId));
     if (idx < 0) return;
 
@@ -318,22 +294,7 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
             });
         }
 
-        list[idx] = {
-            ...list[idx],
-            custodian_pharmacist: currentUser.name,
-            custodian_emp_id: currentUser.empId,
-            custodian_time: nowTp,
-            custodian_done: true,
-            updated_at: nowTp,
-            updated_by: currentUser.name
-        };
-
-        saveStationKeyRecords(targetStation, list);
-        if (targetStation === '門診藥局') window.keyHandoverOpdList = list;
-        if (targetStation === '住院藥局') window.keyHandoverIpdList = list;
-
-        window.selectedKeyIds.delete(`${targetStation}::${recordId}`);
-        renderKeyHandoverSections();
+        await window.syncKeyHandoverWithHandoverList(null, null);
         window.syncCtrlWorkLockUI?.();
 
         await Swal.fire({
@@ -348,113 +309,6 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
     }
 };
 
-async function handleBatchKeyCustody() {
-    if (!isEmergencyStation(getCurrentKeyStation())) {
-        await Swal.fire('權限不足', '僅急診藥局可執行批次交接鑰匙', 'warning');
-        return;
-    }
-
-    const currentUser = getLoggedInPharmacistForKey();
-    if (!currentUser) {
-        await Swal.fire('尚未登入', '找不到目前登入藥師資訊', 'warning');
-        return;
-    }
-
-    const selectedPairs = Array.from(window.selectedKeyIds || []);
-    if (!selectedPairs.length) {
-        await Swal.fire('尚未勾選', '請先勾選具備關門班時間且尚未保管鑰匙的項目', 'info');
-        return;
-    }
-
-    const eligibleTargets = [];
-    selectedPairs.forEach(key => {
-        const [st, recId] = key.split('::');
-        if (!KEY_TARGET_STATIONS.includes(st)) return;
-        const list = loadStationKeyRecords(st);
-        const rec = list.find(r => String(r.id) === String(recId));
-        if (rec && rec.close_time && !rec.custodian_done) {
-            eligibleTargets.push({ station: st, id: rec.id, date: rec.date });
-        }
-    });
-
-    if (!eligibleTargets.length) {
-        await Swal.fire('無可批次交接項目', '所勾選項目需具備「關門班時間」且尚未完成保管鑰匙', 'warning');
-        return;
-    }
-
-    const nowTp = getTaipeiNowStr();
-
-    Swal.fire({
-        title: `批次交接鑰匙中（共 ${eligibleTargets.length} 筆）...`,
-        allowOutsideClick: false,
-        allowEscapeKey: false,
-        didOpen: () => Swal.showLoading()
-    });
-
-    try {
-        for (const t of eligibleTargets) {
-            if (typeof API !== 'undefined' && API.post) {
-                await API.post("saveKeyCustody", {
-                    id: t.id,
-                    station: t.station,
-                    date: t.date,
-                    custodian_pharmacist: currentUser.name,
-                    custodian_emp_id: currentUser.empId,
-                    custodian_time: nowTp,
-                    updated_at: nowTp,
-                    updated_by: currentUser.name
-                });
-            }
-        }
-
-        KEY_TARGET_STATIONS.forEach(st => {
-            const list = loadStationKeyRecords(st);
-            let changed = false;
-            const nextList = list.map(r => {
-                const match = eligibleTargets.find(t => t.station === st && String(t.id) === String(r.id));
-                if (match) {
-                    changed = true;
-                    window.selectedKeyIds.delete(`${st}::${r.id}`);
-                    return {
-                        ...r,
-                        custodian_pharmacist: currentUser.name,
-                        custodian_emp_id: currentUser.empId,
-                        custodian_time: nowTp,
-                        custodian_done: true,
-                        updated_at: nowTp,
-                        updated_by: currentUser.name
-                    };
-                }
-                return r;
-            });
-            if (changed) {
-                saveStationKeyRecords(st, nextList);
-                if (st === '門診藥局') window.keyHandoverOpdList = nextList;
-                if (st === '住院藥局') window.keyHandoverIpdList = nextList;
-            }
-        });
-
-        renderKeyHandoverSections();
-        window.syncCtrlWorkLockUI?.();
-
-        await Swal.fire({
-            icon: 'success',
-            title: `已完成 ${eligibleTargets.length} 筆批次交接鑰匙`,
-            html: `保管藥師：<strong>${API.escapeHtml(currentUser.name)}</strong><br>時間：<strong>${API.escapeHtml(nowTp)}</strong>`,
-            timer: 1600,
-            showConfirmButton: false
-        });
-    } catch (err) {
-        await Swal.fire('批次寫入失敗', err.message || '無法完成批次交接鑰匙', 'error');
-    }
-}
-
-window.toggleKeyRowSelection = function(stationName, recordId, checked) {
-    const key = `${stationName}::${recordId}`;
-    if (checked) window.selectedKeyIds.add(key);
-    else window.selectedKeyIds.delete(key);
-};
-
 function buildStationRowsHtml(stationName, rows, startDate, endDate) {
     const filtered = (rows || []).filter(r => {
         if (!r || !r.date) return false;
@@ -464,7 +318,7 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
     });
 
     if (!filtered.length) {
-        return '<tr><td colspan="10" class="text-muted py-3">查無交接鑰匙紀錄</td></tr>';
+        return '<tr><td colspan="9" class="text-muted py-3">查無交接鑰匙紀錄</td></tr>';
     }
 
     return filtered.map((row) => {
@@ -482,14 +336,6 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
             statusBadge = '<span class="badge bg-success">已開門啟用</span>';
         }
 
-        const canTakeKey = Boolean(row.close_time) && !row.custodian_done;
-        const pairKey = `${stationName}::${row.id}`;
-        const isChecked = window.selectedKeyIds.has(pairKey);
-
-        const checkboxHtml = canTakeKey
-            ? `<input type="checkbox" class="form-check-input key-row-check" data-station="${API.escapeHtml(stationName)}" ${isChecked ? 'checked' : ''} onchange="toggleKeyRowSelection('${API.escapeHtml(stationName)}', '${API.escapeHtml(row.id)}', this.checked)">`
-            : `<input type="checkbox" class="form-check-input" disabled>`;
-
         let actionBtn = '';
         if (!row.custodian_done) {
             if (row.close_time) {
@@ -505,7 +351,6 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
 
         return `
             <tr>
-                <td>${checkboxHtml}</td>
                 <td class="font-monospace small">${API.escapeHtml(row.date)}</td>
                 <td>${API.escapeHtml(row.open_pharmacist || '-')}</td>
                 <td class="font-monospace small">${API.escapeHtml(row.open_time || '-')}</td>
@@ -555,29 +400,9 @@ function bindKeyHandoverFilterEvents() {
             const eEl = document.getElementById('keyHandoverEndDate');
             if (sEl) sEl.value = today;
             if (eEl) eEl.value = today;
-            renderKeyHandoverSections();
+            window.syncKeyHandoverWithHandoverList(null, null);
         });
     }
-
-    const batchBtn = document.getElementById('batchKeyCustodyBtn');
-    if (batchBtn && batchBtn.dataset.bound !== '1') {
-        batchBtn.dataset.bound = '1';
-        batchBtn.addEventListener('click', handleBatchKeyCustody);
-    }
-
-    document.querySelectorAll('.key-select-all').forEach(chk => {
-        if (chk.dataset.bound !== '1') {
-            chk.dataset.bound = '1';
-            chk.addEventListener('change', (e) => {
-                const st = e.currentTarget.dataset.station;
-                const checked = e.currentTarget.checked;
-                document.querySelectorAll(`.key-row-check[data-station="${st}"]:not(:disabled)`).forEach(rowChk => {
-                    rowChk.checked = checked;
-                    rowChk.dispatchEvent(new Event('change'));
-                });
-            });
-        }
-    });
 }
 
 window.initCtrlKeyHandoverSection = async function() {
