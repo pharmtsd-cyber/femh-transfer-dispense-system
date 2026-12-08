@@ -427,3 +427,57 @@ window.initCtrlKeyHandoverSection = function() {
     window.syncKeyHandoverWithHandoverList(station, window.handoverList || []);
     renderKeyHandoverTable();
 };
+
+window.switchTab = function(tabName) {
+    if (tabName === 'sap-summary' && !window.currentUser?.canManageSap) {
+        tabName = 'transfer';
+    }
+    if ((tabName === 'ctrl-list-setup' || tabName === 'unit-setup') && !window.currentUser?.isAdmin) {
+        tabName = 'transfer';
+    }
+
+    document.querySelectorAll('#mainTabs .nav-link').forEach(t => t.classList.remove('active'));
+    document.querySelector(`#mainTabs .nav-link[data-tab="${tabName}"]`)?.classList.add('active');
+
+    document.querySelectorAll('.content-area > div[id^="content-"]').forEach(div => div.classList.add('hidden'));
+    document.getElementById(`content-${tabName}`)?.classList.remove('hidden');
+
+    if (tabName === 'ctrl-drug' || tabName === 'ctrl-return') {
+        const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+        const isKeyLocked = typeof window.evaluateKeyLockForStation === 'function'
+            ? window.evaluateKeyLockForStation(station)
+            : false;
+        const isLocked = isKeyLocked || (window.ctrlSystemStatus !== 'OPEN');
+
+        ['1', '2'].forEach(n => {
+            const lock = document.getElementById(`ctrlSystemLockOverlay${n}`);
+            const msg = document.getElementById(`ctrlLockMessage${n}`);
+            if (lock) lock.classList.toggle('hidden', !isLocked);
+            if (msg) {
+                if (isKeyLocked) {
+                    msg.innerText = "🔒 已完成保管鑰匙交接：調劑作業已鎖定／退藥作業已鎖定，需完成開門班作業才可啟用。";
+                } else if (window.ctrlSystemStatus === 'LOCKED_POST') {
+                    msg.innerText = "⛔ 今日「關門班」已完成，需先執行「開門班」始可作業。";
+                } else {
+                    msg.innerText = "⚠️ 目前為關台狀態，請先執行「開門班」。";
+                }
+            }
+        });
+    }
+
+    if (tabName === 'ctrl-handover' || tabName === 'ctrl-handover-history') {
+        window.fetchHandoverHistoryFromDB?.();
+    }
+    if (tabName === 'ctrl-key-handover') {
+        window.initCtrlKeyHandoverSection?.();
+    }
+    if (tabName === 'ctrl-history') {
+        window.fetchCtrlHistoryFromDB?.();
+    }
+    if (tabName === 'sap-summary') {
+        window.initSapSummaryView?.();
+    }
+    if (tabName === 'export-summary') {
+        window.initExportSummaryView?.();
+    }
+};
