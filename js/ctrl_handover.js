@@ -1646,38 +1646,34 @@ function setHandoverOperatorDisplay(empId, name, isManual = false) {
         ? `${cleanName} (${cleanId})`
         : (cleanName || cleanId || '');
 
-    const candidateInputIds = [
-        'handoverEmpInput',
-        'handoverOperatorInput',
-        'handoverPharmacistInput',
-        'hoHandoverInput',
-        'hoHandoverSearchInput'
-    ];
-    for (const id of candidateInputIds) {
-        const el = document.getElementById(id);
-        if (el) el.value = displayText;
+    const inputEl = document.getElementById('handoverOpSearchInput');
+    if (inputEl) {
+        inputEl.value = displayText;
     }
 
-    const candidateHintIds = [
-        'handoverDefaultHint',
-        'handoverOperatorHint',
-        'handoverPresetHint',
-        'handoverVerifyStatus',
-        'hoHandoverHint'
-    ];
-    for (const id of candidateHintIds) {
-        const el = document.getElementById(id);
-        if (!el) continue;
+    const hintEl = document.getElementById('handoverOpDisplay');
+    if (hintEl) {
         if (!displayText) {
-            el.innerText = '尚未驗證';
-            el.classList.remove('text-success');
-            el.classList.add('text-danger');
+            hintEl.innerText = '尚未驗證';
+            hintEl.classList.remove('text-success');
+            hintEl.classList.add('text-danger');
         } else {
-            el.innerText = isManual
-                ? `已指定交班藥師：${displayText}`
-                : `已帶入預設交班藥師：${displayText}`;
-            el.classList.remove('text-danger');
-            el.classList.add('text-success');
+            hintEl.innerText = isManual
+                ? `已指定交班藥師：${displayText}（可修改或重置）`
+                : `預設交班藥師：${displayText}（可修改或重置）`;
+            hintEl.classList.remove('text-danger');
+            hintEl.classList.add('text-success');
+        }
+    }
+
+    const badgeEl = document.getElementById('handoverLockStateBadge');
+    if (badgeEl) {
+        if (displayText) {
+            badgeEl.innerText = '已帶入交班人';
+            badgeEl.className = 'badge bg-info text-dark';
+        } else {
+            badgeEl.innerText = '未鎖定';
+            badgeEl.className = 'badge bg-warning text-dark';
         }
     }
 
@@ -1693,30 +1689,31 @@ function setReceiverOperatorDisplay(empId, name, isManual = false) {
         ? `${cleanName} (${cleanId})`
         : (cleanName || cleanId || '');
 
-    const candidateInputIds = [
-        'receiverEmpInput',
-        'handoverReceiverInput',
-        'receiverPharmacistInput',
-        'hoReceiverInput',
-        'hoReceiverSearchInput'
-    ];
-    for (const id of candidateInputIds) {
-        const el = document.getElementById(id);
-        if (el) el.value = displayText;
+    const inputEl = document.getElementById('receiverOpSearchInput');
+    if (inputEl) {
+        inputEl.value = displayText;
     }
 
-    const candidateHintIds = [
-        'receiverSelectedText',
-        'handoverReceiverSelected',
-        'receiverStatusHint',
-        'hoReceiverHint'
-    ];
-    for (const id of candidateHintIds) {
-        const el = document.getElementById(id);
-        if (!el || !displayText) continue;
-        el.innerText = isManual
-            ? `已選接班藥師：${displayText}`
-            : `預設接班藥師：${displayText}`;
+    const hintEl = document.getElementById('receiverOpDisplay');
+    if (hintEl) {
+        if (!displayText) {
+            hintEl.innerText = '尚未選擇（必填，選取後需驗證密碼）';
+        } else {
+            hintEl.innerText = isManual
+                ? `已選接班藥師：${displayText}`
+                : `預設接班藥師：${displayText}（可修改或重置）`;
+        }
+    }
+
+    const badgeEl = document.getElementById('receiverLockStateBadge');
+    if (badgeEl) {
+        if (displayText) {
+            badgeEl.innerText = '已帶入接班人';
+            badgeEl.className = 'badge bg-info text-dark';
+        } else {
+            badgeEl.innerText = '尚未鎖定';
+            badgeEl.className = 'badge bg-secondary';
+        }
     }
 
     window.verifiedReceiverUser = cleanId || cleanName
@@ -1725,7 +1722,7 @@ function setReceiverOperatorDisplay(empId, name, isManual = false) {
 }
 
 function applyDefaultHandoverAndReceiverForShift(shiftType) {
-    const activeRec = getActiveDetailRecord();
+    const activeRec = typeof getActiveDetailRecord === 'function' ? getActiveDetailRecord() : null;
     const normalizedShift = normalizeShiftLabel(
         shiftType ||
         document.getElementById('handoverShiftSelect')?.value ||
@@ -1735,8 +1732,6 @@ function applyDefaultHandoverAndReceiverForShift(shiftType) {
 
     const { handoverOp, receiverOp } = resolveDefaultOperatorsForShift(normalizedShift);
 
-    // 優先使用目前檢視單據已存的交班人（例如開門班建單時已寫入的江宏彬）；
-    // 若無則套用依班別算出的預設交班人
     const recHandoverId = String(activeRec?.handover_emp_id || '').trim();
     const recHandoverName = String(activeRec?.handover_name || '').trim();
 
