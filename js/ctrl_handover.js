@@ -973,106 +973,32 @@ function buildSnapshotPayload() {
 
 function syncHandoverCardLockState() {
     const activeRec = getActiveDetailRecord();
-    const isLatestValid = isViewingLatestValidRecord(activeRec);
-    const readonlyNotice = document.getElementById('handoverReadonlyNotice');
+    const isLatestEditable = !activeRec || (isViewingLatestValidRecord(activeRec) && activeRec.check_status !== '已完成');
+    const isCompleted = Boolean(activeRec && activeRec.check_status === '已完成');
+    const isVoid = Boolean(activeRec && activeRec.check_status === '已作廢');
 
-    const shiftSel = document.getElementById('handoverShiftSelect');
-    const hoInput = document.getElementById('handoverOpSearchInput');
-    const hoReset = document.getElementById('handoverResetOpBtn');
-    const lockBtn = document.getElementById('lockAndSaveHandoverBtn');
-    const unlockUpdateBtn = document.getElementById('unlockUpdateHandoverBtn');
-    const hoBadge = document.getElementById('handoverLockStateBadge');
-
-    const recInput = document.getElementById('receiverOpSearchInput');
-    const recReset = document.getElementById('receiverResetOpBtn');
-    const remarkEl = document.getElementById('handoverRemark');
+    const lockBtn = document.getElementById('lockHandoverBtn');
+    const unlockBtn = document.getElementById('unlockHandoverBtn');
+    const rehandoverBtn = document.getElementById('unlockRehandoverBtn');
     const confirmBtn = document.getElementById('confirmHandoverBtn');
-    const unlockRehandoverBtn = document.getElementById('unlockRehandoverBtn');
-    const recBadge = document.getElementById('receiverLockStateBadge');
+    const shiftSel = document.getElementById('handoverShiftSelect');
+    const remarkEl = document.getElementById('handoverRemark');
 
-    // 非最新一筆未作廢紀錄：全部唯讀檢視
-    if (!activeRec || !isLatestValid) {
-        readonlyNotice?.classList.remove('hidden');
-        if (shiftSel) shiftSel.disabled = true;
-        if (hoInput) hoInput.disabled = true;
-        if (hoReset) hoReset.disabled = true;
-        lockBtn?.classList.add('hidden');
-        unlockUpdateBtn?.classList.add('hidden');
-        if (hoBadge) {
-            hoBadge.className = 'badge bg-secondary';
-            hoBadge.innerText = '唯讀檢視';
-        }
+    const cardEditable = isLatestEditable && !isUnlockedForEdit;
 
-        if (recInput) recInput.disabled = true;
-        if (recReset) recReset.disabled = true;
-        if (remarkEl) remarkEl.disabled = true;
-        confirmBtn?.classList.add('hidden');
-        unlockRehandoverBtn?.classList.add('hidden');
-        if (recBadge) {
-            recBadge.className = 'badge bg-secondary';
-            recBadge.innerText = activeRec?.check_status || '歷史紀錄';
-        }
-        return;
-    }
+    if (shiftSel) shiftSel.disabled = !isLatestEditable || isVoid;
+    if (remarkEl) remarkEl.disabled = !isLatestEditable || isVoid;
+    if (lockBtn) lockBtn.classList.toggle('hidden', !isLatestEditable || isVoid);
+    if (unlockBtn) unlockBtn.classList.toggle('hidden', !isLatestEditable || isVoid);
+    if (rehandoverBtn) rehandoverBtn.classList.toggle('hidden', !isCompleted);
+    if (confirmBtn) confirmBtn.disabled = !isLatestEditable || isVoid;
 
-    readonlyNotice?.classList.add('hidden');
-    const isCompletedLatest = activeRec.check_status === '已完成';
-    const pending = activeRec.check_status === '待核對' ? activeRec : null;
+    document.querySelectorAll('.actual-qty-input').forEach(inp => {
+        inp.disabled = !isLatestEditable || isVoid;
+    });
 
-    if (isCompletedLatest) {
-        if (shiftSel) shiftSel.disabled = true;
-        if (hoInput) hoInput.disabled = true;
-        if (hoReset) hoReset.disabled = true;
-        lockBtn?.classList.add('hidden');
-        unlockUpdateBtn?.classList.add('hidden');
-        if (hoBadge) {
-            hoBadge.className = 'badge bg-dark';
-            hoBadge.innerText = '已封存鎖定';
-        }
-
-        if (recInput) recInput.disabled = true;
-        if (recReset) recReset.disabled = true;
-        if (remarkEl) remarkEl.disabled = true;
-        confirmBtn?.classList.add('hidden');
-        unlockRehandoverBtn?.classList.remove('hidden');
-        if (recBadge) {
-            recBadge.className = 'badge bg-success';
-            recBadge.innerText = '已完成封存';
-        }
-        return;
-    }
-
-    if (pending) {
-        if (shiftSel) shiftSel.disabled = true;
-        if (hoInput) hoInput.disabled = true;
-        if (hoReset) hoReset.disabled = true;
-        lockBtn?.classList.add('hidden');
-        unlockUpdateBtn?.classList.remove('hidden');
-        if (hoBadge) {
-            hoBadge.className = 'badge bg-danger';
-            hoBadge.innerText = '已鎖定待接班';
-        }
-    } else {
-        if (shiftSel) shiftSel.disabled = false;
-        if (hoInput) hoInput.disabled = false;
-        if (hoReset) hoReset.disabled = false;
-        lockBtn?.classList.remove('hidden');
-        unlockUpdateBtn?.classList.add('hidden');
-        if (hoBadge) {
-            hoBadge.className = 'badge bg-warning text-dark';
-            hoBadge.innerText = '未鎖定';
-        }
-    }
-
-    if (recInput) recInput.disabled = false;
-    if (recReset) recReset.disabled = false;
-    if (remarkEl) remarkEl.disabled = false;
-    confirmBtn?.classList.remove('hidden');
-    unlockRehandoverBtn?.classList.add('hidden');
-    if (recBadge) {
-        recBadge.className = pending ? 'badge bg-primary' : 'badge bg-secondary';
-        recBadge.innerText = pending ? '待接班確認' : '尚未鎖定';
-    }
+    const currentShiftVal = shiftSel?.value || activeRec?.shift_type || '開門班';
+    applyDefaultHandoverAndReceiverForShift(currentShiftVal);
 }
 
 async function lockAndUpsertHandover() {
