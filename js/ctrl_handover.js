@@ -410,6 +410,7 @@ window.fetchHandoverHistoryFromDB = async function() {
         updateHandoverLockAndOptions();
         renderPendingHandoverBox();
         syncHandoverCardLockState();
+        window.syncKeyHandoverWithHandoverList?.(station, window.handoverList);
         await recalculateHandoverInventory(false);
         renderHandoverHistory();
     } catch (err) {
