@@ -13,7 +13,8 @@ let handoverOpActiveIdx = -1;
 let receiverOpActiveIdx = -1;
 
 document.addEventListener('DOMContentLoaded', () => {
-    bindHandoverFormEvents();
+    document.getElementById('lockAndSaveHandoverBtn')?.addEventListener('click', lockAndSaveHandover);
+    document.getElementById('unlockUpdateHandoverBtn')?.addEventListener('click', unlockUpdateHandover);
 });
 
 function bindHandoverFormEvents() {
@@ -1128,77 +1129,143 @@ async function unlockHandoverForUpdate() {
     }
 }
 
-async function confirmPendingHandover() {
-    const targetRec = getActiveDetailRecord() || getPendingHandover();
-    if (!targetRec || !isViewingLatestValidRecord(targetRec) || targetRec.check_status !== '待核對') {
-        Swal.fire('無法確認', '僅最新一筆待核對的交接單可執行接班確認', 'info');
+async function promptReceiverPasswordForConfirm(receiverEmpId, receiverName) {
+    const displayUser = receiverName && receiverEmpId
+        ? `${receiverName} (${receiverEmpId})`
+        : (receiverName || receiverEmpId);
+
+    const ask = await Swal.fire({
+        title: '接班確認密碼驗證',
+        html: `
+            <div class="text-start small">
+                <div class="mb-2">
+                    接班藥師：<strong class="text-primary">${API.escapeHtml(displayUser)}</strong>
+                </div>
+                <label for="swalConfirmReceiverPwd" class="form-label fw-bold mb-1">請輸入接班藥師密碼：</label>
+                <input type="password" id="swalConfirmReceiverPwd" class="form-control form-control-sm" placeholder="請輸入登入密碼" autocomplete="off">
+            </div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: '確認並封存',
+        cancelButtonText: '取消',
+        confirmButtonColor: '#198754',
+        didOpen: () => {
+            setTimeout(() => document.getElementById('swalConfirmReceiverPwd')?.focus(), 50);
+        },
+        preConfirm: () => {
+            const pwd = (document.getElementById('swalConfirmReceiverPwd')?.value || '').trim();
+            if (!pwd) {
+                Swal.showValidationMessage('請輸入接班藥師密碼');
+                return false;
+            }
+            return pwd;
+        }
+    });
+
+    return ask.isConfirmed ? ask.value : null;
+}
+
+async function handleConfirmHandoverClick() {
+    const activeRec = typeof getActiveDetailRecord === 'function' ? getActiveDetailRecord() : null;
+    if (!activeRec || !activeRec.id) {
+        await Swal.fire('無法封存', '找不到目前檢視的待核對交接單', 'warning');
+        return;
+    }
+    if (activeRec.check_status !== '待核對') {
+        await Swal.fire('無法封存', `目前交接單狀態為「${activeRec.check_status}」，僅待核對單據可執行接班確認`, 'warning');
         return;
     }
 
-    if (!verifiedHandoverUser?.empId && targetRec.handover_emp_id) {
-        verifiedHandoverUser = {
-            empId: targetRec.handover_emp_id,
-            name: targetRec.handover_name || '',
-            password: ''
-        };
+    const shiftType = document.getElementById('handoverShiftSelect')?.value || activeRec.shift_type || '開門班';
+    const remark = (document.getElementById('handoverRemark')?.value || '').trim();
+
+    // 1. 檢查實體點交與當班結存是否不同，不同時強制填寫備註
+    if (typeof validateRemarkForDiscrepancy === 'function' && !validateRemarkForDiscrepancy(remark)) {
+        return;
     }
 
-    const form = validateHandoverForConfirm();
-    if (!form) return;
+    // 2. 取得交班人與接班人
+    const handoverEmpId = String(
+        window.selectedHandoverOperator?.empId ||
+        activeRec.handover_emp_id ||
+        ''
+    ).trim();
 
-    const ask = await Swal.fire({
-        icon: 'question',
-        title: '確認鎖定並完成接班封存？',
-        html: `交班人：<strong>${API.escapeHtml(form.handoverEmpId)}</strong><br>接班人：<strong>${API.escapeHtml(verifiedReceiverUser.name)} (${API.escapeHtml(form.receiverEmpId)})</strong><br>確認後快照將正式封存，確定要執行嗎？`,
-        showCancelButton: true,
-        confirmButtonText: '確定封存確認',
-        cancelButtonText: '取消',
-        confirmButtonColor: '#198754'
-    });
-    if (!ask.isConfirmed) return;
+    let receiverEmpId = String(window.verifiedReceiverUser?.empId || '').trim();
+    let receiverName = String(window.verifiedReceiverUser?.name || '').trim();
+
+    if (!receiverEmpId) {
+        const rawInput = (document.getElementById('receiverOpSearchInput')?.value || '').trim();
+        if (rawInput) {
+            const m = rawInput.match(/\(([^)]+)\)$/);
+            const idCandidate = (m ? m[1] : rawInput).trim().toUpperCase();
+            const found = (window.realUserDB || []).find(
+                u => (u.user_id || '').trim().toUpperCase() === idCandidate ||
+                     (u.name || '').trim().toUpperCase() === rawInput.toUpperCase()
+            );
+            if (found) {
+                receiverEmpId = found.user_id;
+                receiverName = found.name;
+            }
+        }
+    }
+
+    if (!handoverEmpId) {
+        await Swal.fire('缺少交班人', '請先確認交班藥師', 'warning');
+        return;
+    }
+    if (!receiverEmpId) {
+        await Swal.fire('缺少接班人', '請先選擇接班藥師', 'warning');
+        return;
+    }
+
+    // 3. 若交班人與接班人為同一人，強制填寫備註
+    if (handoverEmpId.toUpperCase() === receiverEmpId.toUpperCase() && !remark) {
+        await Swal.fire('請填寫備註', '交班藥師與接班藥師為同一人時，必須填寫原因備註', 'warning');
+        document.getElementById('handoverRemark')?.focus();
+        return;
+    }
+
+    // 4. 按下按鈕後跳出密碼驗證視窗
+    const receiverPassword = await promptReceiverPasswordForConfirm(receiverEmpId, receiverName);
+    if (!receiverPassword) return;
 
     Swal.fire({
-        title: '接班確認與封存中...',
-        text: '正在鎖定最終快照並完成交接確認，請稍候',
+        title: '接班確認封存中...',
         allowOutsideClick: false,
         allowEscapeKey: false,
         didOpen: () => Swal.showLoading()
     });
 
     try {
-        await recalculateHandoverInventory(true);
-        const snapshot = buildSnapshotPayload();
+        const snapshot = typeof buildSnapshotPayload === 'function' ? buildSnapshotPayload() : [];
+        const periodStart = currentPeriodStartStr || activeRec.period_start || '';
+        const lockedEnd = currentLockedEndStr || activeRec.locked_end || nowTaipeiStr();
 
-        await API.post("confirmHandover", {
-            id: targetRec.id,
-            station: getCurrentStationName(),
-            shift_type: form.shiftType,
-            handover_emp_id: form.handoverEmpId,
-            receiver_emp_id: form.receiverEmpId,
-            receiver_password: form.receiverPassword,
-            remark: form.remark,
-            period_start: currentPeriodStartStr,
-            locked_end: currentLockedEndStr,
+        await API.post('confirmHandover', {
+            id: activeRec.id,
+            shift_type: shiftType,
+            handover_emp_id: handoverEmpId,
+            receiver_emp_id: receiverEmpId,
+            receiver_password: receiverPassword,
+            remark,
+            period_start: periodStart,
+            locked_end: lockedEnd,
             snapshot
         });
 
-        actualQtyDraftMap = {};
-        const remarkEl = document.getElementById('handoverRemark');
-        if (remarkEl) remarkEl.value = '';
-        initDefaultHandoverOperatorFromLogin();
-        initDefaultReceiverOperatorEmpty();
-
-        await window.fetchHandoverHistoryFromDB();
+        await window.fetchHandoverHistoryFromDB?.();
+        renderPendingHandoverBox?.();
+        syncHandoverCardLockState?.();
 
         await Swal.fire({
             icon: 'success',
-            title: '接班確認完成，快照已封存',
-            text: '交班作業已封存鎖定；若需重新交班可按「解鎖重新交班」。',
-            timer: 1800,
+            title: '已完成接班確認並封存',
+            timer: 1500,
             showConfirmButton: false
         });
     } catch (err) {
-        await Swal.fire('接班確認失敗', err.message, 'error');
+        await Swal.fire('接班確認失敗', err.message || '密碼驗證失敗或封存錯誤', 'error');
     }
 }
 
