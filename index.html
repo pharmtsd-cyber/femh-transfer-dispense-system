@@ -320,7 +320,6 @@
 
                         <div class="alert alert-warning py-2 px-3 mb-3" id="handoverCombinedStatusBox">
                             <div class="fw-bold" id="handoverStatusText">載入中...</div>
-                            <div class="small mt-1" id="handoverPeriodRangeText">統計區間（台灣時間）：尚未鎖定</div>
                             <div class="small mt-1" id="handoverPendingInfo">待接班確認單：無</div>
                             <div class="small fw-bold text-dark mt-1 hidden" id="handoverReadonlyNotice">🔒 目前檢視的不是最新一筆有效交接紀錄，僅供檢視快照與明細（不可修改）。</div>
                         </div>
@@ -330,7 +329,7 @@
                                 <div class="p-3 bg-light border border-danger rounded mb-3" id="handoverLockCard">
                                     <div class="d-flex justify-content-between align-items-center mb-2">
                                         <div class="fw-bold text-danger">📤 交班作業（交班必填）</div>
-                                        <span class="badge bg-warning text-dark" id="handoverLockStateBadge">未鎖定</span>
+                                        <span class="badge bg-info text-dark" id="handoverLockStateBadge">待核對</span>
                                     </div>
 
                                     <label class="form-label fw-bold small mb-1">選擇交班班別：</label>
@@ -350,13 +349,12 @@
                                     </div>
                                     <div class="small text-danger fw-bold mb-2" id="handoverOpDisplay">尚未驗證</div>
 
-                                    <div class="d-flex gap-2">
-                                        <button type="button" class="btn btn-danger btn-sm flex-fill fw-bold" id="lockAndSaveHandoverBtn">
-                                            🔒 鎖定交班
-                                        </button>
-                                        <button type="button" class="btn btn-outline-danger btn-sm flex-fill fw-bold hidden" id="unlockUpdateHandoverBtn">
-                                            🔓 解鎖更新
-                                        </button>
+                                    <button type="button" class="btn btn-danger btn-sm w-100 fw-bold mb-2" id="updateToNowHandoverBtn">
+                                        🔄 更新至目前時間
+                                    </button>
+
+                                    <div class="small text-dark bg-white border rounded p-2 font-monospace" id="handoverPeriodRangeText">
+                                        統計區間（台灣時間）：尚未更新
                                     </div>
                                 </div>
 
