@@ -388,6 +388,11 @@ async function handleLogin() {
 }
 
 window.switchTab = function(tabName) {
+    const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+
+    if (tabName === 'ctrl-key-handover' && station !== '急診藥局') {
+        tabName = 'transfer';
+    }
     if (tabName === 'sap-summary' && !window.currentUser?.canManageSap) {
         tabName = 'transfer';
     }
