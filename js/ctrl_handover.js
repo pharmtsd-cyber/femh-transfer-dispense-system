@@ -594,18 +594,16 @@ async function recalculateHandoverInventory(lockNow = false) {
     const lastCompleted = getLastCompletedHandover();
 
     const completedEndStart = lastCompleted
-        ? toTaipeiTimeStr(lastCompleted.locked_end || lastCompleted.completed_at || lastCompleted.created_at)
+        ? getRecordEffectiveTime(lastCompleted)
         : `${todayPrefix} 00:00:00`;
 
     let periodStart = '';
     let lockedEnd = '';
 
     if (lockNow && canEditLatest) {
-        // 只有在按下「鎖定交班」時，才更新統計起迄時間
         periodStart = completedEndStart;
         lockedEnd = nowTp;
     } else if (activeRec && activeRec.period_start && activeRec.locked_end) {
-        // 進入詳細頁或一般檢視：直接鎖定該單已記錄的起迄時間
         periodStart = toTaipeiTimeStr(activeRec.period_start);
         lockedEnd = toTaipeiTimeStr(activeRec.locked_end);
     } else {
