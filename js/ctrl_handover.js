@@ -1632,6 +1632,13 @@ function resolveDefaultOperatorsForShift(shiftType) {
     return { handoverOp, receiverOp };
 }
 
+
+function initDefaultHandoverOperatorFromLogin() {
+    const loginEmpId = String(window.currentUser?.empId || '').trim();
+    const loginName = String(window.currentUser?.name || '').trim();
+    setHandoverOperatorDisplay(loginEmpId, loginName, false);
+}
+
 function setHandoverOperatorDisplay(empId, name, isManual = false) {
     const cleanId = String(empId || '').trim();
     const cleanName = String(name || '').trim();
@@ -1639,22 +1646,39 @@ function setHandoverOperatorDisplay(empId, name, isManual = false) {
         ? `${cleanName} (${cleanId})`
         : (cleanName || cleanId || '');
 
-    const inputEl =
-        document.getElementById('handoverEmpInput') ||
-        document.getElementById('handoverOperatorInput') ||
-        document.getElementById('handoverPharmacistInput');
-    if (inputEl) {
-        inputEl.value = displayText;
+    const candidateInputIds = [
+        'handoverEmpInput',
+        'handoverOperatorInput',
+        'handoverPharmacistInput',
+        'hoHandoverInput',
+        'hoHandoverSearchInput'
+    ];
+    for (const id of candidateInputIds) {
+        const el = document.getElementById(id);
+        if (el) el.value = displayText;
     }
 
-    const hintEl =
-        document.getElementById('handoverDefaultHint') ||
-        document.getElementById('handoverOperatorHint') ||
-        document.getElementById('handoverPresetHint');
-    if (hintEl) {
-        hintEl.innerText = isManual
-            ? `已指定交班藥師：${displayText}（可修改或重置）`
-            : `預設交班藥師：${displayText}（可修改或重置）`;
+    const candidateHintIds = [
+        'handoverDefaultHint',
+        'handoverOperatorHint',
+        'handoverPresetHint',
+        'handoverVerifyStatus',
+        'hoHandoverHint'
+    ];
+    for (const id of candidateHintIds) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        if (!displayText) {
+            el.innerText = '尚未驗證';
+            el.classList.remove('text-success');
+            el.classList.add('text-danger');
+        } else {
+            el.innerText = isManual
+                ? `已指定交班藥師：${displayText}`
+                : `已帶入預設交班藥師：${displayText}`;
+            el.classList.remove('text-danger');
+            el.classList.add('text-success');
+        }
     }
 
     window.selectedHandoverOperator = cleanId || cleanName
@@ -1669,33 +1693,35 @@ function setReceiverOperatorDisplay(empId, name, isManual = false) {
         ? `${cleanName} (${cleanId})`
         : (cleanName || cleanId || '');
 
-    const inputEl =
-        document.getElementById('receiverEmpInput') ||
-        document.getElementById('handoverReceiverInput') ||
-        document.getElementById('receiverPharmacistInput');
-    if (inputEl) {
-        inputEl.value = displayText;
+    const candidateInputIds = [
+        'receiverEmpInput',
+        'handoverReceiverInput',
+        'receiverPharmacistInput',
+        'hoReceiverInput',
+        'hoReceiverSearchInput'
+    ];
+    for (const id of candidateInputIds) {
+        const el = document.getElementById(id);
+        if (el) el.value = displayText;
     }
 
-    const statusEl =
-        document.getElementById('receiverSelectedText') ||
-        document.getElementById('handoverReceiverSelected') ||
-        document.getElementById('receiverStatusHint');
-    if (statusEl && displayText) {
-        statusEl.innerText = isManual
+    const candidateHintIds = [
+        'receiverSelectedText',
+        'handoverReceiverSelected',
+        'receiverStatusHint',
+        'hoReceiverHint'
+    ];
+    for (const id of candidateHintIds) {
+        const el = document.getElementById(id);
+        if (!el || !displayText) continue;
+        el.innerText = isManual
             ? `已選接班藥師：${displayText}`
-            : `預設接班藥師：${displayText}（可修改或重置）`;
+            : `預設接班藥師：${displayText}`;
     }
 
     window.verifiedReceiverUser = cleanId || cleanName
         ? { empId: cleanId, name: cleanName, password: '', isDefaultFromLogin: !isManual }
         : null;
-}
-
-function initDefaultHandoverOperatorFromLogin() {
-    const loginEmpId = String(window.currentUser?.empId || '').trim();
-    const loginName = String(window.currentUser?.name || '').trim();
-    setHandoverOperatorDisplay(loginEmpId, loginName, false);
 }
 
 function applyDefaultHandoverAndReceiverForShift(shiftType) {
@@ -1709,17 +1735,24 @@ function applyDefaultHandoverAndReceiverForShift(shiftType) {
 
     const { handoverOp, receiverOp } = resolveDefaultOperatorsForShift(normalizedShift);
 
-    // 若既有單據已有交班人且非待核對新建，優先保留單據交班人；否則套用班別預設交班人
-    if (activeRec && activeRec.check_status !== '待核對' && (activeRec.handover_emp_id || activeRec.handover_name)) {
-        setHandoverOperatorDisplay(activeRec.handover_emp_id || '', activeRec.handover_name || '', false);
+    // 優先使用目前檢視單據已存的交班人（例如開門班建單時已寫入的江宏彬）；
+    // 若無則套用依班別算出的預設交班人
+    const recHandoverId = String(activeRec?.handover_emp_id || '').trim();
+    const recHandoverName = String(activeRec?.handover_name || '').trim();
+
+    if (recHandoverId || recHandoverName) {
+        setHandoverOperatorDisplay(recHandoverId, recHandoverName, false);
     } else if (handoverOp && (handoverOp.empId || handoverOp.name)) {
         setHandoverOperatorDisplay(handoverOp.empId, handoverOp.name, false);
     } else {
         initDefaultHandoverOperatorFromLogin();
     }
 
-    if (activeRec && activeRec.check_status !== '待核對' && (activeRec.receiver_emp_id || activeRec.receiver_name)) {
-        setReceiverOperatorDisplay(activeRec.receiver_emp_id || '', activeRec.receiver_name || '', false);
+    const recReceiverId = String(activeRec?.receiver_emp_id || '').trim();
+    const recReceiverName = String(activeRec?.receiver_name || '').trim();
+
+    if (recReceiverId || recReceiverName) {
+        setReceiverOperatorDisplay(recReceiverId, recReceiverName, false);
     } else if (receiverOp && (receiverOp.empId || receiverOp.name)) {
         setReceiverOperatorDisplay(receiverOp.empId, receiverOp.name, false);
     }
