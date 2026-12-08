@@ -308,22 +308,6 @@ function bindPharmacistSelector({
     }
 }
 
-function initDefaultHandoverOperatorFromLogin() {
-    const empId = (window.currentUser?.empId || '').trim();
-    const name = (window.currentUser?.name || '').trim();
-    const inputEl = document.getElementById('handoverOpSearchInput');
-    const displayEl = document.getElementById('handoverOpDisplay');
-
-    if (empId) {
-        verifiedHandoverUser = {
-            empId,
-            name,
-            password: ''
-        };
-        if (inputEl) inputEl.value = `${name} (${empId})`;
-        if (displayEl) displayEl.innerText = `預設登入者：${name} (${empId})（可修改或重置）`;
-    }
-}
 
 function initDefaultReceiverOperatorEmpty() {
     verifiedReceiverUser = null;
@@ -1718,14 +1702,95 @@ function resolveDefaultOperatorsForShift(shiftType) {
     return { handoverOp, receiverOp };
 }
 
-function applyDefaultHandoverAndReceiverForShift(shiftType) {
-    const { handoverOp, receiverOp } = resolveDefaultOperatorsForShift(shiftType);
+function setHandoverOperatorDisplay(empId, name, isManual = false) {
+    const cleanId = String(empId || '').trim();
+    const cleanName = String(name || '').trim();
+    const displayText = cleanName && cleanId
+        ? `${cleanName} (${cleanId})`
+        : (cleanName || cleanId || '');
 
-    if (typeof setHandoverOperatorDisplay === 'function') {
-        setHandoverOperatorDisplay(handoverOp.empId, handoverOp.name, false);
+    const inputEl =
+        document.getElementById('handoverEmpInput') ||
+        document.getElementById('handoverOperatorInput') ||
+        document.getElementById('handoverPharmacistInput');
+    if (inputEl) {
+        inputEl.value = displayText;
     }
 
-    if (typeof setReceiverOperatorDisplay === 'function') {
+    const hintEl =
+        document.getElementById('handoverDefaultHint') ||
+        document.getElementById('handoverOperatorHint') ||
+        document.getElementById('handoverPresetHint');
+    if (hintEl) {
+        hintEl.innerText = isManual
+            ? `已指定交班藥師：${displayText}（可修改或重置）`
+            : `預設交班藥師：${displayText}（可修改或重置）`;
+    }
+
+    window.selectedHandoverOperator = cleanId || cleanName
+        ? { empId: cleanId, name: cleanName, isManual }
+        : null;
+}
+
+function setReceiverOperatorDisplay(empId, name, isManual = false) {
+    const cleanId = String(empId || '').trim();
+    const cleanName = String(name || '').trim();
+    const displayText = cleanName && cleanId
+        ? `${cleanName} (${cleanId})`
+        : (cleanName || cleanId || '');
+
+    const inputEl =
+        document.getElementById('receiverEmpInput') ||
+        document.getElementById('handoverReceiverInput') ||
+        document.getElementById('receiverPharmacistInput');
+    if (inputEl) {
+        inputEl.value = displayText;
+    }
+
+    const statusEl =
+        document.getElementById('receiverSelectedText') ||
+        document.getElementById('handoverReceiverSelected') ||
+        document.getElementById('receiverStatusHint');
+    if (statusEl && displayText) {
+        statusEl.innerText = isManual
+            ? `已選接班藥師：${displayText}`
+            : `預設接班藥師：${displayText}（可修改或重置）`;
+    }
+
+    window.verifiedReceiverUser = cleanId || cleanName
+        ? { empId: cleanId, name: cleanName, password: '', isDefaultFromLogin: !isManual }
+        : null;
+}
+
+function initDefaultHandoverOperatorFromLogin() {
+    const loginEmpId = String(window.currentUser?.empId || '').trim();
+    const loginName = String(window.currentUser?.name || '').trim();
+    setHandoverOperatorDisplay(loginEmpId, loginName, false);
+}
+
+function applyDefaultHandoverAndReceiverForShift(shiftType) {
+    const activeRec = getActiveDetailRecord();
+    const normalizedShift = normalizeShiftLabel(
+        shiftType ||
+        document.getElementById('handoverShiftSelect')?.value ||
+        activeRec?.shift_type ||
+        ''
+    );
+
+    const { handoverOp, receiverOp } = resolveDefaultOperatorsForShift(normalizedShift);
+
+    // 若既有單據已有交班人且非待核對新建，優先保留單據交班人；否則套用班別預設交班人
+    if (activeRec && activeRec.check_status !== '待核對' && (activeRec.handover_emp_id || activeRec.handover_name)) {
+        setHandoverOperatorDisplay(activeRec.handover_emp_id || '', activeRec.handover_name || '', false);
+    } else if (handoverOp && (handoverOp.empId || handoverOp.name)) {
+        setHandoverOperatorDisplay(handoverOp.empId, handoverOp.name, false);
+    } else {
+        initDefaultHandoverOperatorFromLogin();
+    }
+
+    if (activeRec && activeRec.check_status !== '待核對' && (activeRec.receiver_emp_id || activeRec.receiver_name)) {
+        setReceiverOperatorDisplay(activeRec.receiver_emp_id || '', activeRec.receiver_name || '', false);
+    } else if (receiverOp && (receiverOp.empId || receiverOp.name)) {
         setReceiverOperatorDisplay(receiverOp.empId, receiverOp.name, false);
     }
 }
