@@ -986,9 +986,11 @@ function buildSnapshotPayload() {
 
 function syncHandoverCardLockState() {
     const activeRec = getActiveDetailRecord();
-    const isLatestEditable = !activeRec || (isViewingLatestValidRecord(activeRec) && activeRec.check_status !== '已完成');
+    const isLatestValid = Boolean(activeRec && isViewingLatestValidRecord(activeRec));
+    const isLatestEditable = !activeRec || (isLatestValid && activeRec.check_status !== '已完成');
     const isCompleted = Boolean(activeRec && activeRec.check_status === '已完成');
     const isVoid = Boolean(activeRec && activeRec.check_status === '已作廢');
+    const canRehandover = isLatestValid && isCompleted;
 
     const unlockedFlag = typeof window.isHandoverUnlockedForEdit === 'boolean'
         ? window.isHandoverUnlockedForEdit
@@ -1012,7 +1014,7 @@ function syncHandoverCardLockState() {
         updateNowBtn.classList.toggle('hidden', !isLatestEditable || isVoid);
         updateNowBtn.disabled = !isLatestEditable || isVoid;
     }
-    if (rehandoverBtn) rehandoverBtn.classList.toggle('hidden', !isCompleted);
+    if (rehandoverBtn) rehandoverBtn.classList.toggle('hidden', !canRehandover);
     if (confirmBtn) confirmBtn.disabled = !isLatestEditable || isVoid;
 
     document.querySelectorAll('.actual-qty-input').forEach(inp => {
@@ -1258,8 +1260,12 @@ async function handleConfirmHandoverClick() {
 }
 
 async function unlockToRehandover() {
+    const activeRec = getActiveDetailRecord();
     const latestValid = getLatestValidHandover();
-    if (!latestValid || latestValid.check_status !== '已完成') return;
+    if (!activeRec || !latestValid || !isViewingLatestValidRecord(activeRec) || activeRec.check_status !== '已完成') {
+        await Swal.fire('無法作廢', '僅最新一筆未作廢且已完成的交接紀錄可使用「作廢重新交班」', 'warning');
+        return;
+    }
 
     const auth = await promptVoidHandoverWithPharmacist(
         '接班確認誤按或需重新交班',
