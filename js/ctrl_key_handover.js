@@ -1,6 +1,7 @@
 // js/ctrl_key_handover.js
 window.keyHandoverOpdList = [];
 window.keyHandoverIpdList = [];
+window.selectedKeyIds = new Set();
 
 const KEY_TARGET_STATIONS = ['門診藥局', '住院藥局'];
 
@@ -72,107 +73,119 @@ function getShiftTime(rec) {
     return normalizeTaipeiTime(rec.completed_at || rec.locked_end || rec.updated_at || rec.created_at || '');
 }
 
-/**
- * 依每日有效（非作廢）交接紀錄同步門診藥局／住院藥局鑰匙交接資料
- * 每日最多一次開門班與一次關門班；若作廢則對應欄位清空或退回同日有效紀錄
- */
-window.syncKeyHandoverWithHandoverList = function(stationOverride, handoverListOverride) {
-    const sourceStation = (stationOverride || getCurrentKeyStation() || '').trim();
-    const list = Array.isArray(handoverListOverride) ? handoverListOverride : (window.handoverList || []);
-
-    const stationsToSync = KEY_TARGET_STATIONS.includes(sourceStation)
-        ? [sourceStation]
-        : KEY_TARGET_STATIONS;
-
-    stationsToSync.forEach(targetStation => {
-        const existingArr = loadStationKeyRecords(targetStation);
-        const byDate = new Map();
-        existingArr.forEach(item => {
-            if (item && item.date) byDate.set(item.date, { ...item });
-        });
-
-        // 僅針對屬於 targetStation 的紀錄（若來源為 targetStation 則直接套用該清單）
-        const stationHandovers = list.filter(ho => {
-            const st = (ho.station || sourceStation || '').trim();
-            return st === targetStation;
-        });
-
-        // 依日期彙整每日最新的有效「開門班」與「關門班」（排除已作廢）
-        const openByDate = new Map();
-        const closeByDate = new Map();
-
-        const sortedAsc = [...stationHandovers].sort((a, b) => getShiftTime(a).localeCompare(getShiftTime(b)));
-        sortedAsc.forEach(ho => {
-            if (ho.check_status === '已作廢') return;
-            const kind = classifyShift(ho.shift_type);
-            const effTime = getShiftTime(ho);
-            const dateKey = (effTime || getTaipeiDateStr()).substring(0, 10);
-
-            if (ho.check_status === '已完成') {
-                if (kind === 'OPEN') {
-                    openByDate.set(dateKey, {
-                        pharmacist: getShiftPharmacist(ho),
-                        time: effTime
-                    });
-                } else if (kind === 'CLOSE') {
-                    closeByDate.set(dateKey, {
-                        pharmacist: getShiftPharmacist(ho),
-                        time: effTime
-                    });
-                }
-            }
-        });
-
-        const allDates = new Set([
-            ...byDate.keys(),
-            ...openByDate.keys(),
-            ...closeByDate.keys(),
-            getTaipeiDateStr()
-        ]);
-
-        allDates.forEach(dateStr => {
-            const prev = byDate.get(dateStr) || {
-                id: `KH_${targetStation}_${dateStr}`,
-                date: dateStr,
-                station: targetStation,
-                open_pharmacist: '',
-                open_time: '',
-                close_pharmacist: '',
-                close_time: '',
-                custodian_pharmacist: '',
-                custodian_emp_id: '',
-                custodian_time: '',
-                custodian_done: false
-            };
-
-            const openRec = openByDate.get(dateStr);
-            const closeRec = closeByDate.get(dateStr);
-
-            prev.open_pharmacist = openRec ? openRec.pharmacist : '';
-            prev.open_time = openRec ? openRec.time : '';
-            prev.close_pharmacist = closeRec ? closeRec.pharmacist : '';
-            prev.close_time = closeRec ? closeRec.time : '';
-
-            byDate.set(dateStr, prev);
-        });
-
-        const merged = Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
-        saveStationKeyRecords(targetStation, merged);
-
-        if (targetStation === '門診藥局') window.keyHandoverOpdList = merged;
-        if (targetStation === '住院藥局') window.keyHandoverIpdList = merged;
+function buildStationKeyRowsFromHandovers(station, existingArr, handoverList) {
+    const byDate = new Map();
+    (existingArr || []).forEach(item => {
+        if (item && item.date) byDate.set(item.date, { ...item });
     });
 
-    window.keyHandoverOpdList = loadStationKeyRecords('門診藥局');
-    window.keyHandoverIpdList = loadStationKeyRecords('住院藥局');
+    const openByDate = new Map();
+    const closeByDate = new Map();
 
-    const activeStation = getCurrentKeyStation();
-    window.evaluateKeyLockForStation?.(activeStation);
+    const sortedAsc = [...(handoverList || [])].sort((a, b) => getShiftTime(a).localeCompare(getShiftTime(b)));
+    sortedAsc.forEach(ho => {
+        if (!ho || ho.check_status === '已作廢') return;
+        const kind = classifyShift(ho.shift_type);
+        const effTime = getShiftTime(ho);
+        const dateKey = (effTime || getTaipeiDateStr()).substring(0, 10);
+
+        // 每日最多一次開門班與一次關門班（取最新一筆有效已完成紀錄）
+        if (ho.check_status === '已完成') {
+            if (kind === 'OPEN') {
+                openByDate.set(dateKey, {
+                    pharmacist: getShiftPharmacist(ho),
+                    time: effTime
+                });
+            } else if (kind === 'CLOSE') {
+                closeByDate.set(dateKey, {
+                    pharmacist: getShiftPharmacist(ho),
+                    time: effTime
+                });
+            }
+        }
+    });
+
+    const allDates = new Set([
+        ...byDate.keys(),
+        ...openByDate.keys(),
+        ...closeByDate.keys(),
+        getTaipeiDateStr()
+    ]);
+
+    allDates.forEach(dateStr => {
+        const prev = byDate.get(dateStr) || {
+            id: `KH_${station}_${dateStr}`,
+            date: dateStr,
+            station,
+            open_pharmacist: '',
+            open_time: '',
+            close_pharmacist: '',
+            close_time: '',
+            custodian_pharmacist: '',
+            custodian_emp_id: '',
+            custodian_time: '',
+            custodian_done: false
+        };
+
+        const openRec = openByDate.get(dateStr);
+        const closeRec = closeByDate.get(dateStr);
+
+        prev.open_pharmacist = openRec ? openRec.pharmacist : '';
+        prev.open_time = openRec ? openRec.time : '';
+        prev.close_pharmacist = closeRec ? closeRec.pharmacist : '';
+        prev.close_time = closeRec ? closeRec.time : '';
+
+        byDate.set(dateStr, prev);
+    });
+
+    return Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/**
+ * 同步門診藥局／住院藥局鑰匙交接資料（支援傳入單站或急診一次抓取門診＋住院）
+ */
+window.syncKeyHandoverWithHandoverList = async function(stationOverride, handoverListOverride) {
+    const currentStation = getCurrentKeyStation();
+    const sourceStation = (stationOverride || currentStation || '').trim();
+    const list = Array.isArray(handoverListOverride) ? handoverListOverride : null;
+
+    if (KEY_TARGET_STATIONS.includes(sourceStation)) {
+        const targetList = list || window.handoverList || [];
+        const existing = loadStationKeyRecords(sourceStation);
+        const merged = buildStationKeyRowsFromHandovers(sourceStation, existing, targetList);
+        saveStationKeyRecords(sourceStation, merged);
+        if (sourceStation === '門診藥局') window.keyHandoverOpdList = merged;
+        if (sourceStation === '住院藥局') window.keyHandoverIpdList = merged;
+    } else if (isEmergencyStation(currentStation) && typeof API !== 'undefined') {
+        try {
+            const [opdHandovers, ipdHandovers] = await Promise.all([
+                API.get("getHandovers", { station: "門診藥局" }).catch(() => []),
+                API.get("getHandovers", { station: "住院藥局" }).catch(() => [])
+            ]);
+
+            const opdMerged = buildStationKeyRowsFromHandovers('門診藥局', loadStationKeyRecords('門診藥局'), opdHandovers || []);
+            const ipdMerged = buildStationKeyRowsFromHandovers('住院藥局', loadStationKeyRecords('住院藥局'), ipdHandovers || []);
+
+            saveStationKeyRecords('門診藥局', opdMerged);
+            saveStationKeyRecords('住院藥局', ipdMerged);
+            window.keyHandoverOpdList = opdMerged;
+            window.keyHandoverIpdList = ipdMerged;
+        } catch (_) {
+            window.keyHandoverOpdList = loadStationKeyRecords('門診藥局');
+            window.keyHandoverIpdList = loadStationKeyRecords('住院藥局');
+        }
+    } else {
+        window.keyHandoverOpdList = loadStationKeyRecords('門診藥局');
+        window.keyHandoverIpdList = loadStationKeyRecords('住院藥局');
+    }
+
+    window.evaluateKeyLockForStation?.(currentStation);
     renderKeyHandoverSections();
 };
 
 /**
- * 判斷指定站別（門診藥局／住院藥局）是否因已完成保管鑰匙且尚未完成開門班而鎖定調劑／退藥
+ * 僅門診藥局與住院藥局會在完成保管鑰匙且尚未完成後續開門班時鎖定調劑／退藥
+ * 急診藥局與調配藥局不鎖定
  */
 window.evaluateKeyLockForStation = function(stationOverride) {
     const station = (stationOverride || getCurrentKeyStation() || '').trim();
@@ -313,6 +326,12 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
     const idx = list.findIndex(r => String(r.id) === String(recordId));
     if (idx < 0) return;
 
+    const row = list[idx];
+    if (!isUpdate && !row.close_time) {
+        await Swal.fire('尚未有關門班時間', '必須先完成關門班並產生關門班時間，才可點選交接鑰匙', 'warning');
+        return;
+    }
+
     const isLatest = idx === 0;
     if (isUpdate && !isLatest) {
         await Swal.fire('無法更新', '僅最新一筆資料可更新保管藥師與時間', 'warning');
@@ -339,6 +358,7 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
     if (targetStation === '門診藥局') window.keyHandoverOpdList = list;
     if (targetStation === '住院藥局') window.keyHandoverIpdList = list;
 
+    window.selectedKeyIds.delete(`${targetStation}::${recordId}`);
     renderKeyHandoverSections();
     window.syncCtrlWorkLockUI?.();
 
@@ -351,6 +371,83 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
     });
 };
 
+async function handleBatchKeyCustody() {
+    if (!isEmergencyStation(getCurrentKeyStation())) {
+        await Swal.fire('權限不足', '僅急診藥局可執行批次交接鑰匙', 'warning');
+        return;
+    }
+
+    const selectedPairs = Array.from(window.selectedKeyIds || []);
+    if (!selectedPairs.length) {
+        await Swal.fire('尚未勾選', '請先勾選具備關門班時間且尚未保管鑰匙的項目', 'info');
+        return;
+    }
+
+    const eligibleTargets = [];
+    selectedPairs.forEach(key => {
+        const [st, recId] = key.split('::');
+        if (!KEY_TARGET_STATIONS.includes(st)) return;
+        const list = loadStationKeyRecords(st);
+        const rec = list.find(r => String(r.id) === String(recId));
+        if (rec && rec.close_time && !rec.custodian_done) {
+            eligibleTargets.push({ station: st, id: rec.id, date: rec.date });
+        }
+    });
+
+    if (!eligibleTargets.length) {
+        await Swal.fire('無可批次交接項目', '所勾選項目需具備「關門班時間」且尚未完成保管鑰匙', 'warning');
+        return;
+    }
+
+    const verified = await promptKeyCustodianPharmacist(`批次交接鑰匙（共 ${eligibleTargets.length} 筆）`);
+    if (!verified) return;
+
+    const nowTp = getTaipeiNowStr();
+    KEY_TARGET_STATIONS.forEach(st => {
+        const list = loadStationKeyRecords(st);
+        let changed = false;
+        const nextList = list.map(r => {
+            const match = eligibleTargets.find(t => t.station === st && String(t.id) === String(r.id));
+            if (match) {
+                changed = true;
+                window.selectedKeyIds.delete(`${st}::${r.id}`);
+                return {
+                    ...r,
+                    custodian_pharmacist: verified.name,
+                    custodian_emp_id: verified.empId,
+                    custodian_time: nowTp,
+                    custodian_done: true,
+                    updated_at: nowTp,
+                    updated_by: verified.name
+                };
+            }
+            return r;
+        });
+        if (changed) {
+            saveStationKeyRecords(st, nextList);
+            if (st === '門診藥局') window.keyHandoverOpdList = nextList;
+            if (st === '住院藥局') window.keyHandoverIpdList = nextList;
+        }
+    });
+
+    renderKeyHandoverSections();
+    window.syncCtrlWorkLockUI?.();
+
+    await Swal.fire({
+        icon: 'success',
+        title: `已完成 ${eligibleTargets.length} 筆批次交接鑰匙`,
+        html: `保管藥師：<strong>${API.escapeHtml(verified.name)}</strong><br>時間：<strong>${API.escapeHtml(nowTp)}</strong>`,
+        timer: 1600,
+        showConfirmButton: false
+    });
+}
+
+window.toggleKeyRowSelection = function(stationName, recordId, checked) {
+    const key = `${stationName}::${recordId}`;
+    if (checked) window.selectedKeyIds.add(key);
+    else window.selectedKeyIds.delete(key);
+};
+
 function buildStationRowsHtml(stationName, rows, startDate, endDate) {
     const filtered = (rows || []).filter(r => {
         if (!r || !r.date) return false;
@@ -360,7 +457,7 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
     });
 
     if (!filtered.length) {
-        return '<tr><td colspan="9" class="text-muted py-3">查無交接鑰匙紀錄</td></tr>';
+        return '<tr><td colspan="10" class="text-muted py-3">查無交接鑰匙紀錄</td></tr>';
     }
 
     return filtered.map((row) => {
@@ -378,9 +475,21 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
             statusBadge = '<span class="badge bg-success">已開門啟用</span>';
         }
 
+        const canTakeKey = Boolean(row.close_time) && !row.custodian_done;
+        const pairKey = `${stationName}::${row.id}`;
+        const isChecked = window.selectedKeyIds.has(pairKey);
+
+        const checkboxHtml = canTakeKey
+            ? `<input type="checkbox" class="form-check-input key-row-check" data-station="${API.escapeHtml(stationName)}" ${isChecked ? 'checked' : ''} onchange="toggleKeyRowSelection('${API.escapeHtml(stationName)}', '${API.escapeHtml(row.id)}', this.checked)">`
+            : `<input type="checkbox" class="form-check-input" disabled>`;
+
         let actionBtn = '';
         if (!row.custodian_done) {
-            actionBtn = `<button type="button" class="btn btn-sm btn-danger fw-bold" onclick="handleKeyCustodyAction('${API.escapeHtml(stationName)}', '${API.escapeHtml(row.id)}', false)">交接鑰匙</button>`;
+            if (row.close_time) {
+                actionBtn = `<button type="button" class="btn btn-sm btn-danger fw-bold" onclick="handleKeyCustodyAction('${API.escapeHtml(stationName)}', '${API.escapeHtml(row.id)}', false)">交接鑰匙</button>`;
+            } else {
+                actionBtn = `<button type="button" class="btn btn-sm btn-secondary fw-bold" disabled title="需先有關門班時間">待關門班</button>`;
+            }
         } else if (isLatestOverall) {
             actionBtn = `<button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="handleKeyCustodyAction('${API.escapeHtml(stationName)}', '${API.escapeHtml(row.id)}', true)">更新保管藥師與時間</button>`;
         } else {
@@ -389,6 +498,7 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
 
         return `
             <tr>
+                <td>${checkboxHtml}</td>
                 <td class="font-monospace small">${API.escapeHtml(row.date)}</td>
                 <td>${API.escapeHtml(row.open_pharmacist || '-')}</td>
                 <td class="font-monospace small">${API.escapeHtml(row.open_time || '-')}</td>
@@ -426,7 +536,7 @@ function bindKeyHandoverFilterEvents() {
     const searchBtn = document.getElementById('searchKeyHandoverBtn');
     if (searchBtn && searchBtn.dataset.bound !== '1') {
         searchBtn.dataset.bound = '1';
-        searchBtn.addEventListener('click', renderKeyHandoverSections);
+        searchBtn.addEventListener('click', () => window.syncKeyHandoverWithHandoverList(null, null));
     }
 
     const todayBtn = document.getElementById('resetKeyHandoverTodayBtn');
@@ -441,9 +551,29 @@ function bindKeyHandoverFilterEvents() {
             renderKeyHandoverSections();
         });
     }
+
+    const batchBtn = document.getElementById('batchKeyCustodyBtn');
+    if (batchBtn && batchBtn.dataset.bound !== '1') {
+        batchBtn.dataset.bound = '1';
+        batchBtn.addEventListener('click', handleBatchKeyCustody);
+    }
+
+    document.querySelectorAll('.key-select-all').forEach(chk => {
+        if (chk.dataset.bound !== '1') {
+            chk.dataset.bound = '1';
+            chk.addEventListener('change', (e) => {
+                const st = e.currentTarget.dataset.station;
+                const checked = e.currentTarget.checked;
+                document.querySelectorAll(`.key-row-check[data-station="${st}"]:not(:disabled)`).forEach(rowChk => {
+                    rowChk.checked = checked;
+                    rowChk.dispatchEvent(new Event('change'));
+                });
+            });
+        }
+    });
 }
 
-window.initCtrlKeyHandoverSection = function() {
+window.initCtrlKeyHandoverSection = async function() {
     bindKeyHandoverFilterEvents();
 
     const today = getTaipeiDateStr();
@@ -452,6 +582,5 @@ window.initCtrlKeyHandoverSection = function() {
     if (sEl && !sEl.value) sEl.value = today;
     if (eEl && !eEl.value) eEl.value = today;
 
-    window.syncKeyHandoverWithHandoverList?.(getCurrentKeyStation(), window.handoverList || []);
-    renderKeyHandoverSections();
+    await window.syncKeyHandoverWithHandoverList?.(getCurrentKeyStation(), null);
 };
