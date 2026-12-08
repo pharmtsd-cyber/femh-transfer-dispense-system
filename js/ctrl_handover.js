@@ -1589,3 +1589,35 @@ async function promptVoidHandoverWithPharmacist(defaultReason = '輸入錯誤', 
         return null;
     }
 }
+
+function getLastCompletedCloseHandover() {
+    const closeList = (window.handoverList || []).filter(r => {
+        if (!r || r.check_status !== '已完成') return false;
+        const s = normalizeShiftLabel(r.shift_type);
+        return s === '關門班';
+    });
+    if (!closeList.length) return null;
+
+    closeList.sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
+    return closeList[0];
+}
+
+function applyDefaultHandoverOperatorForShift(shiftType) {
+    const normalizedShift = normalizeShiftLabel(shiftType || document.getElementById('handoverShiftSelect')?.value || '');
+    const activeRec = getActiveDetailRecord();
+
+    // 若既有單據已有指定交班人且非新建／重選，優先保留既有單據交班人；
+    // 若為「開門班」，優先帶入前一個已完成「關門班」的結班藥師
+    if (normalizedShift === '開門班') {
+        const lastClose = getLastCompletedCloseHandover();
+        const prevCloseEmpId = String(lastClose?.receiver_emp_id || lastClose?.handover_emp_id || '').trim();
+        const prevCloseName = String(lastClose?.receiver_name || lastClose?.handover_name || '').trim();
+
+        if (prevCloseEmpId && prevCloseName) {
+            setHandoverOperatorDisplay(prevCloseEmpId, prevCloseName, false);
+            return;
+        }
+    }
+
+    initDefaultHandoverOperatorFromLogin();
+}
