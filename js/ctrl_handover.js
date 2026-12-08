@@ -110,6 +110,24 @@ function computeNextRecommendedShift(lastValidRecord) {
     return '開門班';
 }
 
+function getSortedValidHandovers() {
+    return (window.handoverList || [])
+        .filter(r => r && String(r.check_status || '').trim() !== '已作廢')
+        .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
+}
+
+function getLatestValidHandover() {
+    const validList = getSortedValidHandovers();
+    return validList.length ? validList[0] : null;
+}
+
+function getTodayValidHandovers() {
+    const todayPrefix = nowTaipeiStr().substring(0, 10);
+    return getSortedValidHandovers().filter(r => {
+        const recDate = toTaipeiTimeStr(r.locked_end || r.created_at || '').substring(0, 10);
+        return recDate === todayPrefix;
+    });
+}
 
 function isViewingLatestValidRecord(record) {
     const latestValid = getLatestValidHandover();
@@ -408,136 +426,152 @@ window.fetchHandoverHistoryFromDB = async function() {
     }
 };
 
+function evaluateHandoverCycleState() {
+    const station = getCurrentStationName();
+    const todayPrefix = nowTaipeiStr().substring(0, 10);
+    const validList = getSortedValidHandovers();
+    const latestValid = validList[0] || null;
+
+    const latestShift = latestValid ? normalizeShiftLabel(latestValid.shift_type) : '';
+    const latestDone = Boolean(latestValid && latestValid.check_status === '已完成');
+    const latestPending = Boolean(latestValid && latestValid.check_status === '待核對');
+    const latestDate = latestValid ? toTaipeiTimeStr(latestValid.locked_end || latestValid.created_at || '').substring(0, 10) : '';
+
+    const todayValidList = getTodayValidHandovers();
+    const todayShiftSet = new Set(todayValidList.map(r => normalizeShiftLabel(r.shift_type)));
+
+    const isKeyStation = station === '門診藥局' || station === '住院藥局';
+    const keyList = station === '門診藥局' ? (window.keyHandoverOpdList || []) : (window.keyHandoverIpdList || []);
+    const latestKeyRec = keyList[0] || null;
+    const hasKeyCustodianDone = Boolean(latestKeyRec && latestKeyRec.custodian_done);
+    const isKeyLocked = isKeyStation && typeof window.evaluateKeyLockForStation === 'function'
+        ? Boolean(window.evaluateKeyLockForStation(station))
+        : false;
+
+    const isDispenseReturnOpen = Boolean(
+        latestValid &&
+        !(latestShift === '關門班' && latestDone) &&
+        validList.some(r => normalizeShiftLabel(r.shift_type) === '開門班' && r.check_status === '已完成')
+    );
+
+    let recommendedShift = '開門班';
+    let canCreate = true;
+    let blockReason = '';
+    let statusHint = '';
+    let stepperHtml = '';
+
+    if (!latestValid) {
+        recommendedShift = '開門班';
+        if (isKeyStation && keyList.length > 0 && !hasKeyCustodianDone) {
+            canCreate = false;
+            blockReason = '⚠️ 尚未完成鑰匙交接，暫不可新增「開門班」。';
+        }
+        statusHint = '尚無有效交接紀錄，預設班別為「開門班」（每日各班別最多 1 次）。';
+        stepperHtml = isKeyStation
+            ? `<span class="text-danger">● 待執行開門班（需先完成鑰匙交接／開門班）</span> ➔ 交接班（選填） ➔ 關門班 ➔ 鑰匙交接 ➔ 隔日開門班`
+            : `<span class="text-danger">● 待執行開門班</span> ➔ 交接班（選填） ➔ 關門班 ➔ 隔日開門班`;
+    } else if (latestPending) {
+        recommendedShift = latestShift || '開門班';
+        canCreate = false;
+        blockReason = `⚠️ 目前最新一筆（${latestValid.id}｜${latestShift}）為「待核對」狀態，請先點「詳細」完成接班確認或作廢。`;
+        statusHint = blockReason;
+        stepperHtml = `開門班 ➔ <span class="text-warning text-dark">● ${API.escapeHtml(latestShift)}（待核對中${isDispenseReturnOpen ? '；1-3級管藥調劑／退藥開放中' : ''}）</span> ➔ 關門班 ➔ 鑰匙交接`;
+    } else if (latestShift === '開門班' && latestDone) {
+        recommendedShift = !todayShiftSet.has('交接班') ? '交接班' : '關門班';
+        statusHint = `最新有效紀錄為「開門班（已完成）」，可執行「交接班（選填）」或「關門班」；1-3級管藥調劑／退藥開放中。`;
+        stepperHtml = `開門班 (已完成) ➔ <span class="text-primary">● 可執行交接班（選填）／關門班（1-3級管藥調劑／退藥開放中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
+    } else if (latestShift === '交接班' && latestDone) {
+        recommendedShift = '關門班';
+        statusHint = `最新有效紀錄為「交接班（已完成）」，下一步可執行「關門班」；1-3級管藥調劑／退藥開放中。`;
+        stepperHtml = `開門班 ➔ 交接班 (已完成) ➔ <span class="text-primary">● 可執行關門班（1-3級管藥調劑／退藥開放中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
+    } else if (latestShift === '關門班' && latestDone) {
+        recommendedShift = '開門班';
+        if (latestDate === todayPrefix) {
+            canCreate = false;
+            blockReason = `今日（${todayPrefix}）已完成「關門班」交接；若需重新調整請先將該筆關門班作廢，否則請於明日再執行開門班。`;
+            statusHint = blockReason;
+        } else if (isKeyStation && !hasKeyCustodianDone) {
+            canCreate = false;
+            blockReason = `⚠️ 前次已完成關門班，需先由急診完成「鑰匙交接」才能新增「開門班」。`;
+            statusHint = blockReason;
+        } else {
+            statusHint = `前次已完成「關門班」，目前可新增「開門班」展開新循環。`;
+        }
+
+        if (isKeyStation && !hasKeyCustodianDone) {
+            stepperHtml = `開門班 ➔ 關門班 (已完成) ➔ <span class="text-danger">● 待急診完成鑰匙交接（調劑／退藥鎖定）</span> ➔ 隔日開門班`;
+        } else if (isKeyStation && isKeyLocked && latestDate === todayPrefix) {
+            stepperHtml = `開門班 ➔ 關門班 ➔ 鑰匙交接 (已完成／鎖定中) ➔ <span class="text-primary">● 待隔日開門班解鎖</span>`;
+        } else {
+            stepperHtml = `開門班 ➔ 關門班 (已完成) ➔ <span class="text-primary">● 可執行開門班（新循環）</span>`;
+        }
+    }
+
+    if (canCreate && todayShiftSet.has(recommendedShift)) {
+        const candidateOrder = latestShift === '開門班'
+            ? ['交接班', '關門班', '開門班']
+            : ['關門班', '交接班', '開門班'];
+        const nextAvail = candidateOrder.find(s => !todayShiftSet.has(s));
+        if (nextAvail) {
+            recommendedShift = nextAvail;
+        } else {
+            canCreate = false;
+            blockReason = `今日（${todayPrefix}）「開門班、交接班、關門班」各班別已達每日上限（各 1 次）。`;
+            statusHint = blockReason;
+        }
+    }
+
+    return {
+        station,
+        todayPrefix,
+        latestValid,
+        latestShift,
+        latestDone,
+        todayValidList,
+        todayShiftSet,
+        isDispenseReturnOpen,
+        recommendedShift,
+        canCreate,
+        blockReason,
+        statusHint,
+        stepperHtml
+    };
+}
+
 function renderHandoverFlowStepper(station, list) {
     const flowEl = document.getElementById('handoverFlowStepper');
     if (!flowEl) return;
-
-    const validList = (list || []).filter(r => r.check_status !== '已作廢');
-    const latestValid = validList[0] || null;
-    const latestShift = latestValid ? normalizeShiftLabel(latestValid.shift_type) : '';
-    const latestDone = Boolean(latestValid && latestValid.check_status === '已完成');
-
-    const isKeyStation = station === '門診藥局' || station === '住院藥局';
-    const isKeyLocked = isKeyStation && typeof window.evaluateKeyLockForStation === 'function'
-        ? window.evaluateKeyLockForStation(station)
-        : false;
-
-    const hasKeyRecord = isKeyStation && Array.isArray(window.keyHandoverOpdList || window.keyHandoverIpdList)
-        ? ((station === '門診藥局' ? window.keyHandoverOpdList : window.keyHandoverIpdList) || [])
-            .some(r => Boolean(r.custodian_done))
-        : false;
-
-    let stepHtml = '';
-    if (!latestValid) {
-        stepHtml = isKeyStation
-            ? `<span class="text-danger">● 尚未開門班（需先完成鑰匙交接／開門班）</span> ➔ 交接班／關門班 ➔ 鑰匙交接 ➔ 隔日開門班`
-            : `<span class="text-danger">● 待執行開門班</span> ➔ 交接班／關門班 ➔ 關門班 ➔ 隔日開門班`;
-    } else if (latestShift === '開門班' && latestDone) {
-        stepHtml = `開門班 (已完成) ➔ <span class="text-primary">● 可執行交接班／關門班（1-3級管藥調劑／退藥開放中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
-    } else if (latestShift === '交接班' && latestDone) {
-        stepHtml = `開門班 ➔ 交接班 (已完成) ➔ <span class="text-primary">● 可執行關門班（1-3級管藥調劑／退藥開放中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
-    } else if (latestShift === '關門班' && latestDone) {
-        if (isKeyStation && !hasKeyRecord) {
-            stepHtml = `開門班 ➔ 關門班 (已完成) ➔ <span class="text-danger">● 待急診完成鑰匙交接（調劑／退藥鎖定）</span> ➔ 隔日開門班`;
-        } else if (isKeyStation && isKeyLocked) {
-            stepHtml = `開門班 ➔ 關門班 ➔ 鑰匙交接 (已完成／鎖定中) ➔ <span class="text-primary">● 待隔日開門班解鎖</span>`;
-        } else {
-            stepHtml = `開門班 ➔ 關門班 (已完成) ➔ 鑰匙交接 ➔ <span class="text-primary">● 可執行開門班（新循環）</span>`;
-        }
-    } else {
-        const openReady = hasCompletedOpenShiftBeforeClose();
-        stepHtml = `開門班 ➔ <span class="text-warning text-dark">● ${API.escapeHtml(latestShift || '交接單')}（${API.escapeHtml(latestValid.check_status)}中${openReady ? '；1-3級管藥調劑／退藥開放中' : ''}）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
-    }
-
-    flowEl.innerHTML = `循環進度：${stepHtml}`;
-}
-
-function getTodayValidHandovers() {
-    const todayPrefix = nowTaipeiStr().substring(0, 10);
-    return (window.handoverList || []).filter(r => {
-        if (!r || r.check_status === '已作廢') return false;
-        const recDate = toTaipeiTimeStr(r.locked_end || r.created_at || '').substring(0, 10);
-        return recDate === todayPrefix;
-    });
+    const state = evaluateHandoverCycleState();
+    flowEl.innerHTML = `循環進度：${state.stepperHtml}`;
 }
 
 function updateHandoverListDefaultShift() {
     const select = document.getElementById('handoverListShiftSelect');
     const hint = document.getElementById('handoverNextShiftHint');
     const createBtn = document.getElementById('createHandoverFromListBtn');
-    const station = getCurrentStationName();
+    const state = evaluateHandoverCycleState();
     if (!select) return;
 
-    const latestValid = getLatestValidHandover();
-    const hasPendingLatest = Boolean(latestValid && latestValid.check_status === '待核對');
-
-    const isKeyStation = station === '門診藥局' || station === '住院藥局';
-    const keyList = station === '門診藥局' ? (window.keyHandoverOpdList || []) : (window.keyHandoverIpdList || []);
-    const latestKeyRec = keyList[0] || null;
-    const latestShift = latestValid ? normalizeShiftLabel(latestValid.shift_type) : '';
-    const latestDone = Boolean(latestValid && latestValid.check_status === '已完成');
-
-    // 統計今日已存在的有效班別（不含已作廢）
-    const todayValidList = getTodayValidHandovers();
-    const todayShiftSet = new Set(todayValidList.map(r => normalizeShiftLabel(r.shift_type)));
-    const todayCloseDone = todayValidList.some(
-        r => normalizeShiftLabel(r.shift_type) === '關門班' && r.check_status === '已完成'
-    );
-
-    // 停用今日已建立過的班別選項
     Array.from(select.options).forEach(opt => {
         const optShift = normalizeShiftLabel(opt.value);
-        opt.disabled = todayShiftSet.has(optShift);
+        opt.disabled = state.todayShiftSet.has(optShift);
     });
 
-    let blockReason = '';
-    if (hasPendingLatest) {
-        blockReason = `⚠️ 目前最新一筆（${latestValid.id}）為「待核對」狀態，已停用新增；請先於列表點「詳細」完成接班確認或作廢。`;
-    } else if (todayCloseDone) {
-        blockReason = `✅ 今日已完成「關門班」交接，每日各班別最多一次，請於明日再執行開門班。`;
-    } else if (!latestValid) {
-        if (isKeyStation && keyList.length > 0 && !latestKeyRec?.custodian_done) {
-            blockReason = `⚠️ 尚未完成鑰匙交接，暫不可點選「開門班」。`;
-        }
-    } else if (latestShift === '關門班' && latestDone) {
-        if (isKeyStation && (!latestKeyRec || !latestKeyRec.custodian_done)) {
-            blockReason = `⚠️ 已完成關門班，需先由急診完成「鑰匙交接」才能點選「開門班」。`;
-        }
-    }
+    select.value = state.recommendedShift;
 
-    const shouldDisable = Boolean(blockReason);
+    const shouldDisable = !state.canCreate || Boolean(state.todayShiftSet.has(normalizeShiftLabel(select.value)));
     if (createBtn) {
         createBtn.disabled = shouldDisable;
         createBtn.classList.toggle('disabled', shouldDisable);
     }
 
-    let recommended = '開門班';
-    if (!latestValid || (latestShift === '關門班' && latestDone)) {
-        recommended = '開門班';
-    } else if (latestShift === '開門班' && latestDone) {
-        recommended = todayShiftSet.has('交接班') ? '關門班' : '交接班';
-    } else if (latestShift === '交接班' && latestDone) {
-        recommended = '關門班';
-    } else {
-        recommended = computeNextRecommendedShift(latestValid);
-    }
-
-    // 若推薦班別今日已存在，改選第一個尚未建立的班別
-    if (todayShiftSet.has(recommended)) {
-        const firstAvailable = ['開門班', '交接班', '關門班'].find(s => !todayShiftSet.has(s));
-        if (firstAvailable) recommended = firstAvailable;
-    }
-
-    select.value = recommended;
-    renderHandoverFlowStepper(station, window.handoverList || []);
+    renderHandoverFlowStepper(state.station, window.handoverList || []);
 
     if (hint) {
-        if (shouldDisable) {
-            hint.innerHTML = `<span class="text-danger fw-bold">${API.escapeHtml(blockReason)}</span>`;
-        } else if (!latestValid) {
-            hint.innerText = '尚無有效交接紀錄，預設班別為「開門班」';
+        if (!state.canCreate && state.blockReason) {
+            hint.innerHTML = `<span class="text-danger fw-bold">${API.escapeHtml(state.blockReason)}</span>`;
         } else {
-            hint.innerText = `前一筆有效交接為「${latestShift}」（${latestValid.check_status}），已自動預設為「${recommended}」（每日各班別限一次）`;
+            hint.innerText = `${state.statusHint}（今日已建立班別：${state.todayShiftSet.size ? Array.from(state.todayShiftSet).join('、') : '無'}）`;
         }
     }
 }
@@ -634,40 +668,23 @@ window.openHandoverDetailById = function(handoverId) {
 };
 
 function hasCompletedOpenShiftBeforeClose() {
-    const validList = (window.handoverList || [])
-        .filter(r => r && r.check_status !== '已作廢')
-        .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
-
-    if (!validList.length) return false;
-
-    const latest = validList[0];
-    const latestShift = normalizeShiftLabel(latest.shift_type);
-    const latestDone = latest.check_status === '已完成';
-
-    // 若最新一筆有效紀錄已是「已完成」的關門班，代表當日已關門，尚未進入新開門班
-    if (latestShift === '關門班' && latestDone) {
-        return false;
-    }
-
-    // 只要尚未完成關門班，且存在「已完成」的開門班，即屬「完成開門班後、完成關門班之前」
-    return validList.some(r => normalizeShiftLabel(r.shift_type) === '開門班' && r.check_status === '已完成');
+    return evaluateHandoverCycleState().isDispenseReturnOpen;
 }
 
 function canUseCtrlDispenseOrReturn() {
-    return hasCompletedOpenShiftBeforeClose();
+    return evaluateHandoverCycleState().isDispenseReturnOpen;
 }
 
 window.canUseCtrlDispenseOrReturn = canUseCtrlDispenseOrReturn;
 
 function updateHandoverLockAndOptions() {
-    const lastValid = getLatestValidHandover();
-    const normShift = normalizeShiftLabel(lastValid?.shift_type);
-    const isOpenWindow = canUseCtrlDispenseOrReturn();
+    const state = evaluateHandoverCycleState();
+    const isOpenWindow = state.isDispenseReturnOpen;
 
     window.isCtrlDispenseReturnUnlocked = isOpenWindow;
     window.ctrlSystemStatus = isOpenWindow
         ? 'OPEN'
-        : (normShift === '關門班' && lastValid?.check_status === '已完成' ? 'LOCKED_POST' : 'LOCKED_PRE');
+        : (state.latestShift === '關門班' && state.latestDone ? 'LOCKED_POST' : 'LOCKED_PRE');
 
     const statusText = document.getElementById('handoverStatusText');
     const boxEl = document.getElementById('handoverCombinedStatusBox');
@@ -1028,6 +1045,11 @@ function syncHandoverCardLockState() {
     const isVoid = Boolean(activeRec && activeRec.check_status === '已作廢');
     const canRehandover = isLatestValid && isCompleted;
 
+    const readonlyNotice = document.getElementById('handoverReadonlyNotice');
+    if (readonlyNotice) {
+        readonlyNotice.classList.toggle('hidden', !activeRec || isLatestValid);
+    }
+
     const unlockedFlag = typeof window.isHandoverUnlockedForEdit === 'boolean'
         ? window.isHandoverUnlockedForEdit
         : false;
@@ -1352,16 +1374,6 @@ function getShiftBadgeStyleClass(shiftLabel) {
     return 'badge bg-secondary';
 }
 
-function getLatestValidHandover() {
-    const validList = (window.handoverList || []).filter(r => r && r.check_status !== '已作廢');
-    if (!validList.length) return null;
-
-    const sorted = [...validList].sort((a, b) =>
-        getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a))
-    );
-    return sorted[0];
-}
-
 function renderHandoverHistory() {
     const tbody = document.getElementById('handoverHistTableBody');
     if (!tbody) return;
@@ -1626,18 +1638,6 @@ async function promptVoidHandoverWithPharmacist(defaultReason = '輸入錯誤', 
     }
 }
 
-function getLastCompletedCloseHandover() {
-    const closeList = (window.handoverList || []).filter(r => {
-        if (!r || r.check_status !== '已完成') return false;
-        const s = normalizeShiftLabel(r.shift_type);
-        return s === '關門班';
-    });
-    if (!closeList.length) return null;
-
-    closeList.sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
-    return closeList[0];
-}
-
 function getHandoverDiscrepancyItems() {
     return (currentHandoverCalcRows || []).filter(row => {
         const theo = Number(row.current_balance ?? 0);
@@ -1668,21 +1668,16 @@ function ensureRemarkWhenBalanceDiffers(remarkText) {
 }
 
 function getLatestValidCloseHandover() {
-    const closeList = (window.handoverList || []).filter(r => {
-        if (!r || r.check_status === '已作廢') return false;
-        return normalizeShiftLabel(r.shift_type) === '關門班';
-    });
-    if (!closeList.length) return null;
-
-    closeList.sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
-    return closeList[0];
+    const closeList = getSortedValidHandovers().filter(
+        r => normalizeShiftLabel(r.shift_type) === '關門班'
+    );
+    return closeList.length ? closeList[0] : null;
 }
 
 function getLatestValidHandoverReceiver() {
-    const validList = (window.handoverList || []).filter(r => r && r.check_status !== '已作廢');
+    const validList = getSortedValidHandovers();
     if (!validList.length) return null;
 
-    validList.sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
     const latest = validList[0];
     const empId = String(latest?.receiver_emp_id || '').trim();
     const name = String(latest?.receiver_name || '').trim();
