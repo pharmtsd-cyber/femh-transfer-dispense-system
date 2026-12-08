@@ -294,6 +294,7 @@ async function handleLogin() {
     const empId = (empIdEl?.value || "").trim().toUpperCase();
     const password = (pwdEl?.value || "").trim();
     const station = document.getElementById('stationSelect')?.value || "門診藥局";
+    
 
     if (!empId || !password) {
         alert("請輸入員工編號與密碼");
@@ -333,6 +334,12 @@ async function handleLogin() {
         document.getElementById('userRoleBadge').innerText = isSpecial ? "管理員" : "藥師";
         document.getElementById('userStationBadge').innerText = `📍 ${station}`;
 
+
+        const navKeyTab = document.getElementById('navKeyHandoverTab');
+        if (navKeyTab) {
+            navKeyTab.classList.toggle('hidden', station !== '急診藥局');
+        }
+        
         const navSapTab = document.getElementById('navSapSummaryTab');
         if (navSapTab) {
             navSapTab.classList.toggle('hidden', !canManageSap);
