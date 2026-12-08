@@ -806,11 +806,14 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
             };
         });
 
+        // 在 recalculateHandoverInventoryWithRange 計算每列 row 時：
         const periodNetChange = dispenseAdjQty + transferAdjQty;
         const currentBalance = prevBalance + periodNetChange;
         const actualQty = actualQtyDraftMap[inv] !== undefined
-            ? actualQtyDraftMap[inv]
-            : (savedSnap && savedSnap.actual_qty !== undefined ? Number(savedSnap.actual_qty) : currentBalance);
+            ? Number(actualQtyDraftMap[inv])
+            : (savedSnap && savedSnap.actual_qty !== undefined && savedSnap.actual_qty !== null && savedSnap.actual_qty !== ''
+                ? Number(savedSnap.actual_qty)
+                : currentBalance);
 
         return {
             inv_code: d.inv_code,
@@ -1620,4 +1623,33 @@ function applyDefaultHandoverOperatorForShift(shiftType) {
     }
 
     initDefaultHandoverOperatorFromLogin();
+}
+
+function getHandoverDiscrepancyItems() {
+    return (currentHandoverCalcRows || []).filter(row => {
+        const theo = Number(row.current_balance ?? 0);
+        const act = Number(row.actual_qty ?? theo);
+        return act !== theo;
+    });
+}
+
+function ensureRemarkWhenBalanceDiffers(remarkText) {
+    const diffs = getHandoverDiscrepancyItems();
+    if (!diffs.length) return true;
+
+    const cleanRemark = String(remarkText || '').trim();
+    if (cleanRemark) return true;
+
+    const summary = diffs
+        .slice(0, 5)
+        .map(d => `${d.drug_name || d.inv_code}（當班結存 ${d.current_balance} / 實體點交 ${d.actual_qty}）`)
+        .join('、');
+
+    Swal.fire(
+        '實體點交與當班結存不符',
+        `偵測到 ${diffs.length} 項實體點交與當班結存不同（${summary}${diffs.length > 5 ? ' 等' : ''}），請於「備註」欄位填寫原因後再執行。`,
+        'warning'
+    );
+    document.getElementById('handoverRemark')?.focus();
+    return false;
 }
