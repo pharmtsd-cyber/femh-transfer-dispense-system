@@ -1,3 +1,289 @@
+// js/app.js
+window.realUserDB = [];
+window.realDrugDB = [];
+window.ctrlDrugDB = [];
+window.allCtrlDrugsDB = [];
+window.allCtrlBarcodesDB = [];
+window.sysParamsDB = [];
+window.transferUnitsDB = [];
+window.currentUser = {};
+window.workMode = 'personal';
+window.ctrlSystemStatus = 'LOCKED_PRE';
+window.keyCustodyLocked = false;
+
+let isLoggingIn = false;
+
+document.addEventListener('DOMContentLoaded', async () => {
+    bindBaseUIEvents();
+    await fetchSystemData();
+    focusEmpIdInput();
+});
+
+function focusEmpIdInput() {
+    setTimeout(() => {
+        const empInput = document.getElementById('empIdInput');
+        if (empInput && !empInput.disabled) {
+            empInput.focus();
+        }
+    }, 30);
+}
+
+function resetLoginInputsAndFocus() {
+    const empIdInput = document.getElementById('empIdInput');
+    const pwdInput = document.getElementById('pwdInput');
+    if (empIdInput) empIdInput.value = '';
+    if (pwdInput) pwdInput.value = '';
+    focusEmpIdInput();
+}
+
+function bindBaseUIEvents() {
+    const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
+    const sidebarMenu = document.getElementById('sidebarMenu');
+    if (sidebarToggleBtn && sidebarMenu) {
+        sidebarToggleBtn.addEventListener('click', () => {
+            sidebarMenu.classList.toggle('sidebar-collapsed');
+        });
+    }
+
+    const stationSelect = document.getElementById('stationSelect');
+    if (stationSelect) {
+        stationSelect.addEventListener('change', (e) => {
+            localStorage.setItem('workStation', e.target.value);
+            applyTheme(e.target.value);
+            focusEmpIdInput();
+        });
+    }
+
+    const modeSwitch = document.getElementById('workModeSwitch');
+    if (modeSwitch) {
+        modeSwitch.addEventListener('change', (e) => {
+            window.workMode = e.target.checked ? 'public' : 'personal';
+            document.body.classList.toggle('mode-public', e.target.checked);
+            const modeLabel = document.getElementById('workModeLabel');
+            if (modeLabel) {
+                modeLabel.innerText = e.target.checked ? '🌍 公用機台模式' : '🔒 個人鎖定模式';
+            }
+            window.applyTransWorkModeChange?.();
+            window.applyCtrlWorkModeChange?.();
+            window.applyCtrlRetWorkModeChange?.();
+        });
+    }
+
+    const empIdInput = document.getElementById('empIdInput');
+    const pwdInput = document.getElementById('pwdInput');
+
+    if (empIdInput) {
+        empIdInput.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            const val = empIdInput.value.trim().toUpperCase();
+            if (!val) {
+                focusEmpIdInput();
+                return;
+            }
+            empIdInput.value = val;
+            pwdInput?.focus();
+        });
+    }
+
+    if (pwdInput) {
+        pwdInput.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            handleLogin();
+        });
+    }
+
+    document.getElementById('loginBtn')?.addEventListener('click', handleLogin);
+    document.getElementById('logoutBtn')?.addEventListener('click', () => location.reload());
+
+    document.querySelectorAll('#mainTabs .nav-link').forEach(tab => {
+        tab.addEventListener('click', (e) => {
+            e.preventDefault();
+            switchTab(e.currentTarget.dataset.tab);
+        });
+    });
+}
+
+function applyTheme(station) {
+    document.body.className = window.workMode === 'public' ? 'mode-public' : '';
+    if (station.includes('門診')) document.body.classList.add('theme-opd');
+    else if (station.includes('急診')) document.body.classList.add('theme-er');
+    else if (station.includes('住院')) document.body.classList.add('theme-ipd');
+    else if (station.includes('調配')) document.body.classList.add('theme-prep');
+    else document.body.classList.add('theme-store');
+}
+
+async function fetchSystemData() {
+    const loginBtn = document.getElementById('loginBtn');
+    if (loginBtn) {
+        loginBtn.disabled = true;
+        loginBtn.innerText = "載入系統主檔中...";
+    }
+
+    try {
+        const [users, drugs, ctrlDrugs, sysParams, units] = await Promise.all([
+            API.get("getUsers"),
+            API.get("getDrugs"),
+            API.get("getCtrlDrugs"),
+            API.get("getSysParams"),
+            API.get("getTransferUnits").catch(() => [])
+        ]);
+
+        const ctrlPayload = Array.isArray(ctrlDrugs)
+            ? { drugs: ctrlDrugs, allBarcodes: [] }
+            : (ctrlDrugs || {});
+
+        window.realUserDB = (users || []).map(u => ({
+            ...u,
+            empId: u.user_id,
+            isSupervisor: u.mgmt_role === '單位主管' || u.is_admin === '是',
+            isSmartMgmt: (u.department || '').includes('管理') || (u.department || '').includes('藥庫')
+        }));
+        window.realDrugDB = drugs || [];
+        window.allCtrlDrugsDB = ctrlPayload.drugs || [];
+        window.allCtrlBarcodesDB = ctrlPayload.allBarcodes || [];
+        window.ctrlDrugDB = window.allCtrlDrugsDB.filter(d => d.status === '可用' || d.status === '啟用');
+        window.sysParamsDB = sysParams || [];
+        window.transferUnitsDB = Array.isArray(units) ? units : [];
+
+        populateStationAndTransferSelects();
+
+        if (loginBtn) {
+            loginBtn.disabled = false;
+            loginBtn.innerText = "登入驗證";
+        }
+    } catch (err) {
+        populateStationAndTransferSelects();
+        alert("系統資料載入失敗：" + err.message);
+        if (loginBtn) {
+            loginBtn.disabled = false;
+            loginBtn.innerText = "登入驗證";
+        }
+    }
+}
+
+window.populateStationAndTransferSelects = function() {
+    const stationSelect = document.getElementById('stationSelect');
+    const allUnits = Array.isArray(window.transferUnitsDB) ? window.transferUnitsDB : [];
+
+    let pharmacyUnits = allUnits.filter(u => (u.unit_category || '').trim() === '藥學部');
+    if (!pharmacyUnits.length) {
+        pharmacyUnits = allUnits.filter(u => (u.unit_name || '').includes('藥局') || (u.unit_name || '').includes('急診'));
+    }
+
+    const fallbackStations = ['門診藥局', '住院藥局', '急診藥局', '調配藥局'];
+
+    if (stationSelect) {
+        stationSelect.disabled = false;
+        if (pharmacyUnits.length) {
+            stationSelect.innerHTML = pharmacyUnits
+                .map(u => `<option value="${API.escapeHtml(u.unit_name)}">${API.escapeHtml(u.unit_name)}</option>`)
+                .join('');
+        } else {
+            stationSelect.innerHTML = fallbackStations
+                .map(name => `<option value="${API.escapeHtml(name)}">${API.escapeHtml(name)}</option>`)
+                .join('');
+        }
+
+        const savedStation = localStorage.getItem('workStation');
+        if (savedStation && Array.from(stationSelect.options).some(o => o.value === savedStation)) {
+            stationSelect.value = savedStation;
+        } else if (stationSelect.options.length > 0) {
+            stationSelect.value = stationSelect.options[0].value;
+        }
+        applyTheme(stationSelect.value);
+    }
+
+    const catOrder = ['藥學部', '護理部', '其他單位'];
+    const dynamicCats = Array.from(new Set(allUnits.map(u => u.unit_category).filter(Boolean)));
+    const orderedCats = [
+        ...catOrder.filter(c => dynamicCats.includes(c)),
+        ...dynamicCats.filter(c => !catOrder.includes(c))
+    ];
+
+    const buildOptGroupHtml = (includeAll = false) => {
+        let html = includeAll ? '<option value="全部">全部單位</option>' : '';
+        orderedCats.forEach(cat => {
+            const list = allUnits.filter(u => u.unit_category === cat);
+            if (list.length > 0) {
+                html += `<optgroup label="── ${API.escapeHtml(cat)} ──">`;
+                list.forEach(u => {
+                    html += `<option value="${API.escapeHtml(u.unit_name)}">${API.escapeHtml(u.unit_name)}</option>`;
+                });
+                html += `</optgroup>`;
+            }
+        });
+        return html;
+    };
+
+    ['outDept', 'inDept'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = buildOptGroupHtml(false);
+    });
+    ['transHistOutDept', 'transHistInDept'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = buildOptGroupHtml(true);
+    });
+
+    window.applyTransferDefaultDepts?.();
+};
+
+window.syncCtrlWorkLockUI = function(
+    overlayIds = ['ctrlSystemLockOverlay1', 'ctrlSystemLockOverlay2'],
+    messageIds = ['ctrlLockMessage1', 'ctrlLockMessage2']
+) {
+    const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    const isKeyLocked = typeof window.evaluateKeyLockForStation === 'function'
+        ? window.evaluateKeyLockForStation(station)
+        : false;
+
+    const status = window.ctrlSystemStatus || 'LOCKED_PRE';
+    const isLocked = isKeyLocked || (status !== 'OPEN');
+
+    let message = '⚠️ 目前尚未完成「開門班」交接確認，請先完成交接後再作業。';
+    if (isKeyLocked) {
+        message = '🔒 已完成保管鑰匙交接：調劑作業已鎖定／退藥作業已鎖定，需完成開門班作業才可啟用。';
+    } else if (status === 'LOCKED_POST') {
+        message = '⛔ 最新一筆交接為「關門班」，需先完成「開門班」交接確認始可作業。';
+    }
+
+    overlayIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', !isLocked);
+    });
+
+    messageIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.innerText = message;
+    });
+
+    return !isLocked;
+};
+
+window.ensureCtrlOperationUnlocked = async function(actionLabel = '管制藥作業') {
+    const isUnlocked = window.syncCtrlWorkLockUI();
+    if (isUnlocked) return true;
+
+    const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    const isKeyLocked = typeof window.evaluateKeyLockForStation === 'function'
+        ? window.evaluateKeyLockForStation(station)
+        : false;
+
+    const msg = isKeyLocked
+        ? '目前已完成保管鑰匙交接（調劑作業已鎖定／退藥作業已鎖定），需完成開門班作業才能執行' + actionLabel + '。'
+        : (window.ctrlSystemStatus === 'LOCKED_POST'
+            ? '目前最新一筆交接為「關門班」，需先完成「開門班」交接確認才能執行' + actionLabel + '。'
+            : '目前尚未完成「開門班」交接確認，請先完成交接才能執行' + actionLabel + '。');
+
+    if (typeof Swal !== 'undefined') {
+        await Swal.fire('作業已鎖定', msg, 'warning');
+    } else {
+        alert(msg);
+    }
+    return false;
+};
+
 async function handleLogin() {
     if (isLoggingIn) return;
 
@@ -48,7 +334,6 @@ async function handleLogin() {
         document.getElementById('userStationBadge').innerText = `📍 ${station}`;
 
         const navSapTab = document.getElementById('navSapSummaryTab');
-
         if (navSapTab) {
             navSapTab.classList.toggle('hidden', !canManageSap);
         }
@@ -94,3 +379,38 @@ async function handleLogin() {
         }
     }
 }
+
+window.switchTab = function(tabName) {
+    if (tabName === 'sap-summary' && !window.currentUser?.canManageSap) {
+        tabName = 'transfer';
+    }
+    if ((tabName === 'ctrl-list-setup' || tabName === 'unit-setup') && !window.currentUser?.isAdmin) {
+        tabName = 'transfer';
+    }
+
+    document.querySelectorAll('#mainTabs .nav-link').forEach(t => t.classList.remove('active'));
+    document.querySelector(`#mainTabs .nav-link[data-tab="${tabName}"]`)?.classList.add('active');
+
+    document.querySelectorAll('.content-area > div[id^="content-"]').forEach(div => div.classList.add('hidden'));
+    document.getElementById(`content-${tabName}`)?.classList.remove('hidden');
+
+    if (tabName === 'ctrl-drug' || tabName === 'ctrl-return') {
+        window.syncCtrlWorkLockUI?.();
+    }
+
+    if (tabName === 'ctrl-handover' || tabName === 'ctrl-handover-history') {
+        window.fetchHandoverHistoryFromDB?.();
+    }
+    if (tabName === 'ctrl-key-handover') {
+        window.initCtrlKeyHandoverSection?.();
+    }
+    if (tabName === 'ctrl-history') {
+        window.fetchCtrlHistoryFromDB?.();
+    }
+    if (tabName === 'sap-summary') {
+        window.initSapSummaryView?.();
+    }
+    if (tabName === 'export-summary') {
+        window.initExportSummaryView?.();
+    }
+};
