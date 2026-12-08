@@ -919,7 +919,13 @@ function validateHandoverForLock() {
         return null;
     }
 
-    if (verifiedReceiverUser && verifiedReceiverUser.empId.toUpperCase() === verifiedHandoverUser.empId.toUpperCase() && !remark) {
+    const isManualReceiver = Boolean(verifiedReceiverUser && !verifiedReceiverUser.isDefaultFromLogin);
+    if (
+        isManualReceiver &&
+        verifiedReceiverUser?.empId &&
+        verifiedReceiverUser.empId.toUpperCase() === verifiedHandoverUser.empId.toUpperCase() &&
+        !remark
+    ) {
         Swal.fire('需填寫備註', '交班人與接班人為同一人時，必須填寫備註說明原因', 'warning');
         document.getElementById('handoverRemark')?.focus();
         return null;
