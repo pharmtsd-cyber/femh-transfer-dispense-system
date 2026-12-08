@@ -234,6 +234,17 @@ window.syncCtrlWorkLockUI = function(
     messageIds = ['ctrlLockMessage1', 'ctrlLockMessage2']
 ) {
     const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    const isExemptStation = station === '急診藥局' || station === '調配藥局';
+
+    if (isExemptStation) {
+        window.keyCustodyLocked = false;
+        overlayIds.forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.classList.add('hidden');
+        });
+        return true;
+    }
+
     const isKeyLocked = typeof window.evaluateKeyLockForStation === 'function'
         ? window.evaluateKeyLockForStation(station)
         : false;
@@ -262,10 +273,14 @@ window.syncCtrlWorkLockUI = function(
 };
 
 window.ensureCtrlOperationUnlocked = async function(actionLabel = '管制藥作業') {
+    const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    if (station === '急診藥局' || station === '調配藥局') {
+        return true;
+    }
+
     const isUnlocked = window.syncCtrlWorkLockUI();
     if (isUnlocked) return true;
 
-    const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
     const isKeyLocked = typeof window.evaluateKeyLockForStation === 'function'
         ? window.evaluateKeyLockForStation(station)
         : false;
