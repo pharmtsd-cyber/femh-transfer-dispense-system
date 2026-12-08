@@ -455,6 +455,15 @@ function renderHandoverFlowStepper(station, list) {
     flowEl.innerHTML = `循環進度：${stepHtml}`;
 }
 
+function getTodayValidHandovers() {
+    const todayPrefix = nowTaipeiStr().substring(0, 10);
+    return (window.handoverList || []).filter(r => {
+        if (!r || r.check_status === '已作廢') return false;
+        const recDate = toTaipeiTimeStr(r.locked_end || r.created_at || '').substring(0, 10);
+        return recDate === todayPrefix;
+    });
+}
+
 function updateHandoverListDefaultShift() {
     const select = document.getElementById('handoverListShiftSelect');
     const hint = document.getElementById('handoverNextShiftHint');
@@ -471,9 +480,24 @@ function updateHandoverListDefaultShift() {
     const latestShift = latestValid ? normalizeShiftLabel(latestValid.shift_type) : '';
     const latestDone = Boolean(latestValid && latestValid.check_status === '已完成');
 
+    // 統計今日已存在的有效班別（不含已作廢）
+    const todayValidList = getTodayValidHandovers();
+    const todayShiftSet = new Set(todayValidList.map(r => normalizeShiftLabel(r.shift_type)));
+    const todayCloseDone = todayValidList.some(
+        r => normalizeShiftLabel(r.shift_type) === '關門班' && r.check_status === '已完成'
+    );
+
+    // 停用今日已建立過的班別選項
+    Array.from(select.options).forEach(opt => {
+        const optShift = normalizeShiftLabel(opt.value);
+        opt.disabled = todayShiftSet.has(optShift);
+    });
+
     let blockReason = '';
     if (hasPendingLatest) {
         blockReason = `⚠️ 目前最新一筆（${latestValid.id}）為「待核對」狀態，已停用新增；請先於列表點「詳細」完成接班確認或作廢。`;
+    } else if (todayCloseDone) {
+        blockReason = `✅ 今日已完成「關門班」交接，每日各班別最多一次，請於明日再執行開門班。`;
     } else if (!latestValid) {
         if (isKeyStation && keyList.length > 0 && !latestKeyRec?.custodian_done) {
             blockReason = `⚠️ 尚未完成鑰匙交接，暫不可點選「開門班」。`;
@@ -491,16 +515,20 @@ function updateHandoverListDefaultShift() {
     }
 
     let recommended = '開門班';
-    if (!latestValid) {
-        recommended = '開門班';
-    } else if (latestShift === '關門班' && latestDone) {
+    if (!latestValid || (latestShift === '關門班' && latestDone)) {
         recommended = '開門班';
     } else if (latestShift === '開門班' && latestDone) {
-        recommended = '交接班';
+        recommended = todayShiftSet.has('交接班') ? '關門班' : '交接班';
     } else if (latestShift === '交接班' && latestDone) {
         recommended = '關門班';
     } else {
         recommended = computeNextRecommendedShift(latestValid);
+    }
+
+    // 若推薦班別今日已存在，改選第一個尚未建立的班別
+    if (todayShiftSet.has(recommended)) {
+        const firstAvailable = ['開門班', '交接班', '關門班'].find(s => !todayShiftSet.has(s));
+        if (firstAvailable) recommended = firstAvailable;
     }
 
     select.value = recommended;
@@ -512,19 +540,30 @@ function updateHandoverListDefaultShift() {
         } else if (!latestValid) {
             hint.innerText = '尚無有效交接紀錄，預設班別為「開門班」';
         } else {
-            hint.innerText = `前一筆有效交接為「${latestShift}」（${latestValid.check_status}），已自動預設為「${recommended}」`;
+            hint.innerText = `前一筆有效交接為「${latestShift}」（${latestValid.check_status}），已自動預設為「${recommended}」（每日各班別限一次）`;
         }
     }
 }
 
 async function createHandoverAndOpenDetail() {
     const station = getCurrentStationName();
-    const shiftType = document.getElementById('handoverListShiftSelect')?.value || '開門班';
+    const shiftType = normalizeShiftLabel(document.getElementById('handoverListShiftSelect')?.value || '開門班');
     const loginEmpId = (window.currentUser?.empId || '').trim();
 
     const latestValid = getLatestValidHandover();
     if (latestValid && latestValid.check_status === '待核對') {
         await Swal.fire('尚有待核對單', '目前已有「待核對」狀態的最新交接單，請先完成接班確認或作廢', 'warning');
+        return;
+    }
+
+    const todayValidList = getTodayValidHandovers();
+    const dupToday = todayValidList.find(r => normalizeShiftLabel(r.shift_type) === shiftType);
+    if (dupToday) {
+        await Swal.fire(
+            '今日已建立過此班別',
+            `今日（${nowTaipeiStr().substring(0, 10)}）已有「${shiftType}」的有效交接紀錄（${dupToday.id}），每日各班別最多僅能建立一次。`,
+            'warning'
+        );
         return;
     }
 
