@@ -370,8 +370,19 @@ function getPendingHandover() {
     return (window.handoverList || []).find(r => r.check_status === '待核對') || null;
 }
 
+function getRecordEffectiveTime(rec) {
+    if (!rec) return '';
+    return toTaipeiTimeStr(rec.locked_end || rec.completed_at || rec.created_at || '');
+}
+
 function getLastCompletedHandover() {
-    return (window.handoverList || []).find(r => r.check_status === '已完成') || null;
+    const completedList = (window.handoverList || []).filter(
+        r => String(r.check_status || '').trim() === '已完成'
+    );
+    if (!completedList.length) return null;
+
+    completedList.sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
+    return completedList[0];
 }
 
 window.initCtrlHandoverSection = async function() {
@@ -453,18 +464,27 @@ async function createHandoverAndOpenDetail() {
 
     Swal.fire({
         title: '建立交接班中...',
-        text: '正在鎖定當前時間與結存並建立交接紀錄，請稍候',
+        text: '正在鎖定統計起迄時間與結存並建立交接紀錄，請稍候',
         allowOutsideClick: false,
         allowEscapeKey: false,
         didOpen: () => Swal.showLoading()
     });
 
     try {
-        activeViewingHandoverId = null;
-        await recalculateHandoverInventory(true);
+        const nowTp = nowTaipeiStr();
+        const todayPrefix = nowTp.substring(0, 10);
+        const lastCompleted = getLastCompletedHandover();
 
-        const lockedStart = toTaipeiTimeStr(currentPeriodStartStr);
-        const lockedEnd = toTaipeiTimeStr(currentLockedEndStr);
+        const periodStart = lastCompleted
+            ? getRecordEffectiveTime(lastCompleted)
+            : `${todayPrefix} 00:00:00`;
+        const lockedEnd = nowTp;
+
+        activeViewingHandoverId = null;
+        currentPeriodStartStr = periodStart;
+        currentLockedEndStr = lockedEnd;
+
+        await recalculateHandoverInventoryWithRange(periodStart, lockedEnd, true, false);
         const snapshot = buildSnapshotPayload();
 
         const res = await API.post("createHandover", {
@@ -474,7 +494,7 @@ async function createHandoverAndOpenDetail() {
             receiver_emp_id: "",
             receiver_password: "",
             remark: "",
-            period_start: lockedStart,
+            period_start: periodStart,
             locked_end: lockedEnd,
             skip_password_check: true,
             snapshot
@@ -483,7 +503,6 @@ async function createHandoverAndOpenDetail() {
         await window.fetchHandoverHistoryFromDB();
         activeViewingHandoverId = res?.id || (getLatestValidHandover()?.id ?? null);
 
-        // 沿用剛寫入單據的 period_start 與 locked_end 重新計算明細，保持起迄時間完全一致
         await recalculateHandoverInventory(false);
         renderPendingHandoverBox();
         syncHandoverCardLockState();
