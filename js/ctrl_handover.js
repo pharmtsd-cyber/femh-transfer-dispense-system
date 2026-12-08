@@ -977,6 +977,10 @@ function syncHandoverCardLockState() {
     const isCompleted = Boolean(activeRec && activeRec.check_status === '已完成');
     const isVoid = Boolean(activeRec && activeRec.check_status === '已作廢');
 
+    const unlockedFlag = typeof window.isHandoverUnlockedForEdit === 'boolean'
+        ? window.isHandoverUnlockedForEdit
+        : false;
+
     const lockBtn = document.getElementById('lockHandoverBtn');
     const unlockBtn = document.getElementById('unlockHandoverBtn');
     const rehandoverBtn = document.getElementById('unlockRehandoverBtn');
@@ -984,7 +988,7 @@ function syncHandoverCardLockState() {
     const shiftSel = document.getElementById('handoverShiftSelect');
     const remarkEl = document.getElementById('handoverRemark');
 
-    const cardEditable = isLatestEditable && !isUnlockedForEdit;
+    const cardEditable = isLatestEditable && (unlockedFlag || activeRec?.check_status === '待核對');
 
     if (shiftSel) shiftSel.disabled = !isLatestEditable || isVoid;
     if (remarkEl) remarkEl.disabled = !isLatestEditable || isVoid;
@@ -994,7 +998,7 @@ function syncHandoverCardLockState() {
     if (confirmBtn) confirmBtn.disabled = !isLatestEditable || isVoid;
 
     document.querySelectorAll('.actual-qty-input').forEach(inp => {
-        inp.disabled = !isLatestEditable || isVoid;
+        inp.disabled = !cardEditable || isVoid;
     });
 
     const currentShiftVal = shiftSel?.value || activeRec?.shift_type || '開門班';
