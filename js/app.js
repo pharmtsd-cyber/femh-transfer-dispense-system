@@ -311,7 +311,6 @@ async function handleLogin() {
     const empId = (empIdEl?.value || "").trim().toUpperCase();
     const password = (pwdEl?.value || "").trim();
     const station = document.getElementById('stationSelect')?.value || "門診藥局";
-    
 
     if (!empId || !password) {
         alert("請輸入員工編號與密碼");
@@ -351,12 +350,11 @@ async function handleLogin() {
         document.getElementById('userRoleBadge').innerText = isSpecial ? "管理員" : "藥師";
         document.getElementById('userStationBadge').innerText = `📍 ${station}`;
 
-
         const navKeyTab = document.getElementById('navKeyHandoverTab');
         if (navKeyTab) {
             navKeyTab.classList.toggle('hidden', station !== '急診藥局');
         }
-        
+
         const navSapTab = document.getElementById('navSapSummaryTab');
         if (navSapTab) {
             navSapTab.classList.toggle('hidden', !canManageSap);
@@ -367,22 +365,14 @@ async function handleLogin() {
             navCtrlListTab.classList.toggle('hidden', !isAdmin);
         }
 
-        // 判斷是否為管理員（is_admin）或特定管理職務（mgmt_role）
-        const canManageWorkItems = Boolean(
-            user.is_admin === 1 ||
-            user.is_admin === true ||
-            String(user.is_admin || '').trim() === '1' ||
-            ['管理員', '組長', '主任', '副主任'].includes(String(user.mgmt_role || '').trim())
-        );
-        
-        const workItemTab = document.getElementById('navWorkItemSetupTab');
-        if (workItemTab) {
-            workItemTab.classList.toggle('hidden', !canManageWorkItems);
-        }
-        
         const navUnitSetupTab = document.getElementById('navUnitSetupTab');
         if (navUnitSetupTab) {
             navUnitSetupTab.classList.toggle('hidden', !isAdmin);
+        }
+
+        const workItemTab = document.getElementById('navWorkItemSetupTab');
+        if (workItemTab) {
+            workItemTab.classList.toggle('hidden', !isAdmin);
         }
 
         document.getElementById('headerUserInfo').classList.remove('hidden');
@@ -396,6 +386,7 @@ async function handleLogin() {
         window.initCtrlHandoverSection?.();
         window.initCtrlKeyHandoverSection?.();
         window.initExtraModules?.();
+        window.refreshCtrlWorkItems?.();
 
         const wrapper = document.querySelector('.wrapper-container');
         if (wrapper) {
@@ -426,7 +417,7 @@ window.switchTab = function(tabName) {
     if (tabName === 'sap-summary' && !window.currentUser?.canManageSap) {
         tabName = 'transfer';
     }
-    if ((tabName === 'ctrl-list-setup' || tabName === 'unit-setup') && !window.currentUser?.isAdmin) {
+    if ((tabName === 'ctrl-list-setup' || tabName === 'unit-setup' || tabName === 'work-item-setup') && !window.currentUser?.isAdmin) {
         tabName = 'transfer';
     }
 
@@ -449,6 +440,9 @@ window.switchTab = function(tabName) {
     if (tabName === 'ctrl-history') {
         window.fetchCtrlHistoryFromDB?.();
     }
+    if (tabName === 'work-item-setup') {
+        window.refreshCtrlWorkItems?.();
+    }
     if (tabName === 'sap-summary') {
         window.initSapSummaryView?.();
     }
@@ -456,3 +450,6 @@ window.switchTab = function(tabName) {
         window.initExportSummaryView?.();
     }
 };
+```[cite: 4, 6]
+
+*Verification:* 管理員登入後，`#navWorkItemSetupTab` 會與 `#navUnitSetupTab` 一樣顯示，點選「🛠️ 工作項目維護」會切換到 `#content-work-item-setup` 並自動刷新工作項目列表[cite: 4, 6]。
