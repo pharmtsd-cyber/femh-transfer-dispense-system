@@ -48,10 +48,21 @@ function resetCtrlRetForms() {
     if (remarkInput) remarkInput.value = '';
 }
 
+function handleCtrlRetBarcodeReturnNoKeydown(e) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const qtyInput = document.getElementById('ctrlRetBarcodeQty');
+    if (qtyInput) {
+        qtyInput.focus();
+        qtyInput.select();
+    }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('ctrlRetModeBarcode')?.addEventListener('change', toggleCtrlRetMode);
     document.getElementById('ctrlRetModeManual')?.addEventListener('change', toggleCtrlRetMode);
     document.getElementById('ctrlRetBarcodeInput')?.addEventListener('keypress', handleCtrlRetBarcode);
+    document.getElementById('ctrlRetBarcodeReturnNo')?.addEventListener('keydown', handleCtrlRetBarcodeReturnNoKeydown);
     document.getElementById('ctrlRetBarcodeQty')?.addEventListener('keypress', handleCtrlRetBarcodeQty);
     document.getElementById('ctrlRetCancelBarcodeBtn')?.addEventListener('click', () => {
         tempRetBarcodeData = null;
@@ -200,21 +211,31 @@ function handleCtrlRetBarcode(e) {
         if (!isNaN(dStr)) parsedDate = `${dStr.substring(0,4)}-${dStr.substring(4,6)}-${dStr.substring(6,8)}`;
     }
 
+    const prescribeNo = (parts[2] || '').trim();
     const defaultQty = Math.abs(parseInt(parts[3], 10) || 1);
     tempRetBarcodeData = {
-        mode: '條碼', raw, patientNo: parts[0], prescribeNo: parts[2], prescribeDate: parsedDate,
+        mode: '條碼', raw, patientNo: parts[0], prescribeNo, prescribeDate: parsedDate,
         price_code: drug.price_code, inv_code: drug.inv_code, drug_name: drug.drug_name
     };
     document.getElementById('ctrlRetParsedDrug').innerText = `${drug.inv_code} - ${drug.drug_name}`;
     document.getElementById('ctrlRetParsedPatient').innerText = parts[0];
-    document.getElementById('ctrlRetParsedPrescribe').innerText = parts[2];
+    document.getElementById('ctrlRetParsedPrescribe').innerText = prescribeNo;
     document.getElementById('ctrlRetParsedDate').innerText = parsedDate;
+
+    const returnNoInput = document.getElementById('ctrlRetBarcodeReturnNo');
     const qtyInput = document.getElementById('ctrlRetBarcodeQty');
-    qtyInput.value = defaultQty;
+    if (returnNoInput) returnNoInput.value = prescribeNo;
+    if (qtyInput) qtyInput.value = defaultQty;
+
     document.getElementById('ctrlRetBarcodeConfirmSection').classList.remove('hidden');
     setTimeout(() => {
-        qtyInput.focus();
-        qtyInput.select();
+        if (returnNoInput) {
+            returnNoInput.focus();
+            returnNoInput.select();
+        } else if (qtyInput) {
+            qtyInput.focus();
+            qtyInput.select();
+        }
     }, 40);
 }
 
