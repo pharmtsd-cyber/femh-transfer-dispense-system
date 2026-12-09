@@ -245,7 +245,7 @@ async function fetchAndRenderSapSummary() {
     const endDate = document.getElementById('sapEndDate')?.value || '';
 
     try {
-        const rows = await API.get("getTransactions", { startDate, endDate, category: "調撥", isCtrl: "全部" });
+        const rows = await API.get("getTransactions", { startDate, endDate, category: "調撥" });
         rawSapTransactions = Array.isArray(rows) ? rows : [];
         populateSapFlowOptions(rawSapTransactions);
         applySapFiltersAndRender();
