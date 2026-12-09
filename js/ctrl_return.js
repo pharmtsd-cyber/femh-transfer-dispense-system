@@ -183,3 +183,23 @@ async function submitCtrlRetTx(data) {
         alert("❌ 退藥寫入失敗：" + err.message);
     }
 }
+
+async function initCtrlReturnWorkItemsAndCursor() {
+    if (typeof window.refreshCtrlWorkItems === 'function') {
+        await window.refreshCtrlWorkItems();
+    }
+    if (typeof window.applyCtrlCursorFlow === 'function') {
+        window.applyCtrlCursorFlow('return');
+    }
+}
+
+function onCtrlReturnOperatorPicked(opInputEl) {
+    if (!opInputEl) return;
+    opInputEl.dispatchEvent(new Event('change'));
+}
+
+function onCtrlReturnSubmitSuccess() {
+    if (typeof window.applyCtrlCursorFlow === 'function') {
+        window.applyCtrlCursorFlow('return');
+    }
+}
