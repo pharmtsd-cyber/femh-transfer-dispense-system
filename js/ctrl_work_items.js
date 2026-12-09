@@ -1,40 +1,24 @@
 // js/ctrl_work_items.js
 (function () {
-    const STORAGE_PREFIX = 'femh_ctrl_selected_work_item_v1';
-
     function isPublicKioskMode() {
         const sw = document.getElementById('workModeSwitch');
         if (sw) return Boolean(sw.checked);
         return window.workMode === 'public';
     }
 
-    function getStation() {
+    function getLoginStation() {
         return (
-            document.getElementById('workItemStationSelect')?.value ||
             window.currentUser?.station ||
             document.getElementById('stationSelect')?.value ||
             '門診藥局'
         ).trim();
     }
 
-    function getSelectionKey(station, tabType) {
-        return `${STORAGE_PREFIX}:${station}:${tabType}`;
-    }
-
-    function getSavedWorkItem(station, tabType) {
-        try {
-            return (localStorage.getItem(getSelectionKey(station, tabType)) || '').trim();
-        } catch (_) {
-            return '';
-        }
-    }
-
-    function saveSelectedWorkItem(station, tabType, itemName) {
-        try {
-            if (itemName) {
-                localStorage.setItem(getSelectionKey(station, tabType), itemName);
-            }
-        } catch (_) {}
+    function getMaintStation() {
+        return (
+            document.getElementById('workItemStationSelect')?.value ||
+            getLoginStation()
+        ).trim();
     }
 
     function getFallbackItems(tabType) {
@@ -58,29 +42,20 @@
         return fallback;
     }
 
+    // 依登入單位與分頁類別載入工作項目，預設選取第一個選項
     async function populateWorkItemSelect(selectId, tabType) {
         const sel = document.getElementById(selectId);
         if (!sel) return;
-        const station = getStation();
+        const station = getLoginStation();
         const items = await loadWorkItemsForTab(station, tabType);
-        const saved = getSavedWorkItem(station, tabType);
 
         sel.innerHTML = items
             .map(name => `<option value="${API.escapeHtml(name)}">${API.escapeHtml(name)}</option>`)
             .join('');
 
-        if (saved && items.includes(saved)) {
-            sel.value = saved;
-        } else {
-            sel.value = items[0] || '';
-            if (sel.value) saveSelectedWorkItem(station, tabType, sel.value);
-        }
-
-        if (sel.dataset.workItemBound !== '1') {
-            sel.dataset.workItemBound = '1';
-            sel.addEventListener('change', () => {
-                saveSelectedWorkItem(getStation(), tabType, sel.value);
-            });
+        if (items.length > 0) {
+            sel.value = items[0];
+            sel.selectedIndex = 0;
         }
     }
 
@@ -163,7 +138,6 @@
         }
     }
 
-    // 進入分頁或送出完成後呼叫：公用機台模式先停在操作藥師；個人鎖定模式跳過操作藥師
     function applyCursorFlowForSection(mode) {
         const cfg = getSectionConfig(mode);
         const isManual = Boolean(document.getElementById(cfg.manualRadioId)?.checked);
@@ -273,6 +247,8 @@
         return [];
     }
 
+    let maintenanceItemsCache = [];
+
     function renderMaintenanceRowsHtml(rows) {
         return rows.map((r, idx) => {
             const isActive = Number(r.is_active) === 1;
@@ -282,8 +258,8 @@
                 <tr class="${isActive ? '' : 'table-light text-muted'}">
                     <td class="fw-bold">
                         <span class="me-1">${API.escapeHtml(String(r.sort_order ?? idx + 1))}</span>
-                        <button type="button" class="btn btn-xs btn-sm btn-outline-secondary py-0 px-1" ${!prevId ? 'disabled' : ''} onclick="moveCtrlWorkItemOrder(${r.id}, ${prevId})">↑</button>
-                        <button type="button" class="btn btn-xs btn-sm btn-outline-secondary py-0 px-1" ${!nextId ? 'disabled' : ''} onclick="moveCtrlWorkItemOrder(${r.id}, ${nextId})">↓</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" ${!prevId ? 'disabled' : ''} onclick="moveCtrlWorkItemOrder(${r.id}, ${prevId})">↑</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" ${!nextId ? 'disabled' : ''} onclick="moveCtrlWorkItemOrder(${r.id}, ${nextId})">↓</button>
                     </td>
                     <td>${API.escapeHtml(r.station || '')}</td>
                     <td><span class="badge ${r.tab_type === '調劑' ? 'bg-danger' : 'bg-warning text-dark'}">${API.escapeHtml(r.tab_type || '')}</span></td>
@@ -298,15 +274,13 @@
         }).join('');
     }
 
-    let maintenanceItemsCache = [];
-
     async function renderWorkItemsMaintenanceTable() {
         const tbody = document.getElementById('ctrlWorkItemsTableBody');
         const badge = document.getElementById('ctrlWorkItemCountBadge');
         if (!tbody) return;
 
-        const station = document.getElementById('workItemStationSelect')?.value || getStation();
-        const tabType = document.getElementById('workItemTabSelect')?.value || '調劑';
+        const station = getMaintStation();
+        const tabType = document.getElementById('workItemTabSelect')?.value || '全部';
         const items = await loadMaintenanceWorkItems(station, tabType);
         maintenanceItemsCache = items;
 
@@ -435,7 +409,7 @@
         if (addBtn && addBtn.dataset.bound !== '1') {
             addBtn.dataset.bound = '1';
             addBtn.addEventListener('click', async () => {
-                const station = (stSel?.value || getStation()).trim();
+                const station = (stSel?.value || getLoginStation()).trim();
                 if (station === '全部') {
                     await Swal.fire('請選擇單一單位', '新增工作項目時請先選擇具體的作業單位（不可為全部）', 'warning');
                     return;
