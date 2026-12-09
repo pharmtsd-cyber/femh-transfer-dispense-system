@@ -294,32 +294,185 @@
         const row = ctrlHistRowsCache.find(r => Number(r.id) === Number(txId));
         if (!row || isVoidRow(row)) return;
 
+        const defaultOp = window.currentUser?.empId
+            ? { empId: window.currentUser.empId, name: window.currentUser.name || '' }
+            : null;
+        let selectedOp = defaultOp ? { ...defaultOp } : null;
+        let activeIdx = -1;
+
         const res = await Swal.fire({
-            title: '標記為異常',
+            title: '標記異常驗證',
             html: `
                 <div class="text-start small">
                     <div class="mb-2"><strong>藥品：</strong>${API.escapeHtml(row.inv_code || '')} - ${API.escapeHtml(row.drug_name || '')}</div>
-                    <label for="swalCtrlAbnReason" class="form-label fw-bold text-danger mb-1">異常原因說明（不可空白）</label>
-                    <input type="text" id="swalCtrlAbnReason" class="form-control form-control-sm" value="${API.escapeHtml(row.sap_reason || '')}" placeholder="請輸入異常原因">
+                    <div class="mb-2 position-relative">
+                        <label for="swalAbnOpInput" class="form-label fw-bold mb-1">操作藥師（可輸入姓名／員編，↑↓ 選取，Enter 確認）：</label>
+                        <input type="text" id="swalAbnOpInput" class="form-control form-control-sm" autocomplete="off"
+                            value="${defaultOp ? API.escapeHtml(`${defaultOp.name} (${defaultOp.empId})`) : ''}"
+                            placeholder="輸入員編或姓名...">
+                        <div id="swalAbnOpDropdown" class="list-group position-absolute w-100 shadow" style="z-index: 2050; max-height: 160px; overflow-y: auto; display: none;"></div>
+                        <div id="swalAbnOpSelected" class="text-primary fw-bold mt-1">
+                            ${defaultOp ? `已選：${API.escapeHtml(defaultOp.name)} (${API.escapeHtml(defaultOp.empId)})` : '尚未選擇藥師'}
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label for="swalAbnPwdInput" class="form-label fw-bold mb-1">藥師密碼：</label>
+                        <input type="password" id="swalAbnPwdInput" class="form-control form-control-sm" autocomplete="new-password" placeholder="請輸入登入密碼後按 Enter">
+                    </div>
+                    <div>
+                        <label for="swalAbnReasonInput" class="form-label fw-bold text-danger mb-1">異常原因說明（不可空白）：</label>
+                        <input type="text" id="swalAbnReasonInput" class="form-control form-control-sm" autocomplete="off" value="${API.escapeHtml(row.sap_reason || '')}" placeholder="請輸入異常原因">
+                    </div>
                 </div>
             `,
             showCancelButton: true,
             confirmButtonText: '確認標記異常',
             cancelButtonText: '取消',
             confirmButtonColor: '#f59e0b',
+            focusConfirm: false,
+            didOpen: () => {
+                const opInput = document.getElementById('swalAbnOpInput');
+                const dropEl = document.getElementById('swalAbnOpDropdown');
+                const selEl = document.getElementById('swalAbnOpSelected');
+                const pwdInput = document.getElementById('swalAbnPwdInput');
+                const reasonInput = document.getElementById('swalAbnReasonInput');
+                let matches = [];
+
+                const chooseUser = (u) => {
+                    if (!u) return;
+                    selectedOp = { empId: u.empId, name: u.name };
+                    opInput.value = `${u.name} (${u.empId})`;
+                    if (selEl) selEl.textContent = `已選：${u.name} (${u.empId})`;
+                    dropEl.style.display = 'none';
+                    matches = [];
+                    activeIdx = -1;
+                    setTimeout(() => {
+                        pwdInput?.focus();
+                        pwdInput?.select();
+                    }, 30);
+                };
+
+                const renderMatches = (q) => {
+                    const kw = (q || '').trim().toUpperCase();
+                    dropEl.innerHTML = '';
+                    activeIdx = -1;
+                    if (!kw) {
+                        dropEl.style.display = 'none';
+                        return;
+                    }
+                    matches = (window.realUserDB || []).filter(u =>
+                        (u.empId || '').toUpperCase().includes(kw) ||
+                        (u.name || '').toUpperCase().includes(kw)
+                    ).slice(0, 12);
+
+                    if (!matches.length) {
+                        dropEl.innerHTML = '<div class="list-group-item small text-muted py-1">查無符合藥師</div>';
+                        dropEl.style.display = 'block';
+                        return;
+                    }
+
+                    dropEl.innerHTML = matches.map((u, idx) => `
+                        <button type="button" class="list-group-item list-group-item-action small py-1 ${idx === 0 ? 'active' : ''}" data-idx="${idx}">
+                            ${API.escapeHtml(u.name)} (${API.escapeHtml(u.empId)})
+                        </button>
+                    `).join('');
+                    activeIdx = 0;
+                    dropEl.style.display = 'block';
+
+                    dropEl.querySelectorAll('[data-idx]').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            chooseUser(matches[parseInt(btn.getAttribute('data-idx'), 10)]);
+                        });
+                    });
+                };
+
+                opInput?.addEventListener('input', (e) => {
+                    selectedOp = null;
+                    if (selEl) selEl.textContent = '請從下拉清單選擇藥師';
+                    renderMatches(e.target.value);
+                });
+
+                opInput?.addEventListener('keydown', (e) => {
+                    const btns = Array.from(dropEl.querySelectorAll('button[data-idx]'));
+                    if (e.key === 'ArrowDown' && btns.length) {
+                        e.preventDefault();
+                        activeIdx = (activeIdx + 1) % btns.length;
+                        btns.forEach((b, i) => b.classList.toggle('active', i === activeIdx));
+                    } else if (e.key === 'ArrowUp' && btns.length) {
+                        e.preventDefault();
+                        activeIdx = (activeIdx - 1 + btns.length) % btns.length;
+                        btns.forEach((b, i) => b.classList.toggle('active', i === activeIdx));
+                    } else if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (btns.length) {
+                            chooseUser(matches[activeIdx >= 0 ? activeIdx : 0]);
+                        } else if (selectedOp?.empId) {
+                            pwdInput?.focus();
+                            pwdInput?.select();
+                        }
+                    }
+                });
+
+                pwdInput?.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        reasonInput?.focus();
+                        reasonInput?.select();
+                    }
+                });
+
+                setTimeout(() => {
+                    opInput?.focus();
+                    opInput?.select();
+                }, 50);
+            },
             preConfirm: () => {
-                const reason = (document.getElementById('swalCtrlAbnReason')?.value || '').trim();
+                const rawInput = (document.getElementById('swalAbnOpInput')?.value || '').trim();
+                if (!selectedOp?.empId && rawInput) {
+                    const m = rawInput.match(/\(([^)]+)\)$/);
+                    const idCand = (m ? m[1] : rawInput).trim().toUpperCase();
+                    const found = (window.realUserDB || []).find(u =>
+                        (u.empId || '').toUpperCase() === idCand || (u.name || '').toUpperCase() === rawInput.toUpperCase()
+                    );
+                    if (found) selectedOp = { empId: found.empId, name: found.name };
+                }
+
+                const pwd = (document.getElementById('swalAbnPwdInput')?.value || '').trim();
+                const reason = (document.getElementById('swalAbnReasonInput')?.value || '').trim();
+
+                if (!selectedOp?.empId) {
+                    Swal.showValidationMessage('請先選擇操作藥師');
+                    return false;
+                }
+                if (!pwd) {
+                    Swal.showValidationMessage('請輸入藥師密碼');
+                    return false;
+                }
                 if (!reason) {
                     Swal.showValidationMessage('異常原因說明不可空白');
                     return false;
                 }
-                return reason;
+                return { empId: selectedOp.empId, name: selectedOp.name, password: pwd, reason };
             }
         });
 
-        if (!res.isConfirmed) return;
-        await updateReviewStatus([row.id], '異常', res.value);
-        await Swal.fire({ icon: 'success', title: '已標記為異常', timer: 1200, showConfirmButton: false });
+        if (!res.isConfirmed || !res.value) return;
+
+        try {
+            await API.post('login', { userId: res.value.empId, password: res.value.password });
+            await API.post('updateCtrlReviewStatus', {
+                ids: [row.id],
+                review_status: '異常',
+                review_reason: res.value.reason,
+                operator_id: res.value.empId,
+                operator_name: res.value.name
+            });
+            selectedCtrlHistIds.clear();
+            await window.fetchCtrlHistoryFromDB();
+            await Swal.fire({ icon: 'success', title: '已標記為異常', timer: 1200, showConfirmButton: false });
+        } catch (err) {
+            await Swal.fire('標記失敗', err.message || '藥師密碼驗證失敗', 'error');
+        }
     };
 
     window.fetchCtrlHistoryFromDB = async function () {
@@ -365,7 +518,7 @@
         const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `確認管藥清單_${getTodayDateStr()}.csv`;
+        a.download = `覆核管制藥_${getTodayDateStr()}.csv`;
         a.click();
     }
 
