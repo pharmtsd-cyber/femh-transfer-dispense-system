@@ -421,7 +421,7 @@ window.loadTodayCtrlRetList = async function() {
                 </td>
             </tr>
         `;
-    }).join('') || `<tr><td colspan="6" class="text-muted py-3">今日尚無管藥退藥紀錄</td></tr>`;
+    }).join('') || `<tr><td colspan="7" class="text-muted py-3">今日尚無管藥退藥紀錄</td></tr>`;
 };
 
 window.voidCtrlReturnRecord = async function(txId) {
