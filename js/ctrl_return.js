@@ -23,9 +23,7 @@ window.initCtrlReturnSection = function() {
     if (!window.currentUser?.station) return;
     window.syncCtrlWorkLockUI?.();
     document.getElementById('ctrlRetStationDisplay').innerText = `📍 目前工作站：${window.currentUser.station}`;
-    const select = document.getElementById('ctrlRetActionType');
-    const opts = (window.sysParamsDB || []).filter(p => p.title === '管藥作業項目' && p.item_value === 1);
-    select.innerHTML = opts.map(o => `<option value="${API.escapeHtml(o.item_name)}">${API.escapeHtml(o.item_name)}</option>`).join('');
+    window.refreshCtrlWorkItems?.();
     setCtrlRetOp(window.currentUser.empId, window.currentUser.name);
 };
 
@@ -46,6 +44,7 @@ function handleCtrlRetOpSearch(e) {
             setCtrlRetOp(u.empId, u.name);
             list.innerHTML = '';
             e.target.value = '';
+            window.notifyCtrlOperatorSelected?.('return');
         });
         list.appendChild(div);
     });
@@ -60,6 +59,7 @@ function toggleCtrlRetMode() {
 window.applyCtrlRetWorkModeChange = function() {
     if (window.workMode === 'public') setCtrlRetOp('', '');
     else if (window.currentUser) setCtrlRetOp(window.currentUser.empId, window.currentUser.name);
+    window.applyCtrlCursorFlow?.('return');
 };
 
 function handleCtrlRetBarcode(e) {
@@ -179,27 +179,8 @@ async function submitCtrlRetTx(data) {
         });
         document.getElementById('ctrlRetRemarkInput').value = '';
         await window.loadTodayCtrlList?.();
+        window.notifyCtrlTxCompleted?.('return');
     } catch (err) {
         alert("❌ 退藥寫入失敗：" + err.message);
-    }
-}
-
-async function initCtrlReturnWorkItemsAndCursor() {
-    if (typeof window.refreshCtrlWorkItems === 'function') {
-        await window.refreshCtrlWorkItems();
-    }
-    if (typeof window.applyCtrlCursorFlow === 'function') {
-        window.applyCtrlCursorFlow('return');
-    }
-}
-
-function onCtrlReturnOperatorPicked(opInputEl) {
-    if (!opInputEl) return;
-    opInputEl.dispatchEvent(new Event('change'));
-}
-
-function onCtrlReturnSubmitSuccess() {
-    if (typeof window.applyCtrlCursorFlow === 'function') {
-        window.applyCtrlCursorFlow('return');
     }
 }
