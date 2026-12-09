@@ -420,6 +420,9 @@ window.switchTab = function(tabName) {
     if ((tabName === 'ctrl-list-setup' || tabName === 'unit-setup' || tabName === 'work-item-setup') && !window.currentUser?.isAdmin) {
         tabName = 'transfer';
     }
+    if (tabName === 'transfer' || tabName === 'ctrl-drug' || tabName === 'ctrl-return') {
+        window.applyCtrlCursorFlow?.(tabName);
+    }
 
     document.querySelectorAll('#mainTabs .nav-link').forEach(t => t.classList.remove('active'));
     document.querySelector(`#mainTabs .nav-link[data-tab="${tabName}"]`)?.classList.add('active');
