@@ -8,11 +8,20 @@
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
     }
 
-    function isReturnRow(r) {
-        return String(r.action_type || '').includes('退藥') || Number(r.quantity) > 0;
+    function isVoidRow(r) {
+        return r.record_status === '已作廢';
+    }
+
+    function classifyCtrlCategory(r) {
+        const cat = String(r.record_category || '').trim();
+        const act = String(r.action_type || '').trim();
+        if (cat === '調撥' || act.includes('調撥')) return '調撥管制藥';
+        if (act.includes('退藥') || Number(r.quantity) > 0) return '退藥';
+        return '調劑';
     }
 
     function getReviewStatusText(r) {
+        if (isVoidRow(r)) return '免覆核';
         return (r.sap_status || '').trim() || '待處理';
     }
 
@@ -27,21 +36,27 @@
         const revFilter = document.getElementById('ctrlHistReviewStatus')?.value || '全部';
 
         return (rows || []).filter(r => {
-            if (typeFilter === '調劑' && isReturnRow(r)) return false;
-            if (typeFilter === '退藥' && !isReturnRow(r)) return false;
+            const catLabel = classifyCtrlCategory(r);
+            if (typeFilter !== '全部' && catLabel !== typeFilter) return false;
 
             if (kw) {
-                const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.patient_no || ''} ${r.operator_name || ''}`.toUpperCase();
+                const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.patient_no || ''} ${r.operator_name || ''} ${r.out_dept || ''} ${r.in_dept || ''}`.toUpperCase();
                 if (!hay.includes(kw)) return false;
             }
 
-            const st = getReviewStatusText(r);
-            if (revFilter !== '全部' && st !== revFilter) return false;
+            if (revFilter !== '全部') {
+                if (isVoidRow(r)) return false;
+                const st = getReviewStatusText(r);
+                if (st !== revFilter) return false;
+            }
             return true;
         });
     }
 
     function renderStatusBadge(r) {
+        if (isVoidRow(r)) {
+            return '<span class="badge bg-light text-muted border">免覆核（已作廢）</span>';
+        }
         const st = getReviewStatusText(r);
         if (st === '已覆核') return '<span class="badge bg-success">已覆核</span>';
         if (st === '異常') {
@@ -52,19 +67,31 @@
     }
 
     function renderRowHtml(r, groupAttr = '') {
-        const isVoid = r.record_status === '已作廢';
-        const checked = selectedCtrlHistIds.has(Number(r.id)) ? 'checked' : '';
-        const voidBtn = isVoid
+        const voided = isVoidRow(r);
+        const catLabel = classifyCtrlCategory(r);
+        const badgeClass = catLabel === '調撥管制藥'
+            ? 'bg-primary'
+            : (catLabel === '退藥' ? 'bg-warning text-dark' : 'bg-danger');
+
+        const detailInfo = catLabel === '調撥管制藥'
+            ? `<div class="small text-muted">${API.escapeHtml(r.out_dept || '-')} → ${API.escapeHtml(r.in_dept || '-')}</div>`
+            : '';
+
+        const voidBtn = voided
             ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(String(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
             : '-';
 
         return `
-            <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
+            <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td>
-                    ${!isVoid ? `<input type="checkbox" class="form-check-input ctrl-hist-chk" data-id="${r.id}" data-group="${API.escapeHtml(groupAttr)}" ${checked}>` : '-'}
+                    ${!voided ? `<input type="checkbox" class="form-check-input ctrl-hist-chk" data-id="${r.id}" data-group="${API.escapeHtml(groupAttr)}" ${selectedCtrlHistIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}
                 </td>
                 <td class="font-monospace small">${API.escapeHtml(r.created_at || '')}</td>
-                <td><span class="badge ${isReturnRow(r) ? 'bg-warning text-dark' : 'bg-danger'}">${API.escapeHtml(r.action_type || '')}</span></td>
+                <td>
+                    <span class="badge ${badgeClass}">${API.escapeHtml(catLabel)}</span>
+                    <div class="small mt-1">${API.escapeHtml(r.action_type || '')}</div>
+                    ${detailInfo}
+                </td>
                 <td class="font-monospace small">${API.escapeHtml(r.prescribe_date || '-')}</td>
                 <td class="text-start">
                     <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
@@ -73,10 +100,10 @@
                 <td class="fw-bold ${Number(r.quantity) < 0 ? 'text-danger' : 'text-success'}">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                 <td class="small">${API.escapeHtml(r.patient_no || '-')}</td>
                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
-                <td><span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
+                <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
                 <td>
                     ${renderStatusBadge(r)}
-                    ${r.sap_reason ? `<div class="small text-muted text-truncate" style="max-width:120px;" title="${API.escapeHtml(r.sap_reason)}">${API.escapeHtml(r.sap_reason)}</div>` : ''}
+                    ${!voided && r.sap_reason ? `<div class="small text-muted text-truncate" style="max-width:120px;" title="${API.escapeHtml(r.sap_reason)}">${API.escapeHtml(r.sap_reason)}</div>` : ''}
                 </td>
                 <td>${voidBtn}</td>
             </tr>
@@ -130,7 +157,7 @@
                 <tr>
                     <th style="width:36px;">選</th>
                     <th>時間</th>
-                    <th>項目</th>
+                    <th>作業／項目</th>
                     <th>處方日期</th>
                     <th>藥品</th>
                     <th>數量</th>
@@ -162,29 +189,32 @@
                 </div>
             `;
         } else {
+            const sectionOrder = ['調劑', '退藥', '調撥管制藥'];
             const groups = {};
             rows.forEach(r => {
-                const key = `${isReturnRow(r) ? '退藥' : '調劑'}｜${r.action_type || '未分類'}`;
+                const key = classifyCtrlCategory(r);
                 if (!groups[key]) groups[key] = [];
                 groups[key].push(r);
             });
-            const keys = Object.keys(groups);
-            if (groupBadge) groupBadge.textContent = `${keys.length} 組`;
+            const orderedKeys = sectionOrder.filter(k => groups[k] && groups[k].length > 0);
+            if (groupBadge) groupBadge.textContent = `${orderedKeys.length} 分段`;
 
-            container.innerHTML = keys.map((k, idx) => {
+            container.innerHTML = orderedKeys.map((k, idx) => {
                 const list = groups[k];
-                const sumQty = list.filter(x => x.record_status === '正常').reduce((acc, x) => acc + Number(x.quantity || 0), 0);
+                const normalList = list.filter(x => !isVoidRow(x));
+                const sumQty = normalList.reduce((acc, x) => acc + Number(x.quantity || 0), 0);
+                const unreviewedCount = normalList.filter(x => (x.sap_status || '').trim() !== '已覆核').length;
                 const grpToken = `grp_${idx}`;
                 return `
                     <div class="card mb-3 border-danger">
                         <div class="card-header bg-danger bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
                             <div>
                                 <strong class="text-danger me-2">${API.escapeHtml(k)}</strong>
-                                <span class="small fw-bold">筆數：${list.length} 筆｜正常數量加總：${sumQty}</span>
+                                <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${list.length} 筆）｜待覆核：${unreviewedCount} 筆｜正常數量加總：${sumQty}</span>
                             </div>
                             <div class="d-flex gap-1">
-                                <button type="button" class="btn btn-xs btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${grpToken}">全選此作業</button>
-                                <button type="button" class="btn btn-xs btn-sm btn-outline-secondary py-0 px-2 ctrl-group-deselect-all" data-group="${grpToken}">全取</button>
+                                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${grpToken}">全選此作業</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 ctrl-group-deselect-all" data-group="${grpToken}">全取</button>
                             </div>
                         </div>
                         <div class="table-responsive">
@@ -203,12 +233,17 @@
     }
 
     async function updateReviewStatus(ids, reviewStatus, reviewReason) {
-        if (!ids.length) {
-            await Swal.fire('請先勾選紀錄', '請至少勾選一筆正常紀錄', 'warning');
+        const validIds = (ids || []).filter(id => {
+            const row = ctrlHistRowsCache.find(r => Number(r.id) === Number(id));
+            return row && !isVoidRow(row);
+        });
+
+        if (!validIds.length) {
+            await Swal.fire('請先勾選紀錄', '已作廢紀錄免覆核，請勾選正常紀錄', 'warning');
             return;
         }
         await API.post('updateCtrlReviewStatus', {
-            ids,
+            ids: validIds,
             review_status: reviewStatus,
             review_reason: reviewReason || '',
             operator_id: window.currentUser?.empId || '',
@@ -221,7 +256,7 @@
     window.fetchCtrlHistoryFromDB = async function () {
         const startDate = document.getElementById('ctrlHistStartDate')?.value || '';
         const endDate = document.getElementById('ctrlHistEndDate')?.value || '';
-        const rows = await API.get('getTransactions', { startDate, endDate, category: '調劑', isCtrl: '1' });
+        const rows = await API.get('getTransactions', { startDate, endDate, isCtrl: '1' });
         ctrlHistRowsCache = Array.isArray(rows) ? rows : [];
         renderCtrlHistoryView();
     };
@@ -249,16 +284,16 @@
             Swal.fire('無資料可匯出', '目前篩選條件下沒有紀錄', 'info');
             return;
         }
-        const headers = ['時間', '項目', '處方日期', '藥品代碼', '藥品名稱', '數量', '病歷號', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
+        const headers = ['時間', '分類', '項目', '處方日期', '藥品代碼', '藥品名稱', '數量', '病歷號', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
         const csvLines = [headers.join(',')].concat(rows.map(r => [
-            r.created_at, r.action_type, r.prescribe_date, r.inv_code, r.drug_name,
-            r.quantity, r.patient_no, r.operator_name, r.record_status, getReviewStatusText(r), r.sap_reason
+            r.created_at, classifyCtrlCategory(r), r.action_type, r.prescribe_date, r.inv_code, r.drug_name,
+            r.quantity, r.patient_no, r.operator_name, r.record_status, getReviewStatusText(r), isVoidRow(r) ? '' : r.sap_reason
         ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')));
 
         const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `管藥紀錄_${getTodayDateStr()}.csv`;
+        a.download = `確認管藥清單_${getTodayDateStr()}.csv`;
         a.click();
     }
 
