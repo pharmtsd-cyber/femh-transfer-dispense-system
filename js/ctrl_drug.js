@@ -17,9 +17,7 @@ window.initCtrlDrugSection = function() {
     if (!window.currentUser?.station) return;
     window.syncCtrlWorkLockUI?.();
     document.getElementById('ctrlStationDisplay').innerText = `📍 目前工作站：${window.currentUser.station}`;
-    const select = document.getElementById('ctrlActionType');
-    const opts = (window.sysParamsDB || []).filter(p => p.title === '管藥作業項目' && p.item_value === -1);
-    select.innerHTML = opts.map(o => `<option value="${API.escapeHtml(o.item_name)}">${API.escapeHtml(o.item_name)}</option>`).join('');
+    window.refreshCtrlWorkItems?.();
     setCtrlOp(window.currentUser.empId, window.currentUser.name);
     loadTodayCtrlList();
 };
@@ -41,6 +39,7 @@ function handleCtrlOpSearch(e) {
             setCtrlOp(u.empId, u.name);
             list.innerHTML = '';
             e.target.value = '';
+            window.notifyCtrlOperatorSelected?.('dispense');
         });
         list.appendChild(div);
     });
@@ -56,6 +55,7 @@ function toggleCtrlMode() {
 window.applyCtrlWorkModeChange = function() {
     if (window.workMode === 'public') setCtrlOp('', '');
     else if (window.currentUser) setCtrlOp(window.currentUser.empId, window.currentUser.name);
+    window.applyCtrlCursorFlow?.('dispense');
 };
 
 async function handleCtrlBarcode(e) {
@@ -153,6 +153,7 @@ async function submitCtrlTx(data) {
         });
         document.getElementById('ctrlRemarkInput').value = '';
         await loadTodayCtrlList();
+        window.notifyCtrlTxCompleted?.('dispense');
     } catch (err) {
         alert("❌ 管藥寫入失敗：" + err.message);
     }
@@ -181,23 +182,3 @@ window.loadTodayCtrlList = async function() {
         if (el) el.innerText = `${rows.length} 筆`;
     });
 };
-
-async function initCtrlDrugWorkItemsAndCursor() {
-    if (typeof window.refreshCtrlWorkItems === 'function') {
-        await window.refreshCtrlWorkItems();
-    }
-    if (typeof window.applyCtrlCursorFlow === 'function') {
-        window.applyCtrlCursorFlow('dispense');
-    }
-}
-
-function onCtrlDrugOperatorPicked(opInputEl) {
-    if (!opInputEl) return;
-    opInputEl.dispatchEvent(new Event('change'));
-}
-
-function onCtrlDrugSubmitSuccess() {
-    if (typeof window.applyCtrlCursorFlow === 'function') {
-        window.applyCtrlCursorFlow('dispense');
-    }
-}
