@@ -452,4 +452,7 @@ window.switchTab = function(tabName) {
     if (tabName === 'export-summary') {
         window.initExportSummaryView?.();
     }
+    if (tabName === 'ctrl-query-only') {
+        window.fetchCtrlQueryOnlyFromDB?.();
+    }
 };
