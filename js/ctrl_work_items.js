@@ -441,6 +441,11 @@
                     return;
                 }
                 const tabType = (tabSel?.value || '調劑').trim();
+                if (tabType === '全部') {
+                    await Swal.fire('請選擇分頁類別', '新增工作項目時請先選擇「調劑」或「退藥」（不可為全部）', 'warning');
+                    tabSel?.focus();
+                    return;
+                }
                 const itemName = (nameInput?.value || '').trim();
                 if (!itemName) {
                     await Swal.fire('請輸入名稱', '請先輸入工作項目名稱', 'warning');
