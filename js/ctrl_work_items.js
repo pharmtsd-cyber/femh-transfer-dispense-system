@@ -321,14 +321,14 @@
         populateWorkItemSelect('ctrlRetActionType', '退藥');
         renderWorkItemsMaintenanceTable();
 
-        document.querySelectorAll('#mainTabs .nav-link').forEach(link => {
+    document.querySelectorAll('#mainTabs .nav-link').forEach(link => {
             link.addEventListener('click', () => {
                 const tab = link.getAttribute('data-tab');
                 if (tab === 'ctrl-drug') {
                     populateWorkItemSelect('ctrlActionType', '調劑').then(() => applyCursorFlowForSection('dispense'));
                 } else if (tab === 'ctrl-return') {
                     populateWorkItemSelect('ctrlRetActionType', '退藥').then(() => applyCursorFlowForSection('return'));
-                } else if (tab === 'ctrl-list-setup') {
+                } else if (tab === 'work-item-setup') {
                     bindMaintenanceEvents();
                     renderWorkItemsMaintenanceTable();
                 }
