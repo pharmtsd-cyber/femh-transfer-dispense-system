@@ -118,6 +118,10 @@ function focusTransferDrugInput() {
 }
 
 function focusTransferInitialCursor() {
+    if (typeof window.applyCtrlCursorFlow === 'function') {
+        window.applyCtrlCursorFlow('transfer');
+        return;
+    }
     setTimeout(() => {
         if (window.workMode === 'public') {
             document.getElementById('operatorSearchInput')?.focus();
@@ -191,7 +195,11 @@ function selectTransferOperatorItem(user) {
     if (listDiv) listDiv.innerHTML = '';
     transferOpActiveIdx = -1;
 
-    focusTransferDrugInput();
+    if (typeof window.notifyCtrlOperatorSelected === 'function') {
+        window.notifyCtrlOperatorSelected('transfer');
+    } else {
+        focusTransferDrugInput();
+    }
 }
 
 function highlightTransferOpItems(listDiv) {
@@ -282,7 +290,11 @@ function bindTransferOperatorEvents() {
                     return;
                 }
                 if (window.selectedTransferOperator?.empId) {
-                    focusTransferDrugInput();
+                    if (typeof window.notifyCtrlOperatorSelected === 'function') {
+                        window.notifyCtrlOperatorSelected('transfer');
+                    } else {
+                        focusTransferDrugInput();
+                    }
                 }
             }
         });
@@ -593,13 +605,17 @@ window.onTransferSubmittedSuccess = async function() {
 
     await window.loadRecentTwoDaysTransfers?.();
 
-    setTimeout(() => {
-        if (isPublic) {
-            document.getElementById('operatorSearchInput')?.focus();
-        } else {
-            document.getElementById('barcodeInput')?.focus();
-        }
-    }, 60);
+    if (typeof window.notifyCtrlTxCompleted === 'function') {
+        window.notifyCtrlTxCompleted('transfer');
+    } else {
+        setTimeout(() => {
+            if (isPublic) {
+                document.getElementById('operatorSearchInput')?.focus();
+            } else {
+                document.getElementById('barcodeInput')?.focus();
+            }
+        }, 60);
+    }
 };
 
 function getTaipeiDateStr(offsetDays = 0) {
