@@ -116,14 +116,20 @@ document.addEventListener('DOMContentLoaded', () => {
     bindCtrlDispenseListControls();
 });
 
-window.initCtrlDrugSection = function() {
+window.initCtrlDrugSection = async function() {
     if (!window.currentUser?.station) return;
     window.syncCtrlWorkLockUI?.();
     document.getElementById('ctrlStationDisplay').innerText = `📍 目前工作站：${window.currentUser.station}`;
     window.refreshCtrlWorkItems?.();
     resetCtrlDrugManualForm();
     setCtrlOp(window.currentUser.empId, window.currentUser.name);
-    loadTodayCtrlList();
+
+    if (!Array.isArray(window.handoverList) || window.handoverList.length === 0) {
+        try {
+            window.handoverList = await API.get("getHandovers", { station: window.currentUser.station });
+        } catch (_) {}
+    }
+    await loadTodayCtrlList();
 };
 
 function setCtrlOp(id, name) {
