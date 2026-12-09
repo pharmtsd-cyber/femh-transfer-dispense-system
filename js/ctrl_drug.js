@@ -1,5 +1,6 @@
 // js/ctrl_drug.js
 let tempManualCtrlDrug = null;
+let ctrlOpActiveIdx = -1;
 
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('ctrlModeBarcode')?.addEventListener('change', toggleCtrlMode);
@@ -8,8 +9,10 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('ctrlDrugSearchInput')?.addEventListener('input', handleCtrlFuzzy);
     document.getElementById('ctrlManualQtyInput')?.addEventListener('keypress', handleCtrlManualQty);
     document.getElementById('ctrlOperatorSearchInput')?.addEventListener('input', handleCtrlOpSearch);
+    document.getElementById('ctrlOperatorSearchInput')?.addEventListener('keydown', handleCtrlOpKeydown);
     document.getElementById('ctrlResetOperatorBtn')?.addEventListener('click', () => {
         if (window.currentUser) setCtrlOp(window.currentUser.empId, window.currentUser.name);
+        window.applyCtrlCursorFlow?.('dispense');
     });
 });
 
@@ -27,22 +30,76 @@ function setCtrlOp(id, name) {
     document.getElementById('ctrlOperatorDisplay').innerText = id ? `${name} (${id})` : '未指定';
 }
 
+function pickCtrlOpUser(u, inputEl, listEl) {
+    if (!u) return;
+    setCtrlOp(u.empId, u.name);
+    if (listEl) listEl.innerHTML = '';
+    if (inputEl) inputEl.value = `${u.name} (${u.empId})`;
+    ctrlOpActiveIdx = -1;
+    window.notifyCtrlOperatorSelected?.('dispense');
+}
+
+function highlightCtrlOpItems(list) {
+    const items = Array.from(list.querySelectorAll('.ctrl-op-item'));
+    items.forEach((el, idx) => {
+        const active = idx === ctrlOpActiveIdx;
+        el.classList.toggle('active', active);
+        el.style.backgroundColor = active ? '#ffe5e8' : '';
+        if (active) el.scrollIntoView({ block: 'nearest' });
+    });
+}
+
 function handleCtrlOpSearch(e) {
     const val = e.target.value.toUpperCase().trim();
     const list = document.getElementById('ctrl-operator-autocomplete-list');
     list.innerHTML = '';
+    ctrlOpActiveIdx = -1;
     if (!val) return;
-    window.realUserDB.filter(u => u.empId.includes(val) || u.name.includes(val)).slice(0, 10).forEach(u => {
+
+    const matches = (window.realUserDB || [])
+        .filter(u => (u.empId || '').toUpperCase().includes(val) || (u.name || '').toUpperCase().includes(val))
+        .slice(0, 10);
+
+    matches.forEach((u, idx) => {
         const div = document.createElement('div');
+        div.className = 'ctrl-op-item p-2 border-bottom';
+        div.style.cursor = 'pointer';
         div.innerHTML = `<strong>${API.escapeHtml(u.empId)}</strong> - ${API.escapeHtml(u.name)}`;
-        div.addEventListener('click', () => {
-            setCtrlOp(u.empId, u.name);
-            list.innerHTML = '';
-            e.target.value = '';
-            window.notifyCtrlOperatorSelected?.('dispense');
+        div.addEventListener('click', () => pickCtrlOpUser(u, e.target, list));
+        div.addEventListener('mouseenter', () => {
+            ctrlOpActiveIdx = idx;
+            highlightCtrlOpItems(list);
         });
         list.appendChild(div);
     });
+
+    if (matches.length > 0) {
+        ctrlOpActiveIdx = 0;
+        highlightCtrlOpItems(list);
+    }
+}
+
+function handleCtrlOpKeydown(e) {
+    const list = document.getElementById('ctrl-operator-autocomplete-list');
+    const items = list ? Array.from(list.querySelectorAll('.ctrl-op-item')) : [];
+
+    if (e.key === 'ArrowDown' && items.length) {
+        e.preventDefault();
+        ctrlOpActiveIdx = ctrlOpActiveIdx < 0 ? 0 : (ctrlOpActiveIdx + 1) % items.length;
+        highlightCtrlOpItems(list);
+    } else if (e.key === 'ArrowUp' && items.length) {
+        e.preventDefault();
+        ctrlOpActiveIdx = ctrlOpActiveIdx <= 0 ? items.length - 1 : ctrlOpActiveIdx - 1;
+        highlightCtrlOpItems(list);
+    } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (items.length) {
+            const targetIdx = ctrlOpActiveIdx >= 0 ? ctrlOpActiveIdx : 0;
+            items[targetIdx]?.click();
+        } else if (window.ctrlCurrentOperator?.empId) {
+            window.notifyCtrlOperatorSelected?.('dispense');
+        }
+    }
 }
 
 function toggleCtrlMode() {
