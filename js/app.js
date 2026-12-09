@@ -365,6 +365,19 @@ async function handleLogin() {
             navCtrlListTab.classList.toggle('hidden', !isAdmin);
         }
 
+        // 判斷是否為管理員（is_admin）或特定管理職務（mgmt_role）
+        const canManageWorkItems = Boolean(
+            user.is_admin === 1 ||
+            user.is_admin === true ||
+            String(user.is_admin || '').trim() === '1' ||
+            ['管理員', '組長', '主任', '副主任'].includes(String(user.mgmt_role || '').trim())
+        );
+        
+        const workItemTab = document.getElementById('navWorkItemSetupTab');
+        if (workItemTab) {
+            workItemTab.classList.toggle('hidden', !canManageWorkItems);
+        }
+        
         const navUnitSetupTab = document.getElementById('navUnitSetupTab');
         if (navUnitSetupTab) {
             navUnitSetupTab.classList.toggle('hidden', !isAdmin);
