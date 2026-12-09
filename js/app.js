@@ -96,6 +96,8 @@ function bindBaseUIEvents() {
 
     document.getElementById('loginBtn')?.addEventListener('click', handleLogin);
     document.getElementById('logoutBtn')?.addEventListener('click', () => location.reload());
+    document.getElementById('navWorkItemSetupTab')?.classList.add('hidden');
+    document.getElementById('content-work-item-setup')?.classList.add('hidden');
 
     document.querySelectorAll('#mainTabs .nav-link').forEach(tab => {
         tab.addEventListener('click', (e) => {
