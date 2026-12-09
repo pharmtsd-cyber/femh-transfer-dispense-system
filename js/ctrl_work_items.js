@@ -259,6 +259,47 @@
         }
     }
 
+    async function loadMaintenanceWorkItems(station, tabType) {
+        try {
+            if (typeof API !== 'undefined' && typeof API.get === 'function') {
+                const rows = await API.get('getCtrlWorkItems', {
+                    station,
+                    tabType,
+                    includeInactive: '1'
+                });
+                return Array.isArray(rows) ? rows : [];
+            }
+        } catch (_) {}
+        return [];
+    }
+
+    function renderMaintenanceRowsHtml(rows) {
+        return rows.map((r, idx) => {
+            const isActive = Number(r.is_active) === 1;
+            const prevId = idx > 0 ? rows[idx - 1].id : 0;
+            const nextId = idx < rows.length - 1 ? rows[idx + 1].id : 0;
+            return `
+                <tr class="${isActive ? '' : 'table-light text-muted'}">
+                    <td class="fw-bold">
+                        <span class="me-1">${API.escapeHtml(String(r.sort_order ?? idx + 1))}</span>
+                        <button type="button" class="btn btn-xs btn-sm btn-outline-secondary py-0 px-1" ${!prevId ? 'disabled' : ''} onclick="moveCtrlWorkItemOrder(${r.id}, ${prevId})">↑</button>
+                        <button type="button" class="btn btn-xs btn-sm btn-outline-secondary py-0 px-1" ${!nextId ? 'disabled' : ''} onclick="moveCtrlWorkItemOrder(${r.id}, ${nextId})">↓</button>
+                    </td>
+                    <td>${API.escapeHtml(r.station || '')}</td>
+                    <td><span class="badge ${r.tab_type === '調劑' ? 'bg-danger' : 'bg-warning text-dark'}">${API.escapeHtml(r.tab_type || '')}</span></td>
+                    <td class="text-start fw-bold">${API.escapeHtml(r.item_name || '')}</td>
+                    <td><span class="badge ${isActive ? 'bg-success' : 'bg-secondary'}">${isActive ? '啟用中' : '已停用'}</span></td>
+                    <td>
+                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 me-1" onclick="editCtrlWorkItemModal(${r.id})">編輯</button>
+                        <button type="button" class="btn btn-sm ${isActive ? 'btn-outline-danger' : 'btn-outline-success'} py-0 px-2" onclick="toggleCtrlWorkItemStatus(${r.id}, ${isActive ? 0 : 1})">${isActive ? '停用' : '啟用'}</button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    let maintenanceItemsCache = [];
+
     async function renderWorkItemsMaintenanceTable() {
         const tbody = document.getElementById('ctrlWorkItemsTableBody');
         const badge = document.getElementById('ctrlWorkItemCountBadge');
@@ -266,7 +307,8 @@
 
         const station = document.getElementById('workItemStationSelect')?.value || getStation();
         const tabType = document.getElementById('workItemTabSelect')?.value || '調劑';
-        const items = await loadWorkItemsForTab(station, tabType);
+        const items = await loadMaintenanceWorkItems(station, tabType);
+        maintenanceItemsCache = items;
 
         if (badge) badge.innerText = `${items.length} 項`;
         if (!items.length) {
@@ -274,19 +316,101 @@
             return;
         }
 
-        tbody.innerHTML = items
-            .map((name, idx) => `
-                <tr>
-                    <td class="fw-bold">${idx + 1}</td>
-                    <td>${API.escapeHtml(station)}</td>
-                    <td><span class="badge ${tabType === '調劑' ? 'bg-danger' : 'bg-warning text-dark'}">${API.escapeHtml(tabType)}</span></td>
-                    <td class="text-start fw-bold">${API.escapeHtml(name)}</td>
-                    <td><span class="badge bg-success">啟用中</span></td>
-                    <td><span class="text-muted small">預設／資料庫選項</span></td>
+        if (station === '全部') {
+            const grouped = {};
+            items.forEach(item => {
+                const st = item.station || '未分類';
+                if (!grouped[st]) grouped[st] = [];
+                grouped[st].push(item);
+            });
+            tbody.innerHTML = Object.keys(grouped).map(st => `
+                <tr class="table-secondary">
+                    <td colspan="6" class="text-start fw-bold">📍 ${API.escapeHtml(st)}（${grouped[st].length} 項）</td>
                 </tr>
-            `)
-            .join('');
+                ${renderMaintenanceRowsHtml(grouped[st])}
+            `).join('');
+        } else {
+            tbody.innerHTML = renderMaintenanceRowsHtml(items);
+        }
     }
+
+    window.moveCtrlWorkItemOrder = async function (idA, idB) {
+        if (!idA || !idB) return;
+        const itemA = maintenanceItemsCache.find(x => Number(x.id) === Number(idA));
+        const itemB = maintenanceItemsCache.find(x => Number(x.id) === Number(idB));
+        if (!itemA || !itemB) return;
+
+        await API.post('reorderCtrlWorkItems', {
+            items: [
+                { id: itemA.id, sort_order: Number(itemB.sort_order) },
+                { id: itemB.id, sort_order: Number(itemA.sort_order) }
+            ],
+            operator_name: window.currentUser?.name || ''
+        });
+        await window.refreshCtrlWorkItems();
+    };
+
+    window.toggleCtrlWorkItemStatus = async function (id, nextActive) {
+        await API.post('saveCtrlWorkItem', {
+            id,
+            is_active: nextActive,
+            operator_name: window.currentUser?.name || ''
+        });
+        await window.refreshCtrlWorkItems();
+    };
+
+    window.editCtrlWorkItemModal = async function (id) {
+        const item = maintenanceItemsCache.find(x => Number(x.id) === Number(id));
+        if (!item) return;
+
+        const res = await Swal.fire({
+            title: '編輯工作項目',
+            html: `
+                <div class="text-start small">
+                    <div class="mb-2"><strong>單位：</strong>${API.escapeHtml(item.station)}｜<strong>類別：</strong>${API.escapeHtml(item.tab_type)}</div>
+                    <div class="mb-2">
+                        <label class="form-label fw-bold mb-1">項目名稱</label>
+                        <input type="text" id="swalEditWorkItemName" class="form-control form-control-sm" value="${API.escapeHtml(item.item_name)}">
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label fw-bold mb-1">排序</label>
+                        <input type="number" id="swalEditWorkItemSort" class="form-control form-control-sm" value="${Number(item.sort_order || 1)}" min="1">
+                    </div>
+                    <div>
+                        <label class="form-label fw-bold mb-1">狀態</label>
+                        <select id="swalEditWorkItemActive" class="form-select form-select-sm">
+                            <option value="1" ${Number(item.is_active) === 1 ? 'selected' : ''}>啟用中</option>
+                            <option value="0" ${Number(item.is_active) !== 1 ? 'selected' : ''}>已停用</option>
+                        </select>
+                    </div>
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: '儲存',
+            cancelButtonText: '取消',
+            preConfirm: () => {
+                const itemName = (document.getElementById('swalEditWorkItemName')?.value || '').trim();
+                const sortOrder = parseInt(document.getElementById('swalEditWorkItemSort')?.value, 10);
+                const isActive = parseInt(document.getElementById('swalEditWorkItemActive')?.value, 10);
+                if (!itemName) {
+                    Swal.showValidationMessage('項目名稱不可為空');
+                    return false;
+                }
+                return { itemName, sortOrder: isNaN(sortOrder) ? 1 : sortOrder, isActive };
+            }
+        });
+
+        if (!res.isConfirmed) return;
+        await API.post('saveCtrlWorkItem', {
+            id: item.id,
+            item_name: res.value.itemName,
+            sort_order: res.value.sortOrder,
+            is_active: res.value.isActive,
+            operator_name: window.currentUser?.name || ''
+        });
+        await window.refreshCtrlWorkItems();
+        await Swal.fire({ icon: 'success', title: '已更新工作項目', timer: 1100, showConfirmButton: false });
+    };
 
     function bindMaintenanceEvents() {
         const stSel = document.getElementById('workItemStationSelect');
@@ -312,6 +436,10 @@
             addBtn.dataset.bound = '1';
             addBtn.addEventListener('click', async () => {
                 const station = (stSel?.value || getStation()).trim();
+                if (station === '全部') {
+                    await Swal.fire('請選擇單一單位', '新增工作項目時請先選擇具體的作業單位（不可為全部）', 'warning');
+                    return;
+                }
                 const tabType = (tabSel?.value || '調劑').trim();
                 const itemName = (nameInput?.value || '').trim();
                 if (!itemName) {
@@ -329,9 +457,7 @@
                         });
                     }
                     if (nameInput) nameInput.value = '';
-                    await renderWorkItemsMaintenanceTable();
-                    await populateWorkItemSelect('ctrlActionType', '調劑');
-                    await populateWorkItemSelect('ctrlRetActionType', '退藥');
+                    await window.refreshCtrlWorkItems();
                     await Swal.fire({
                         icon: 'success',
                         title: '已新增工作項目',
