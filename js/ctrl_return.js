@@ -3,10 +3,67 @@ let tempRetBarcodeData = null;
 let tempRetManualDrug = null;
 let ctrlRetOpActiveIdx = -1;
 let ctrlRetDrugActiveIdx = -1;
+let ctrlRetSelectedDay = 'today'; // 'today' | 'yesterday'
 
 function getRetTodayDateString() {
     const d = new Date(Date.now() + 8 * 3600 * 1000);
     return d.toISOString().split('T')[0];
+}
+
+function getRetTaipeiDateStr(offsetDays = 0) {
+    const d = new Date(Date.now() + 8 * 3600 * 1000 + offsetDays * 86400 * 1000);
+    return d.toISOString().split('T')[0];
+}
+
+function normalizeRetTaipeiDt(raw) {
+    if (!raw) return '';
+    const str = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
+        const d = new Date(str);
+        if (!isNaN(d.getTime())) {
+            return new Date(d.getTime() + 8 * 3600 * 1000)
+                .toISOString()
+                .replace('T', ' ')
+                .substring(0, 19);
+        }
+    }
+    const m = str.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/);
+    if (m) return `${m[1]} ${m[2]}`;
+    return str.substring(0, 19);
+}
+
+function getRetLatestCompletedHandoverTimeStr() {
+    const list = Array.isArray(window.handoverList) ? window.handoverList : [];
+    const doneTimes = list
+        .filter(h => h && String(h.check_status || '').trim() === '已完成')
+        .map(h => normalizeRetTaipeiDt(h.locked_end || h.completed_at || h.created_at || ''))
+        .filter(Boolean)
+        .sort((a, b) => b.localeCompare(a));
+    return doneTimes[0] || '';
+}
+
+function canVoidRetRecord(r) {
+    if (!r) return false;
+    if (typeof window.canVoidTransactionRow === 'function') {
+        return window.canVoidTransactionRow(r);
+    }
+    return r.record_status !== '已作廢' && String(r.sap_status || '').trim() === '';
+}
+
+function renderRetActionCell(r, handlerJs) {
+    if (typeof window.renderVoidOrDetailActionBtn === 'function') {
+        return window.renderVoidOrDetailActionBtn(r, handlerJs, 'btn-outline-warning text-dark');
+    }
+    if (r && r.record_status === '已作廢') {
+        return `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(normalizeRetTaipeiDt(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`;
+    }
+    if (canVoidRetRecord(r)) {
+        return `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-2" onclick="${handlerJs}">作廢</button>`;
+    }
+    if (r && r.sap_status) {
+        return `<span class="badge bg-info text-dark">${API.escapeHtml(r.sap_status)}</span>`;
+    }
+    return '-';
 }
 
 function resetCtrlRetForms() {
@@ -87,6 +144,8 @@ document.addEventListener('DOMContentLoaded', () => {
             setTimeout(() => document.getElementById('ctrlRetManualPatientNo')?.focus(), 40);
         });
     }
+
+    bindCtrlRetListControls();
 });
 
 window.initCtrlReturnSection = function() {
@@ -385,24 +444,101 @@ async function submitCtrlRetTx(data) {
     }
 }
 
+function updateCtrlRetDaySwitchUI() {
+    const todayStr = getRetTaipeiDateStr(0);
+    const yesterdayStr = getRetTaipeiDateStr(-1);
+    const targetDate = ctrlRetSelectedDay === 'yesterday' ? yesterdayStr : todayStr;
+    const tBtn = document.getElementById('ctrlRetDayTodayBtn');
+    const yBtn = document.getElementById('ctrlRetDayYesterdayBtn');
+    const badge = document.getElementById('ctrlRetDayDateBadge');
+
+    if (tBtn) {
+        tBtn.textContent = `今日 (${todayStr})`;
+        tBtn.classList.toggle('active', ctrlRetSelectedDay === 'today');
+        tBtn.style.backgroundColor = ctrlRetSelectedDay === 'today' ? '#ea580c' : '';
+        tBtn.style.color = ctrlRetSelectedDay === 'today' ? '#fff' : '';
+    }
+    if (yBtn) {
+        yBtn.textContent = `昨日 (${yesterdayStr})`;
+        yBtn.classList.toggle('active', ctrlRetSelectedDay === 'yesterday');
+        yBtn.style.backgroundColor = ctrlRetSelectedDay === 'yesterday' ? '#ea580c' : '';
+        yBtn.style.color = ctrlRetSelectedDay === 'yesterday' ? '#fff' : '';
+    }
+    if (badge) badge.textContent = targetDate;
+}
+
+function bindCtrlRetListControls() {
+    updateCtrlRetDaySwitchUI();
+    const tBtn = document.getElementById('ctrlRetDayTodayBtn');
+    const yBtn = document.getElementById('ctrlRetDayYesterdayBtn');
+    const fInp = document.getElementById('ctrlRetFilterInput');
+
+    if (tBtn && tBtn.dataset.bound !== '1') {
+        tBtn.dataset.bound = '1';
+        tBtn.addEventListener('click', () => {
+            ctrlRetSelectedDay = 'today';
+            updateCtrlRetDaySwitchUI();
+            window.loadTodayCtrlRetList?.();
+        });
+    }
+    if (yBtn && yBtn.dataset.bound !== '1') {
+        yBtn.dataset.bound = '1';
+        yBtn.addEventListener('click', () => {
+            ctrlRetSelectedDay = 'yesterday';
+            updateCtrlRetDaySwitchUI();
+            window.loadTodayCtrlRetList?.();
+        });
+    }
+    if (fInp && fInp.dataset.bound !== '1') {
+        fInp.dataset.bound = '1';
+        fInp.addEventListener('input', () => {
+            window.loadTodayCtrlRetList?.();
+        });
+    }
+}
+
 window.loadTodayCtrlRetList = async function() {
+    bindCtrlRetListControls();
     const tbody = document.getElementById('ctrlRetRecentList');
     const countBadge = document.getElementById('ctrlRetQueueCount');
     if (!tbody) return;
 
-    const today = getRetTodayDateString();
-    const rows = await API.get("getTransactions", { startDate: today, endDate: today, category: "調劑", isCtrl: "1" });
-    const returnRows = (Array.isArray(rows) ? rows : []).filter(r =>
-        String(r.action_type || '').includes('退藥') || Number(r.quantity) > 0
-    );
+    const todayStr = getRetTaipeiDateStr(0);
+    const yesterdayStr = getRetTaipeiDateStr(-1);
+    const targetDate = ctrlRetSelectedDay === 'yesterday' ? yesterdayStr : todayStr;
+    const minHandoverTime = getRetLatestCompletedHandoverTimeStr();
+    const q = (document.getElementById('ctrlRetFilterInput')?.value || '').trim().toUpperCase();
+    const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+
+    const rows = await API.get("getTransactions", {
+        startDate: yesterdayStr,
+        endDate: todayStr,
+        category: "調劑",
+        isCtrl: "1"
+    });
+
+    const returnRows = (Array.isArray(rows) ? rows : []).filter(r => {
+        const isRet = String(r.action_type || '').includes('退藥') || Number(r.quantity) > 0;
+        if (!isRet) return false;
+        if (station && r.station && String(r.station).trim() !== station) return false;
+        const tpDt = normalizeRetTaipeiDt(r.created_at);
+        if (!tpDt.startsWith(targetDate)) return false;
+        if (minHandoverTime && tpDt < minHandoverTime) return false;
+        if (q) {
+            const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.operator_name || ''} ${r.action_type || ''} ${r.record_status || ''}`.toUpperCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
 
     if (countBadge) countBadge.innerText = `${returnRows.length} 筆`;
 
     tbody.innerHTML = returnRows.map(r => {
         const isVoid = r.record_status === '已作廢';
-        const rawDt = String(r.created_at || '');
+        const rawDt = normalizeRetTaipeiDt(r.created_at);
         const timePart = rawDt.includes(' ') ? rawDt.split(' ')[1] : rawDt;
-        const voidBtn = `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(String(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`;
+        const actHtml = renderRetActionCell(r, `voidCtrlReturnRecord(${r.id})`);
+
         return `
             <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td class="font-monospace" title="${API.escapeHtml(rawDt)}">${API.escapeHtml(timePart)}</td>
@@ -414,14 +550,10 @@ window.loadTodayCtrlRetList = async function() {
                 <td class="fw-bold" style="color: #c2410c;">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                 <td>${API.escapeHtml(r.operator_name || '-')}</td>
                 <td><span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
-                <td>
-                    ${isVoid
-                        ? voidBtn
-                        : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-2" onclick="voidCtrlReturnRecord(${r.id})">作廢</button>`}
-                </td>
+                <td>${actHtml}</td>
             </tr>
         `;
-    }).join('') || `<tr><td colspan="7" class="text-muted py-3">今日尚無管藥退藥紀錄</td></tr>`;
+    }).join('') || `<tr><td colspan="7" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無可顯示的管藥退藥紀錄</td></tr>`;
 };
 
 window.voidCtrlReturnRecord = async function(txId) {
