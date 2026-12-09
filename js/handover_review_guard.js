@@ -23,6 +23,21 @@
         return s.replace('T', ' ').substring(0, 19);
     }
 
+    function toTaipeiComparable(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return '';
+        if (/^\d{4}-\d{2}-\d{2}T/.test(s) || s.endsWith('Z')) {
+            const d = new Date(s);
+            if (!isNaN(d.getTime())) {
+                return new Date(d.getTime() + 8 * 3600 * 1000)
+                    .toISOString()
+                    .replace('T', ' ')
+                    .substring(0, 19);
+            }
+        }
+        return s.replace('T', ' ').substring(0, 19);
+    }
+
     async function countUnreviewedInPeriod() {
         const { start, end } = parsePeriodRangeFromText();
         const startDate = start.substring(0, 10);
@@ -31,7 +46,6 @@
         const rows = await API.get('getTransactions', {
             startDate,
             endDate,
-            category: '調劑',
             isCtrl: '1'
         });
 
@@ -40,7 +54,7 @@
 
         const inRangeNormal = (Array.isArray(rows) ? rows : []).filter(r => {
             if (r.record_status === '已作廢') return false;
-            const created = String(r.created_at || '').replace('T', ' ').substring(0, 19);
+            const created = toTaipeiComparable(r.created_at);
             if (!created) return false;
             if (minCmp && created < minCmp) return false;
             if (maxCmp && created > maxCmp) return false;
@@ -88,8 +102,8 @@
                 await refreshHandoverReviewBanner();
                 const go = await Swal.fire({
                     icon: 'warning',
-                    title: `尚有 ${unreviewedCount} 筆紀錄未覆核`,
-                    text: '交接區間內每筆管制藥紀錄都必須為「已覆核」才能封存，是否立即前往篩選未覆核紀錄？',
+                    title: '尚有未覆核紀錄',
+                    text: `交接統計區間內仍有 ${unreviewedCount} 筆管制藥紀錄未「已覆核」，請先完成覆核再封存。`,
                     showCancelButton: true,
                     confirmButtonText: '前往覆核',
                     cancelButtonText: '留在交接頁',
@@ -104,13 +118,13 @@
         document.querySelectorAll('#mainTabs .nav-link').forEach(link => {
             link.addEventListener('click', () => {
                 if (link.getAttribute('data-tab') === 'ctrl-handover') {
-                    setTimeout(refreshHandoverReviewBanner, 250);
+                    setTimeout(refreshHandoverReviewBanner, 300);
                 }
             });
         });
 
         document.getElementById('updateToNowHandoverBtn')?.addEventListener('click', () => {
-            setTimeout(refreshHandoverReviewBanner, 300);
+            setTimeout(refreshHandoverReviewBanner, 400);
         });
     });
 
