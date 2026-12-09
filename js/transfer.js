@@ -661,10 +661,32 @@ function updateTransferDayLabels() {
     if (badge) badge.textContent = targetDate;
 }
 
+function matchesTransferFilter(r) {
+    const q = (document.getElementById('transFilterInput')?.value || '').trim().toUpperCase();
+    if (!q) return true;
+    const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.operator_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.record_status || ''}`.toUpperCase();
+    return hay.includes(q);
+}
+
+function renderTransferActionCell(r, handlerJs) {
+    if (typeof window.renderVoidOrDetailActionBtn === 'function') {
+        return window.renderVoidOrDetailActionBtn(r, handlerJs, 'btn-outline-danger');
+    }
+    const isVoid = r?.record_status === '已作廢';
+    if (isVoid) {
+        return `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiDateTimeStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`;
+    }
+    if (!r?.sap_status) {
+        return `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="${handlerJs}">作廢</button>`;
+    }
+    return `<span class="badge bg-info text-dark">${API.escapeHtml(r.sap_status)}</span>`;
+}
+
 function bindTransferDaySwitchEvents() {
     updateTransferDayLabels();
     const todayBtn = document.getElementById('transDayTodayBtn');
     const yesterdayBtn = document.getElementById('transDayYesterdayBtn');
+    const filterEl = document.getElementById('transFilterInput');
 
     if (todayBtn && todayBtn.dataset.bound !== '1') {
         todayBtn.dataset.bound = '1';
@@ -691,6 +713,13 @@ function bindTransferDaySwitchEvents() {
             await window.loadRecentTwoDaysTransfers?.();
         });
     }
+
+    if (filterEl && filterEl.dataset.bound !== '1') {
+        filterEl.dataset.bound = '1';
+        filterEl.addEventListener('input', () => {
+            window.loadRecentTwoDaysTransfers?.();
+        });
+    }
 }
 
 window.loadRecentTwoDaysTransfers = async function() {
@@ -710,15 +739,16 @@ window.loadRecentTwoDaysTransfers = async function() {
         });
         recentTwoDaysCache = Array.isArray(rows) ? rows : [];
 
-        const dayRows = recentTwoDaysCache.filter(r =>
-            toTaipeiDateTimeStr(r.created_at).startsWith(targetDate)
-        );
+        const dayRows = recentTwoDaysCache
+            .filter(r => toTaipeiDateTimeStr(r.created_at).startsWith(targetDate))
+            .filter(matchesTransferFilter);
 
         tbody.innerHTML = dayRows.map(r => {
             const isVoid = r.record_status === '已作廢';
             const taipeiDt = toTaipeiDateTimeStr(r.created_at);
             const timePart = taipeiDt.split(' ')[1] || taipeiDt;
-            const voidBtn = `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiDateTimeStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`;
+            const actHtml = renderTransferActionCell(r, `voidRecentTransferRecord(${r.id})`);
+
             return `
                 <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
                     <td class="font-monospace" title="${API.escapeHtml(taipeiDt)}">${API.escapeHtml(timePart)}</td>
@@ -732,13 +762,7 @@ window.loadRecentTwoDaysTransfers = async function() {
                     <td>
                         <span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span>
                     </td>
-                    <td>
-                        ${isVoid
-                            ? voidBtn
-                            : (!r.sap_status
-                                ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="voidRecentTransferRecord(${r.id})">作廢</button>`
-                                : `<span class="badge bg-info text-dark">${API.escapeHtml(r.sap_status)}</span>`)}
-                    </td>
+                    <td>${actHtml}</td>
                 </tr>
             `;
         }).join('') || `<tr><td colspan="7" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無調撥紀錄</td></tr>`;
