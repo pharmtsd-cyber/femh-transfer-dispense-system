@@ -421,6 +421,10 @@ window.fetchHandoverHistoryFromDB = async function() {
         window.syncKeyHandoverWithHandoverList?.(station, window.handoverList);
         await recalculateHandoverInventory(false);
         renderHandoverHistory();
+        await Promise.all([
+            window.loadTodayCtrlList?.(),
+            window.loadTodayCtrlRetList?.()
+        ]);
     } catch (err) {
         console.warn("交接班載入失敗:", err);
     }
