@@ -452,4 +452,8 @@ window.switchTab = function(tabName) {
 };
 ```[cite: 4, 6]
 
-*Verification:* 管理員登入後，`#navWorkItemSetupTab` 會與 `#navUnitSetupTab` 一樣顯示，點選「🛠️ 工作項目維護」會切換到 `#content-work-item-setup` 並自動刷新工作項目列表[cite: 4, 6]。
+### 2. 排除 400 與 ERR_ADDRESS_INVALID 的檢查重點
+* **`getCtrlWorkItems` 回傳 400**：代表雲端 Worker 尚未部署 `getCtrlWorkItems` 路由（或 `APP_DB` 尚無 `ctrl_work_items` 表）。請將 `getCtrlWorkItems`（放 `handleGet`）與 `saveCtrlWorkItem`（放 `handlePost`）寫入 Worker 並重新部署。
+* **`net::ERR_ADDRESS_INVALID`**：來自瀏覽器擴充功能或非系統 URL，若要確認是否與擴充功能有關，可開無痕視窗測試。
+
+<FollowUp label="需要我幫你把完整含 getCtrlWorkItems 與 saveCtrlWorkItem 的 worker.txt 整份整理出來嗎？" query="請幫我提供包含 getCtrlWorkItems 與 saveCtrlWorkItem 的完整 worker.txt。"/>
