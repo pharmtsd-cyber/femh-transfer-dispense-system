@@ -744,34 +744,7 @@ window.loadRecentTwoDaysTransfers = async function() {
 };
 
 window.voidRecentTransferRecord = async function(txId) {
-    const ask = await Swal.fire({
-        icon: 'warning',
-        title: '確認作廢此筆調撥紀錄？',
-        input: 'text',
-        inputLabel: '作廢原因（非必填，預設為「輸入錯誤」，作廢後僅留檔不刪除）',
-        inputValue: '輸入錯誤',
-        inputPlaceholder: '輸入錯誤',
-        showCancelButton: true,
-        confirmButtonText: '確認作廢',
-        cancelButtonText: '取消',
-        confirmButtonColor: '#dc3545'
-    });
-
-    if (!ask.isConfirmed) return;
-
-    const finalReason = (ask.value ?? '').trim() || '輸入錯誤';
-
-    try {
-        await API.post("updateTransactionStatus", {
-            id: txId,
-            mode: "void",
-            reason: finalReason,
-            operator_id: window.currentUser?.empId || "",
-            operator_name: window.currentUser?.name || ""
-        });
-        await window.loadRecentTwoDaysTransfers?.();
-        await Swal.fire({ icon: 'success', title: '已作廢留檔', timer: 1200, showConfirmButton: false });
-    } catch (err) {
-        await Swal.fire('作廢失敗', err.message, 'error');
+    if (typeof window.voidTransactionWithAuth === 'function') {
+        await window.voidTransactionWithAuth(txId, () => window.loadRecentTwoDaysTransfers?.());
     }
 };
