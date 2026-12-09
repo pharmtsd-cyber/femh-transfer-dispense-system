@@ -8,6 +8,43 @@
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
     }
 
+    function toTaipeiStr(raw) {
+        if (!raw) return '';
+        const s = String(raw).trim();
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+            const d = new Date(s);
+            if (!isNaN(d.getTime())) {
+                return new Date(d.getTime() + 8 * 3600 * 1000)
+                    .toISOString()
+                    .replace('T', ' ')
+                    .substring(0, 19);
+            }
+        }
+        const m = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/);
+        if (m) return `${m[1]} ${m[2]}`;
+        return s;
+    }
+
+    function getHandoverPeriodBounds() {
+        const rangeEl = document.getElementById('handoverPeriodRangeText');
+        const txt = (rangeEl?.textContent || '').trim();
+        const matches = txt.match(/\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2})?/g) || [];
+        const today = getTodayDateStr();
+
+        let startStr = matches[0] ? toTaipeiStr(matches[0]) : `${today} 00:00:00`;
+        let endStr = matches[1] ? toTaipeiStr(matches[1]) : `${today} 23:59:59`;
+
+        if (/^\d{4}-\d{2}-\d{2}$/.test(startStr)) startStr = `${startStr} 00:00:00`;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(endStr)) endStr = `${endStr} 23:59:59`;
+
+        return {
+            startStr: startStr.substring(0, 19),
+            endStr: endStr.substring(0, 19),
+            startDate: startStr.substring(0, 10),
+            endDate: endStr.substring(0, 10)
+        };
+    }
+
     function isVoidRow(r) {
         return r.record_status === '已作廢';
     }
@@ -46,8 +83,7 @@
 
             if (revFilter !== '全部') {
                 if (isVoidRow(r)) return false;
-                const st = getReviewStatusText(r);
-                if (st !== revFilter) return false;
+                if (getReviewStatusText(r) !== revFilter) return false;
             }
             return true;
         });
@@ -77,16 +113,17 @@
             ? `<div class="small text-muted">${API.escapeHtml(r.out_dept || '-')} → ${API.escapeHtml(r.in_dept || '-')}</div>`
             : '';
 
-        const voidBtn = voided
-            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(String(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
-            : '-';
+        const tpTime = toTaipeiStr(r.created_at);
+        const actionBtn = voided
+            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
+            : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1" onclick="markCtrlSingleAbnormal(${r.id})">異常</button>`;
 
         return `
             <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td>
                     ${!voided ? `<input type="checkbox" class="form-check-input ctrl-hist-chk" data-id="${r.id}" data-group="${API.escapeHtml(groupAttr)}" ${selectedCtrlHistIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}
                 </td>
-                <td class="font-monospace small">${API.escapeHtml(r.created_at || '')}</td>
+                <td class="font-monospace small">${API.escapeHtml(tpTime)}</td>
                 <td>
                     <span class="badge ${badgeClass}">${API.escapeHtml(catLabel)}</span>
                     <div class="small mt-1">${API.escapeHtml(r.action_type || '')}</div>
@@ -105,7 +142,7 @@
                     ${renderStatusBadge(r)}
                     ${!voided && r.sap_reason ? `<div class="small text-muted text-truncate" style="max-width:120px;" title="${API.escapeHtml(r.sap_reason)}">${API.escapeHtml(r.sap_reason)}</div>` : ''}
                 </td>
-                <td>${voidBtn}</td>
+                <td>${actionBtn}</td>
             </tr>
         `;
     }
@@ -156,7 +193,7 @@
             <thead class="table-danger">
                 <tr>
                     <th style="width:36px;">選</th>
-                    <th>時間</th>
+                    <th>時間（台灣）</th>
                     <th>作業／項目</th>
                     <th>處方日期</th>
                     <th>藥品</th>
@@ -171,14 +208,14 @@
         `;
 
         if (!rows.length) {
-            if (groupBadge) groupBadge.textContent = '0 組';
-            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-white">查無符合條件的管制藥紀錄</div>';
+            if (groupBadge) groupBadge.textContent = '0 分段';
+            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-white">交接統計區間內查無符合條件的管制藥紀錄</div>';
             updateSelectedCountUI();
             return;
         }
 
         if (ctrlHistMode === 'list') {
-            const sorted = [...rows].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+            const sorted = [...rows].sort((a, b) => toTaipeiStr(b.created_at).localeCompare(toTaipeiStr(a.created_at)));
             if (groupBadge) groupBadge.textContent = '清單模式';
             container.innerHTML = `
                 <div class="table-responsive">
@@ -189,7 +226,7 @@
                 </div>
             `;
         } else {
-            const sectionOrder = ['調劑', '退藥', '調撥管制藥'];
+            const sectionOrder = ['調撥管制藥', '退藥', '調劑'];
             const groups = {};
             rows.forEach(r => {
                 const key = classifyCtrlCategory(r);
@@ -253,23 +290,58 @@
         await window.fetchCtrlHistoryFromDB();
     }
 
+    window.markCtrlSingleAbnormal = async function (txId) {
+        const row = ctrlHistRowsCache.find(r => Number(r.id) === Number(txId));
+        if (!row || isVoidRow(row)) return;
+
+        const res = await Swal.fire({
+            title: '標記為異常',
+            html: `
+                <div class="text-start small">
+                    <div class="mb-2"><strong>藥品：</strong>${API.escapeHtml(row.inv_code || '')} - ${API.escapeHtml(row.drug_name || '')}</div>
+                    <label for="swalCtrlAbnReason" class="form-label fw-bold text-danger mb-1">異常原因說明（不可空白）</label>
+                    <input type="text" id="swalCtrlAbnReason" class="form-control form-control-sm" value="${API.escapeHtml(row.sap_reason || '')}" placeholder="請輸入異常原因">
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: '確認標記異常',
+            cancelButtonText: '取消',
+            confirmButtonColor: '#f59e0b',
+            preConfirm: () => {
+                const reason = (document.getElementById('swalCtrlAbnReason')?.value || '').trim();
+                if (!reason) {
+                    Swal.showValidationMessage('異常原因說明不可空白');
+                    return false;
+                }
+                return reason;
+            }
+        });
+
+        if (!res.isConfirmed) return;
+        await updateReviewStatus([row.id], '異常', res.value);
+        await Swal.fire({ icon: 'success', title: '已標記為異常', timer: 1200, showConfirmButton: false });
+    };
+
     window.fetchCtrlHistoryFromDB = async function () {
-        const startDate = document.getElementById('ctrlHistStartDate')?.value || '';
-        const endDate = document.getElementById('ctrlHistEndDate')?.value || '';
+        const { startStr, endStr, startDate, endDate } = getHandoverPeriodBounds();
+        const badge = document.getElementById('ctrlHistPeriodBadge');
+        if (badge) {
+            badge.textContent = `交接統計區間（台灣時間）：${startStr} ～ ${endStr}`;
+        }
+
         const rows = await API.get('getTransactions', { startDate, endDate, isCtrl: '1' });
-        ctrlHistRowsCache = Array.isArray(rows) ? rows : [];
+        ctrlHistRowsCache = (Array.isArray(rows) ? rows : []).filter(r => {
+            const tp = toTaipeiStr(r.created_at);
+            return tp && tp >= startStr && tp <= endStr;
+        });
         renderCtrlHistoryView();
     };
 
-    window.jumpToCtrlHistoryUnreviewed = async function ({ startDate = '', endDate = '' } = {}) {
-        const sEl = document.getElementById('ctrlHistStartDate');
-        const eEl = document.getElementById('ctrlHistEndDate');
+    window.jumpToCtrlHistoryUnreviewed = async function () {
         const stSel = document.getElementById('ctrlHistReviewStatus');
         const typeSel = document.getElementById('ctrlHistTypeFilter');
         const kwInput = document.getElementById('ctrlHistKeyword');
 
-        if (sEl) sEl.value = startDate || getTodayDateStr();
-        if (eEl) eEl.value = endDate || getTodayDateStr();
         if (stSel) stSel.value = '待處理';
         if (typeSel) typeSel.value = '全部';
         if (kwInput) kwInput.value = '';
@@ -284,9 +356,9 @@
             Swal.fire('無資料可匯出', '目前篩選條件下沒有紀錄', 'info');
             return;
         }
-        const headers = ['時間', '分類', '項目', '處方日期', '藥品代碼', '藥品名稱', '數量', '病歷號', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
+        const headers = ['時間（台灣）', '分類', '項目', '處方日期', '藥品代碼', '藥品名稱', '數量', '病歷號', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
         const csvLines = [headers.join(',')].concat(rows.map(r => [
-            r.created_at, classifyCtrlCategory(r), r.action_type, r.prescribe_date, r.inv_code, r.drug_name,
+            toTaipeiStr(r.created_at), classifyCtrlCategory(r), r.action_type, r.prescribe_date, r.inv_code, r.drug_name,
             r.quantity, r.patient_no, r.operator_name, r.record_status, getReviewStatusText(r), isVoidRow(r) ? '' : r.sap_reason
         ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')));
 
@@ -298,12 +370,6 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-        const today = getTodayDateStr();
-        const sEl = document.getElementById('ctrlHistStartDate');
-        const eEl = document.getElementById('ctrlHistEndDate');
-        if (sEl && !sEl.value) sEl.value = today;
-        if (eEl && !eEl.value) eEl.value = today;
-
         document.getElementById('ctrlHistModeReviewBtn')?.addEventListener('click', () => {
             ctrlHistMode = 'review';
             document.getElementById('ctrlHistModeReviewBtn').className = 'btn btn-danger active fw-bold';
@@ -318,12 +384,6 @@
         });
 
         document.getElementById('ctrlHistSearchBtn')?.addEventListener('click', window.fetchCtrlHistoryFromDB);
-        document.getElementById('ctrlHistTodayBtn')?.addEventListener('click', () => {
-            const t = getTodayDateStr();
-            if (sEl) sEl.value = t;
-            if (eEl) eEl.value = t;
-            window.fetchCtrlHistoryFromDB();
-        });
         document.getElementById('ctrlHistDownloadCsvBtn')?.addEventListener('click', exportCtrlHistoryCsv);
 
         ['ctrlHistTypeFilter', 'ctrlHistKeyword', 'ctrlHistReviewStatus'].forEach(id => {
