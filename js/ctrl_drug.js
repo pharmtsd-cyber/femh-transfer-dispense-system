@@ -355,7 +355,7 @@ window.loadTodayCtrlList = async function() {
                 </td>
             </tr>
         `;
-    }).join('') || `<tr><td colspan="6" class="text-muted py-3">今日尚無管藥調劑紀錄</td></tr>`;
+    }).join('') || `<tr><td colspan="7" class="text-muted py-3">今日尚無管藥調劑紀錄</td></tr>`;
 };
 
 window.voidCtrlDispenseRecord = async function(txId) {
