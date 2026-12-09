@@ -239,4 +239,23 @@
             await Swal.fire('作廢失敗', err.message || '驗證或作廢失敗', 'error');
         }
     };
+
+    window.showVoidDetailModal = function (voidName, voidEmpId, voidTime, voidReason) {
+        const who = [voidName, voidEmpId ? `(${voidEmpId})` : ''].filter(Boolean).join(' ') || '未記錄';
+        const when = voidTime || '未記錄';
+        const reason = voidReason || '無';
+        Swal.fire({
+            icon: 'info',
+            title: '作廢詳細紀錄',
+            html: `
+                <div class="text-start small">
+                    <div class="mb-2"><strong>作廢藥師：</strong>${API.escapeHtml(who)}</div>
+                    <div class="mb-2"><strong>作廢時間：</strong><span class="font-monospace">${API.escapeHtml(when)}</span></div>
+                    <div class="mb-0"><strong>作廢理由：</strong><span class="text-danger fw-bold">${API.escapeHtml(reason)}</span></div>
+                </div>
+            `,
+            confirmButtonText: '關閉'
+        });
+    };
+    
 })();
