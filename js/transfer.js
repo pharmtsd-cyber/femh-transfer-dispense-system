@@ -718,6 +718,7 @@ window.loadRecentTwoDaysTransfers = async function() {
             const isVoid = r.record_status === '已作廢';
             const taipeiDt = toTaipeiDateTimeStr(r.created_at);
             const timePart = taipeiDt.split(' ')[1] || taipeiDt;
+            const voidBtn = `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiDateTimeStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`;
             return `
                 <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
                     <td class="font-monospace" title="${API.escapeHtml(taipeiDt)}">${API.escapeHtml(timePart)}</td>
@@ -727,13 +728,16 @@ window.loadRecentTwoDaysTransfers = async function() {
                         <div>${API.escapeHtml(r.drug_name || '')}</div>
                     </td>
                     <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                    <td>${API.escapeHtml(r.operator_name || '-')}</td>
                     <td>
                         <span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span>
                     </td>
                     <td>
-                        ${!isVoid && !r.sap_status
-                            ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="voidRecentTransferRecord(${r.id})">作廢</button>`
-                            : (r.sap_status ? `<span class="badge bg-info text-dark">${API.escapeHtml(r.sap_status)}</span>` : '-')}
+                        ${isVoid
+                            ? voidBtn
+                            : (!r.sap_status
+                                ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="voidRecentTransferRecord(${r.id})">作廢</button>`
+                                : `<span class="badge bg-info text-dark">${API.escapeHtml(r.sap_status)}</span>`)}
                     </td>
                 </tr>
             `;
