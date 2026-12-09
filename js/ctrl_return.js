@@ -1,6 +1,7 @@
 // js/ctrl_return.js
 let tempRetBarcodeData = null;
 let tempRetManualDrug = null;
+let ctrlRetOpActiveIdx = -1;
 
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('ctrlRetModeBarcode')?.addEventListener('change', toggleCtrlRetMode);
@@ -14,8 +15,10 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('ctrlRetDrugSearchInput')?.addEventListener('input', handleCtrlRetFuzzy);
     document.getElementById('ctrlRetManualQtyInput')?.addEventListener('keypress', handleCtrlRetManualQty);
     document.getElementById('ctrlRetOperatorSearchInput')?.addEventListener('input', handleCtrlRetOpSearch);
+    document.getElementById('ctrlRetOperatorSearchInput')?.addEventListener('keydown', handleCtrlRetOpKeydown);
     document.getElementById('ctrlRetResetOperatorBtn')?.addEventListener('click', () => {
         if (window.currentUser) setCtrlRetOp(window.currentUser.empId, window.currentUser.name);
+        window.applyCtrlCursorFlow?.('return');
     });
 });
 
@@ -32,22 +35,76 @@ function setCtrlRetOp(id, name) {
     document.getElementById('ctrlRetOperatorDisplay').innerText = id ? `${name} (${id})` : '未指定';
 }
 
+function pickCtrlRetOpUser(u, inputEl, listEl) {
+    if (!u) return;
+    setCtrlRetOp(u.empId, u.name);
+    if (listEl) listEl.innerHTML = '';
+    if (inputEl) inputEl.value = `${u.name} (${u.empId})`;
+    ctrlRetOpActiveIdx = -1;
+    window.notifyCtrlOperatorSelected?.('return');
+}
+
+function highlightCtrlRetOpItems(list) {
+    const items = Array.from(list.querySelectorAll('.ctrl-ret-op-item'));
+    items.forEach((el, idx) => {
+        const active = idx === ctrlRetOpActiveIdx;
+        el.classList.toggle('active', active);
+        el.style.backgroundColor = active ? '#ffe5e8' : '';
+        if (active) el.scrollIntoView({ block: 'nearest' });
+    });
+}
+
 function handleCtrlRetOpSearch(e) {
     const val = e.target.value.toUpperCase().trim();
     const list = document.getElementById('ctrl-ret-operator-autocomplete-list');
     list.innerHTML = '';
+    ctrlRetOpActiveIdx = -1;
     if (!val) return;
-    window.realUserDB.filter(u => u.empId.includes(val) || u.name.includes(val)).slice(0, 10).forEach(u => {
+
+    const matches = (window.realUserDB || [])
+        .filter(u => (u.empId || '').toUpperCase().includes(val) || (u.name || '').toUpperCase().includes(val))
+        .slice(0, 10);
+
+    matches.forEach((u, idx) => {
         const div = document.createElement('div');
+        div.className = 'ctrl-ret-op-item p-2 border-bottom';
+        div.style.cursor = 'pointer';
         div.innerHTML = `<strong>${API.escapeHtml(u.empId)}</strong> - ${API.escapeHtml(u.name)}`;
-        div.addEventListener('click', () => {
-            setCtrlRetOp(u.empId, u.name);
-            list.innerHTML = '';
-            e.target.value = '';
-            window.notifyCtrlOperatorSelected?.('return');
+        div.addEventListener('click', () => pickCtrlRetOpUser(u, e.target, list));
+        div.addEventListener('mouseenter', () => {
+            ctrlRetOpActiveIdx = idx;
+            highlightCtrlRetOpItems(list);
         });
         list.appendChild(div);
     });
+
+    if (matches.length > 0) {
+        ctrlRetOpActiveIdx = 0;
+        highlightCtrlRetOpItems(list);
+    }
+}
+
+function handleCtrlRetOpKeydown(e) {
+    const list = document.getElementById('ctrl-ret-operator-autocomplete-list');
+    const items = list ? Array.from(list.querySelectorAll('.ctrl-ret-op-item')) : [];
+
+    if (e.key === 'ArrowDown' && items.length) {
+        e.preventDefault();
+        ctrlRetOpActiveIdx = ctrlRetOpActiveIdx < 0 ? 0 : (ctrlRetOpActiveIdx + 1) % items.length;
+        highlightCtrlRetOpItems(list);
+    } else if (e.key === 'ArrowUp' && items.length) {
+        e.preventDefault();
+        ctrlRetOpActiveIdx = ctrlRetOpActiveIdx <= 0 ? items.length - 1 : ctrlRetOpActiveIdx - 1;
+        highlightCtrlRetOpItems(list);
+    } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (items.length) {
+            const targetIdx = ctrlRetOpActiveIdx >= 0 ? ctrlRetOpActiveIdx : 0;
+            items[targetIdx]?.click();
+        } else if (window.ctrlRetCurrentOperator?.empId) {
+            window.notifyCtrlOperatorSelected?.('return');
+        }
+    }
 }
 
 function toggleCtrlRetMode() {
