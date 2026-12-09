@@ -402,6 +402,7 @@ window.loadTodayCtrlRetList = async function() {
         const isVoid = r.record_status === '已作廢';
         const rawDt = String(r.created_at || '');
         const timePart = rawDt.includes(' ') ? rawDt.split(' ')[1] : rawDt;
+        const voidBtn = `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(String(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`;
         return `
             <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td class="font-monospace" title="${API.escapeHtml(rawDt)}">${API.escapeHtml(timePart)}</td>
@@ -411,11 +412,12 @@ window.loadTodayCtrlRetList = async function() {
                     <div>${API.escapeHtml(r.drug_name || '')}</div>
                 </td>
                 <td class="fw-bold" style="color: #c2410c;">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                <td>${API.escapeHtml(r.operator_name || '-')}</td>
                 <td><span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
                 <td>
-                    ${!isVoid
-                        ? `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-2" onclick="voidCtrlReturnRecord(${r.id})">作廢</button>`
-                        : '-'}
+                    ${isVoid
+                        ? voidBtn
+                        : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-2" onclick="voidCtrlReturnRecord(${r.id})">作廢</button>`}
                 </td>
             </tr>
         `;
