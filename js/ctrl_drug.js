@@ -1,12 +1,44 @@
 // js/ctrl_drug.js
 let tempManualCtrlDrug = null;
 let ctrlOpActiveIdx = -1;
+let ctrlDrugActiveIdx = -1;
+
+function getTodayDateString() {
+    const d = new Date(Date.now() + 8 * 3600 * 1000);
+    return d.toISOString().split('T')[0];
+}
+
+function resetCtrlDrugManualForm() {
+    tempManualCtrlDrug = null;
+    ctrlDrugActiveIdx = -1;
+    const searchInput = document.getElementById('ctrlDrugSearchInput');
+    const list = document.getElementById('ctrl-autocomplete-list');
+    const qtySection = document.getElementById('ctrlManualQtySection');
+    const dateInput = document.getElementById('ctrlManualPrescribeDate');
+    const patInput = document.getElementById('ctrlManualPatientNo');
+    const presInput = document.getElementById('ctrlManualPrescribeNo');
+    const qtyInput = document.getElementById('ctrlManualQtyInput');
+    const remarkInput = document.getElementById('ctrlRemarkInput');
+
+    if (searchInput) searchInput.value = '';
+    if (list) list.innerHTML = '';
+    if (qtySection) qtySection.classList.add('hidden');
+    if (dateInput) {
+        dateInput.value = getTodayDateString();
+        dateInput.dataset.userEdited = '0';
+    }
+    if (patInput) patInput.value = '';
+    if (presInput) presInput.value = '';
+    if (qtyInput) qtyInput.value = '';
+    if (remarkInput) remarkInput.value = '';
+}
 
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('ctrlModeBarcode')?.addEventListener('change', toggleCtrlMode);
     document.getElementById('ctrlModeManual')?.addEventListener('change', toggleCtrlMode);
     document.getElementById('ctrlBarcodeInput')?.addEventListener('keypress', handleCtrlBarcode);
     document.getElementById('ctrlDrugSearchInput')?.addEventListener('input', handleCtrlFuzzy);
+    document.getElementById('ctrlDrugSearchInput')?.addEventListener('keydown', handleCtrlFuzzyKeydown);
     document.getElementById('ctrlManualQtyInput')?.addEventListener('keypress', handleCtrlManualQty);
     document.getElementById('ctrlOperatorSearchInput')?.addEventListener('input', handleCtrlOpSearch);
     document.getElementById('ctrlOperatorSearchInput')?.addEventListener('keydown', handleCtrlOpKeydown);
@@ -14,6 +46,15 @@ document.addEventListener('DOMContentLoaded', () => {
         if (window.currentUser) setCtrlOp(window.currentUser.empId, window.currentUser.name);
         window.applyCtrlCursorFlow?.('dispense');
     });
+
+    const dateEl = document.getElementById('ctrlManualPrescribeDate');
+    if (dateEl) {
+        dateEl.value = getTodayDateString();
+        dateEl.addEventListener('change', () => {
+            dateEl.dataset.userEdited = '1';
+            setTimeout(() => document.getElementById('ctrlManualPatientNo')?.focus(), 40);
+        });
+    }
 });
 
 window.initCtrlDrugSection = function() {
@@ -21,6 +62,7 @@ window.initCtrlDrugSection = function() {
     window.syncCtrlWorkLockUI?.();
     document.getElementById('ctrlStationDisplay').innerText = `📍 目前工作站：${window.currentUser.station}`;
     window.refreshCtrlWorkItems?.();
+    resetCtrlDrugManualForm();
     setCtrlOp(window.currentUser.empId, window.currentUser.name);
     loadTodayCtrlList();
 };
@@ -107,6 +149,10 @@ function toggleCtrlMode() {
     document.getElementById('ctrlBarcodeSection').classList.toggle('hidden', !isBarcode);
     document.getElementById('ctrlManualSection').classList.toggle('hidden', isBarcode);
     document.getElementById('ctrlManualQtySection').classList.add('hidden');
+    if (!isBarcode) {
+        const dateEl = document.getElementById('ctrlManualPrescribeDate');
+        if (dateEl && !dateEl.value) dateEl.value = getTodayDateString();
+    }
 }
 
 window.applyCtrlWorkModeChange = function() {
@@ -141,28 +187,83 @@ async function handleCtrlBarcode(e) {
     });
 }
 
+function selectCtrlManualDrug(d, inputEl, listEl) {
+    if (!d) return;
+    tempManualCtrlDrug = d;
+    ctrlDrugActiveIdx = -1;
+    if (listEl) listEl.innerHTML = '';
+    if (inputEl) inputEl.value = `${d.inv_code} - ${d.drug_name}`;
+
+    const dateEl = document.getElementById('ctrlManualPrescribeDate');
+    if (dateEl && dateEl.dataset.userEdited !== '1' && !dateEl.value) {
+        dateEl.value = getTodayDateString();
+    } else if (dateEl && !dateEl.value) {
+        dateEl.value = getTodayDateString();
+    }
+
+    document.getElementById('ctrlManualSelectedDrug').innerText = `${d.inv_code} - ${d.drug_name}`;
+    document.getElementById('ctrlManualQtySection').classList.remove('hidden');
+    setTimeout(() => document.getElementById('ctrlManualPatientNo')?.focus(), 40);
+}
+
+function highlightCtrlDrugItems(list) {
+    const items = Array.from(list.querySelectorAll('.ctrl-drug-item'));
+    items.forEach((el, idx) => {
+        const active = idx === ctrlDrugActiveIdx;
+        el.classList.toggle('active', active);
+        el.style.backgroundColor = active ? '#ffe5e8' : '';
+        if (active) el.scrollIntoView({ block: 'nearest' });
+    });
+}
+
 function handleCtrlFuzzy(e) {
     const val = e.target.value.toUpperCase().trim();
     const list = document.getElementById('ctrl-autocomplete-list');
     list.innerHTML = '';
+    ctrlDrugActiveIdx = -1;
     if (!val) return;
-    window.ctrlDrugDB.filter(d =>
+
+    const matches = window.ctrlDrugDB.filter(d =>
         d.price_code.toUpperCase().includes(val) ||
         d.inv_code.toUpperCase().includes(val) ||
         d.drug_name.toUpperCase().includes(val)
-    ).slice(0, 15).forEach(d => {
+    ).slice(0, 15);
+
+    matches.forEach((d, idx) => {
         const div = document.createElement('div');
+        div.className = 'ctrl-drug-item p-2 border-bottom';
+        div.style.cursor = 'pointer';
         div.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code)}) - ${API.escapeHtml(d.drug_name)}`;
-        div.addEventListener('click', () => {
-            tempManualCtrlDrug = d;
-            list.innerHTML = '';
-            e.target.value = '';
-            document.getElementById('ctrlManualSelectedDrug').innerText = `${d.inv_code} - ${d.drug_name}`;
-            document.getElementById('ctrlManualQtySection').classList.remove('hidden');
-            document.getElementById('ctrlManualQtyInput').focus();
+        div.addEventListener('click', () => selectCtrlManualDrug(d, e.target, list));
+        div.addEventListener('mouseenter', () => {
+            ctrlDrugActiveIdx = idx;
+            highlightCtrlDrugItems(list);
         });
         list.appendChild(div);
     });
+
+    if (matches.length > 0) {
+        ctrlDrugActiveIdx = 0;
+        highlightCtrlDrugItems(list);
+    }
+}
+
+function handleCtrlFuzzyKeydown(e) {
+    const list = document.getElementById('ctrl-autocomplete-list');
+    const items = list ? Array.from(list.querySelectorAll('.ctrl-drug-item')) : [];
+    if (e.key === 'ArrowDown' && items.length) {
+        e.preventDefault();
+        ctrlDrugActiveIdx = ctrlDrugActiveIdx < 0 ? 0 : (ctrlDrugActiveIdx + 1) % items.length;
+        highlightCtrlDrugItems(list);
+    } else if (e.key === 'ArrowUp' && items.length) {
+        e.preventDefault();
+        ctrlDrugActiveIdx = ctrlDrugActiveIdx <= 0 ? items.length - 1 : ctrlDrugActiveIdx - 1;
+        highlightCtrlDrugItems(list);
+    } else if (e.key === 'Enter' && items.length) {
+        e.preventDefault();
+        const targetIdx = ctrlDrugActiveIdx >= 0 ? ctrlDrugActiveIdx : 0;
+        items[targetIdx]?.click();
+    }
 }
 
 async function handleCtrlManualQty(e) {
@@ -170,17 +271,19 @@ async function handleCtrlManualQty(e) {
     e.preventDefault();
     const qty = parseInt(this.value, 10);
     if (!tempManualCtrlDrug || isNaN(qty) || qty <= 0) { alert("請輸入正確數量"); return; }
-    this.value = '';
+
     await submitCtrlTx({
-        mode: '手動', raw: '手動輸入',
+        mode: '手動',
+        raw: '手動輸入',
         patientNo: document.getElementById('ctrlManualPatientNo').value.trim(),
         prescribeNo: document.getElementById('ctrlManualPrescribeNo').value.trim(),
-        prescribeDate: document.getElementById('ctrlManualPrescribeDate').value,
-        price_code: tempManualCtrlDrug.price_code, inv_code: tempManualCtrlDrug.inv_code, drug_name: tempManualCtrlDrug.drug_name,
+        prescribeDate: document.getElementById('ctrlManualPrescribeDate').value || getTodayDateString(),
+        price_code: tempManualCtrlDrug.price_code,
+        inv_code: tempManualCtrlDrug.inv_code,
+        drug_name: tempManualCtrlDrug.drug_name,
         quantity: -Math.abs(qty)
     });
-    document.getElementById('ctrlManualQtySection').classList.add('hidden');
-    tempManualCtrlDrug = null;
+    resetCtrlDrugManualForm();
 }
 
 async function submitCtrlTx(data) {
