@@ -204,7 +204,6 @@
                             <div class="row g-2 mt-2 align-items-center">
                                 <div class="col-auto">
                                     <button type="button" class="btn btn-outline-secondary btn-sm" id="expTodayBtn">📅 今天</button>
-                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="expAllHistoryBtn">♾️ 全部歷史（不限日期）</button>
                                 </div>
                                 <div class="col-auto ms-auto d-flex gap-2">
                                     <button type="button" class="btn btn-primary btn-sm fw-bold" id="expSearchBtn">🔍 查詢</button>
@@ -279,7 +278,6 @@
                             </div>
                             <div class="row g-2 mt-2 align-items-center">
                                 <div class="col-auto">
-                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="sapAllHistoryBtn">♾️ 全部歷史（不限日期）</button>
                                     <button type="button" class="btn btn-outline-secondary btn-sm" id="sapTodayBtn">📅 僅看今日</button>
                                 </div>
                                 <div class="col-auto ms-auto d-flex gap-2">
@@ -324,6 +322,12 @@
                             <div class="fw-bold" id="handoverStatusText">載入中...</div>
                             <div class="small mt-1" id="handoverPendingInfo">待接班確認單：無</div>
                             <div class="small fw-bold text-dark mt-1 hidden" id="handoverReadonlyNotice">🔒 目前檢視的不是最新一筆有效交接紀錄，僅供檢視快照與明細（不可修改）。</div>
+                            <div id="handoverUnreviewedAlertBox" class="alert alert-danger py-2 px-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2 hidden" role="alert">
+                            <div class="small fw-bold mb-0" id="handoverUnreviewedText">⚠️ 統計區間內尚有 0 筆管制藥紀錄尚未「已覆核」，無法執行「鎖定並接班確認封存」。</div>
+                            <button type="button" class="btn btn-sm btn-danger fw-bold" id="goReviewUncheckedCtrlBtn">
+                                🔍 前往覆核未確認紀錄
+                            </button>
+                        </div>
                         </div>
 
                         <div class="row g-3 align-items-start">
@@ -798,7 +802,6 @@
                             <div class="d-flex flex-wrap align-items-center gap-2">
                                 <input type="text" class="form-control form-control-sm" id="ctrlHistBatchReasonInput" placeholder="覆核備註（非必填）" style="width: 200px;">
                                 <button type="button" class="btn btn-sm btn-success fw-bold" id="ctrlHistBatchApproveBtn">✅ 已覆核</button>
-                                <button type="button" class="btn btn-sm btn-warning text-dark fw-bold" id="ctrlHistSingleAbnormalBtn">⚠️ 異常（單筆註記/修改）</button>
                                 <button type="button" class="btn btn-sm btn-outline-secondary" id="ctrlHistBatchClearBtn">↩️ 改回待處理</button>
                             </div>
                         </div>
@@ -1050,6 +1053,7 @@
 <script src="js/void_tx_modal.js"></script>
 <script src="js/ctrl_work_items.js"></script>
 <script src="js/ctrl_history.js"></script>
+<script src="js/handover_review_guard.js"></script>
 <script src="js/ctrl_handover.js"></script>
 <script src="js/ctrl_key_handover.js"></script>
 <script src="js/unit_setup.js"></script>
