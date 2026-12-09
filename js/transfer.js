@@ -741,9 +741,9 @@ window.loadRecentTwoDaysTransfers = async function() {
                     </td>
                 </tr>
             `;
-        }).join('') || `<tr><td colspan="6" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無調撥紀錄</td></tr>`;
+        }).join('') || `<tr><td colspan="7" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無調撥紀錄</td></tr>`;
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" class="text-danger py-3">載入失敗：${API.escapeHtml(err.message)}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="text-danger py-3">載入失敗：${API.escapeHtml(err.message)}</td></tr>`;
     }
 };
 
