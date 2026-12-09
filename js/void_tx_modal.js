@@ -257,5 +257,25 @@
             confirmButtonText: '關閉'
         });
     };
+
+    window.canVoidTransactionRow = function (r) {
+        if (!r) return false;
+        if (r.record_status === '已作廢') return false;
+        if (String(r.sap_status || '').trim() !== '') return false;
+        return true;
+    };
+
+    window.renderVoidOrDetailActionBtn = function (r, voidClickHandlerJs, btnClass = 'btn-outline-danger') {
+        if (r && r.record_status === '已作廢') {
+            return `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(String(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`;
+        }
+        if (window.canVoidTransactionRow(r)) {
+            return `<button type="button" class="btn btn-sm ${btnClass} py-0 px-2" onclick="${voidClickHandlerJs}">作廢</button>`;
+        }
+        if (r && r.sap_status) {
+            return `<span class="badge bg-info text-dark">${API.escapeHtml(r.sap_status)}</span>`;
+        }
+        return '-';
+    };
     
 })();
