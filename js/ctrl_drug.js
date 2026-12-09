@@ -181,3 +181,23 @@ window.loadTodayCtrlList = async function() {
         if (el) el.innerText = `${rows.length} 筆`;
     });
 };
+
+async function initCtrlDrugWorkItemsAndCursor() {
+    if (typeof window.refreshCtrlWorkItems === 'function') {
+        await window.refreshCtrlWorkItems();
+    }
+    if (typeof window.applyCtrlCursorFlow === 'function') {
+        window.applyCtrlCursorFlow('dispense');
+    }
+}
+
+function onCtrlDrugOperatorPicked(opInputEl) {
+    if (!opInputEl) return;
+    opInputEl.dispatchEvent(new Event('change'));
+}
+
+function onCtrlDrugSubmitSuccess() {
+    if (typeof window.applyCtrlCursorFlow === 'function') {
+        window.applyCtrlCursorFlow('dispense');
+    }
+}
