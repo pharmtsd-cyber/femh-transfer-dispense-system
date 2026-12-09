@@ -51,17 +51,17 @@
         return '<span class="badge bg-secondary">待處理</span>';
     }
 
-    function renderRowHtml(r) {
+    function renderRowHtml(r, groupAttr = '') {
         const isVoid = r.record_status === '已作廢';
         const checked = selectedCtrlHistIds.has(Number(r.id)) ? 'checked' : '';
         const voidBtn = isVoid
             ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(String(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
-            : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1" onclick="openSingleAbnormalModal(${r.id})">異常</button>`;
+            : '-';
 
         return `
             <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td>
-                    ${!isVoid ? `<input type="checkbox" class="form-check-input ctrl-hist-chk" data-id="${r.id}" ${checked}>` : '-'}
+                    ${!isVoid ? `<input type="checkbox" class="form-check-input ctrl-hist-chk" data-id="${r.id}" data-group="${API.escapeHtml(groupAttr)}" ${checked}>` : '-'}
                 </td>
                 <td class="font-monospace small">${API.escapeHtml(r.created_at || '')}</td>
                 <td><span class="badge ${isReturnRow(r) ? 'bg-warning text-dark' : 'bg-danger'}">${API.escapeHtml(r.action_type || '')}</span></td>
@@ -89,6 +89,28 @@
                 const id = Number(chk.getAttribute('data-id'));
                 if (chk.checked) selectedCtrlHistIds.add(id);
                 else selectedCtrlHistIds.delete(id);
+                updateSelectedCountUI();
+            });
+        });
+
+        document.querySelectorAll('.ctrl-group-select-all').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const grp = btn.getAttribute('data-group') || '';
+                document.querySelectorAll(`.ctrl-hist-chk[data-group="${CSS.escape(grp)}"]`).forEach(chk => {
+                    chk.checked = true;
+                    selectedCtrlHistIds.add(Number(chk.getAttribute('data-id')));
+                });
+                updateSelectedCountUI();
+            });
+        });
+
+        document.querySelectorAll('.ctrl-group-deselect-all').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const grp = btn.getAttribute('data-group') || '';
+                document.querySelectorAll(`.ctrl-hist-chk[data-group="${CSS.escape(grp)}"]`).forEach(chk => {
+                    chk.checked = false;
+                    selectedCtrlHistIds.delete(Number(chk.getAttribute('data-id')));
+                });
                 updateSelectedCountUI();
             });
         });
@@ -135,7 +157,7 @@
                 <div class="table-responsive">
                     <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
                         ${tableHead}
-                        <tbody>${sorted.map(renderRowHtml).join('')}</tbody>
+                        <tbody>${sorted.map(r => renderRowHtml(r, '')).join('')}</tbody>
                     </table>
                 </div>
             `;
@@ -149,19 +171,26 @@
             const keys = Object.keys(groups);
             if (groupBadge) groupBadge.textContent = `${keys.length} 組`;
 
-            container.innerHTML = keys.map(k => {
+            container.innerHTML = keys.map((k, idx) => {
                 const list = groups[k];
                 const sumQty = list.filter(x => x.record_status === '正常').reduce((acc, x) => acc + Number(x.quantity || 0), 0);
+                const grpToken = `grp_${idx}`;
                 return `
                     <div class="card mb-3 border-danger">
-                        <div class="card-header bg-danger bg-opacity-10 d-flex justify-content-between align-items-center py-2">
-                            <strong class="text-danger">${API.escapeHtml(k)}</strong>
-                            <span class="small fw-bold">筆數：${list.length} 筆｜正常數量加總：${sumQty}</span>
+                        <div class="card-header bg-danger bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                            <div>
+                                <strong class="text-danger me-2">${API.escapeHtml(k)}</strong>
+                                <span class="small fw-bold">筆數：${list.length} 筆｜正常數量加總：${sumQty}</span>
+                            </div>
+                            <div class="d-flex gap-1">
+                                <button type="button" class="btn btn-xs btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${grpToken}">全選此作業</button>
+                                <button type="button" class="btn btn-xs btn-sm btn-outline-secondary py-0 px-2 ctrl-group-deselect-all" data-group="${grpToken}">全取</button>
+                            </div>
                         </div>
                         <div class="table-responsive">
                             <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
                                 ${tableHead}
-                                <tbody>${list.map(renderRowHtml).join('')}</tbody>
+                                <tbody>${list.map(r => renderRowHtml(r, grpToken)).join('')}</tbody>
                             </table>
                         </div>
                     </div>
@@ -189,63 +218,29 @@
         await window.fetchCtrlHistoryFromDB();
     }
 
-    window.openSingleAbnormalModal = async function (txId) {
-        const row = ctrlHistRowsCache.find(r => Number(r.id) === Number(txId));
-        if (!row) return;
-        const res = await Swal.fire({
-            title: '異常註記 / 修改數量',
-            html: `
-                <div class="text-start small">
-                    <div class="mb-2"><strong>藥品：</strong>${API.escapeHtml(row.inv_code || '')} - ${API.escapeHtml(row.drug_name || '')}</div>
-                    <div class="mb-2">
-                        <label class="form-label fw-bold mb-1">修改數量（可維持原數量 ${row.quantity}）</label>
-                        <input type="number" id="swalAbnQty" class="form-control form-control-sm" value="${row.quantity}">
-                    </div>
-                    <div>
-                        <label class="form-label fw-bold text-danger mb-1">異常註記說明（不可空白）</label>
-                        <input type="text" id="swalAbnReason" class="form-control form-control-sm" value="${API.escapeHtml(row.sap_reason || '')}" placeholder="請輸入異常原因或說明">
-                    </div>
-                </div>
-            `,
-            showCancelButton: true,
-            confirmButtonText: '儲存異常註記',
-            cancelButtonText: '取消',
-            confirmButtonColor: '#f59e0b',
-            preConfirm: () => {
-                const qty = parseInt(document.getElementById('swalAbnQty').value, 10);
-                const reason = (document.getElementById('swalAbnReason').value || '').trim();
-                if (isNaN(qty) || qty === 0) {
-                    Swal.showValidationMessage('請輸入有效數量（不可為 0）');
-                    return false;
-                }
-                if (!reason) {
-                    Swal.showValidationMessage('異常註記說明不可空白');
-                    return false;
-                }
-                return { qty, reason };
-            }
-        });
-        if (!res.isConfirmed) return;
-
-        if (res.value.qty !== Number(row.quantity)) {
-            await API.post('updateTransactionStatus', {
-                id: row.id,
-                mode: 'edit',
-                quantity: res.value.qty,
-                operator_id: window.currentUser?.empId || '',
-                operator_name: window.currentUser?.name || ''
-            });
-        }
-        await updateReviewStatus([row.id], '異常', res.value.reason);
-        await Swal.fire({ icon: 'success', title: '已標記為異常', timer: 1200, showConfirmButton: false });
-    };
-
     window.fetchCtrlHistoryFromDB = async function () {
         const startDate = document.getElementById('ctrlHistStartDate')?.value || '';
         const endDate = document.getElementById('ctrlHistEndDate')?.value || '';
         const rows = await API.get('getTransactions', { startDate, endDate, category: '調劑', isCtrl: '1' });
         ctrlHistRowsCache = Array.isArray(rows) ? rows : [];
         renderCtrlHistoryView();
+    };
+
+    window.jumpToCtrlHistoryUnreviewed = async function ({ startDate = '', endDate = '' } = {}) {
+        const sEl = document.getElementById('ctrlHistStartDate');
+        const eEl = document.getElementById('ctrlHistEndDate');
+        const stSel = document.getElementById('ctrlHistReviewStatus');
+        const typeSel = document.getElementById('ctrlHistTypeFilter');
+        const kwInput = document.getElementById('ctrlHistKeyword');
+
+        if (sEl) sEl.value = startDate || getTodayDateStr();
+        if (eEl) eEl.value = endDate || getTodayDateStr();
+        if (stSel) stSel.value = '待處理';
+        if (typeSel) typeSel.value = '全部';
+        if (kwInput) kwInput.value = '';
+
+        window.switchTab?.('ctrl-history');
+        await window.fetchCtrlHistoryFromDB();
     };
 
     function exportCtrlHistoryCsv() {
@@ -294,11 +289,6 @@
             if (eEl) eEl.value = t;
             window.fetchCtrlHistoryFromDB();
         });
-        document.getElementById('ctrlHistAllBtn')?.addEventListener('click', () => {
-            if (sEl) sEl.value = '';
-            if (eEl) eEl.value = '';
-            window.fetchCtrlHistoryFromDB();
-        });
         document.getElementById('ctrlHistDownloadCsvBtn')?.addEventListener('click', exportCtrlHistoryCsv);
 
         ['ctrlHistTypeFilter', 'ctrlHistKeyword', 'ctrlHistReviewStatus'].forEach(id => {
@@ -322,14 +312,6 @@
         document.getElementById('ctrlHistBatchApproveBtn')?.addEventListener('click', () => {
             const reason = (document.getElementById('ctrlHistBatchReasonInput')?.value || '').trim();
             updateReviewStatus(Array.from(selectedCtrlHistIds), '已覆核', reason);
-        });
-        document.getElementById('ctrlHistSingleAbnormalBtn')?.addEventListener('click', () => {
-            const ids = Array.from(selectedCtrlHistIds);
-            if (ids.length !== 1) {
-                Swal.fire('僅限單筆操作', '「異常（單筆註記/修改）」請只勾選 1 筆紀錄', 'warning');
-                return;
-            }
-            window.openSingleAbnormalModal(ids[0]);
         });
         document.getElementById('ctrlHistBatchClearBtn')?.addEventListener('click', () => {
             updateReviewStatus(Array.from(selectedCtrlHistIds), '', '');
