@@ -72,74 +72,105 @@
             </div>
 
             <div class="content-area flex-grow-1 p-3 p-md-4 bg-light position-relative" style="overflow-y: auto;">
-                <!-- 調撥作業 -->
-                <div id="content-transfer" class="row g-3">
-                    <div class="col-lg-7">
-                        <div class="card academic-card p-3 p-md-4 border-theme border-2">
-                            <h5 class="academic-title border-bottom pb-2 mb-3">新增調撥項目</h5>
-                            <div class="row g-2 mb-3">
-                                <div class="col-md-6"><label class="form-label fw-bold small">📤 撥出單位</label><select class="form-select border-theme" id="outDept"></select></div>
-                                <div class="col-md-6"><label class="form-label fw-bold small">📥 撥入單位</label><select class="form-select border-theme" id="inDept"></select></div>
-                            </div>
-                            <div id="transferDeptAlertBox" class="alert alert-warning py-2 px-3 small mt-2 mb-0 hidden" role="alert"></div>
-                            <div class="row g-2 mb-3 bg-light p-2 border rounded align-items-center position-relative">
-                                <div class="col-auto"><label class="fw-bold small mb-0">操作藥師：</label></div>
-                                <div class="col-6 position-relative">
-                                    <div class="input-group input-group-sm">
-                                        <input type="text" class="form-control" id="operatorSearchInput" placeholder="姓名或員編...">
-                                        <button class="btn btn-outline-secondary" type="button" id="resetOperatorBtn">重置</button>
-                                    </div>
-                                    <div id="operator-autocomplete-list" class="autocomplete-items shadow w-100"></div>
-                                </div>
-                                <div class="col-auto"><strong id="operatorNameDisplay" class="text-theme small"></strong></div>
-                            </div>
-                            <div class="mb-3"><input type="text" class="form-control" id="remarkInput" placeholder="備註說明..."></div>
-                            <div class="btn-group w-100 mb-3">
-                                <input type="radio" class="btn-check" name="inputMode" id="modeBarcode" checked><label class="btn btn-outline-dark" for="modeBarcode">條碼刷入</label>
-                                <input type="radio" class="btn-check" name="inputMode" id="modeManual"><label class="btn btn-outline-dark" for="modeManual">手動搜尋</label>
-                            </div>
-                            <div id="barcodeSection"><input type="text" class="form-control form-control-lg border-primary" id="barcodeInput" placeholder="刷入藥袋條碼..."></div>
-                            <div id="manualSection" class="hidden position-relative">
-                                <input type="text" class="form-control form-control-lg border-dark" id="drugSearchInput" placeholder="輸入批價代碼、藥品代碼或藥名...">
-                                <div id="autocomplete-list" class="autocomplete-items shadow w-100"></div>
-                                <div id="manualQtySection" class="mt-3 p-3 bg-light border rounded hidden">
-                                    <strong id="manualSelectedDrug" class="d-block mb-2"></strong>
-                                    <input type="number" class="form-control" id="manualQtyInput" placeholder="輸入數量後按 Enter" min="1">
-                                </div>
-                            </div>
+            <!-- 1. 調撥作業分頁 -->
+            <div id="content-transfer" class="row g-3">
+                <div class="col-md-5">
+                    <div class="card academic-card p-3 p-md-4 border-primary border-2">
+                        <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
+                            <h5 class="text-primary fw-bold mb-0">🔄 藥品調撥作業</h5>
+                            <span class="badge bg-primary" id="transferStationBadge">調撥</span>
                         </div>
-                    </div>
-                    <div class="col-lg-5">
-                        <div class="card academic-card p-3 p-md-4 bg-white h-100">
-                            <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                                <div class="d-flex align-items-center gap-2">
-                                    <h6 class="fw-bold mb-0">📋 近兩日調撥紀錄</h6>
-                                    <span class="badge bg-info text-dark font-monospace" id="transDayDateBadge"></span>
-                                </div>
-                                <div class="btn-group btn-group-sm" role="group" aria-label="近兩日切換">
-                                    <button type="button" class="btn btn-primary active" id="transDayTodayBtn">今日</button>
-                                    <button type="button" class="btn btn-outline-primary" id="transDayYesterdayBtn">昨日</button>
-                                </div>
+            
+                        <div class="mb-3">
+                            <label for="outDept" class="form-label small fw-bold mb-1">撥出單位</label>
+                            <select class="form-select form-select-sm" id="outDept"></select>
+                        </div>
+            
+                        <div class="mb-3">
+                            <label for="inDept" class="form-label small fw-bold mb-1">撥入單位</label>
+                            <select class="form-select form-select-sm" id="inDept"></select>
+                            <div id="transferDeptAlertBox" class="alert alert-warning py-2 px-3 small mt-2 mb-0 hidden" role="alert"></div>
+                        </div>
+            
+                        <div class="mb-3 p-2 bg-light border rounded position-relative">
+                            <label for="operatorSearchInput" class="form-label small fw-bold mb-1">操作藥師</label>
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control" id="operatorSearchInput" placeholder="輸入員工編號或姓名...">
+                                <button class="btn btn-outline-primary" type="button" id="resetOperatorBtn">重置</button>
                             </div>
-                            <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
-                                <table class="table table-bordered table-hover table-sm text-center align-middle small mb-0">
-                                    <thead class="table-light">
-                                        <tr>
-                                            <th>時間</th>
-                                            <th>撥出 → 撥入</th>
-                                            <th>藥品</th>
-                                            <th>數量</th>
-                                            <th>藥師</th>
-                                            <th>狀態</th>
-                                            <th>操作</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="recentTwoDaysTransferBody"></tbody>
-                                </table>
+                            <div id="operator-autocomplete-list" class="autocomplete-items shadow w-100"></div>
+                            <div class="small text-primary mt-1" id="operatorNameDisplay"></div>
+                        </div>
+            
+                        <div class="mb-3">
+                            <label for="remarkInput" class="form-label small fw-bold mb-1">備註說明</label>
+                            <input type="text" class="form-control form-control-sm" id="remarkInput" placeholder="備註說明...">
+                        </div>
+            
+                        <div class="btn-group w-100 mb-3" role="group" aria-label="調撥輸入模式">
+                            <input type="radio" class="btn-check" name="transferInputMode" id="modeBarcode" checked>
+                            <label class="btn btn-outline-primary" for="modeBarcode">條碼刷入</label>
+                            <input type="radio" class="btn-check" name="transferInputMode" id="modeManual">
+                            <label class="btn btn-outline-primary" for="modeManual">手動搜尋</label>
+                        </div>
+            
+                        <div id="barcodeSection">
+                            <label for="barcodeInput" class="form-label small fw-bold text-primary mb-1">刷入藥品條碼（按 Enter 送出）</label>
+                            <input type="text" class="form-control form-control-lg border-primary" id="barcodeInput" placeholder="刷入藥品條碼...">
+                        </div>
+            
+                        <div id="manualSection" class="hidden position-relative">
+                            <label for="drugSearchInput" class="form-label small fw-bold text-primary mb-1">搜尋調撥藥品（輸入關鍵字後按 Enter 選取）</label>
+                            <input type="text" class="form-control form-control-lg border-primary" id="drugSearchInput" placeholder="輸入批價代碼、藥品代碼或藥名...">
+                            <div id="autocomplete-list" class="autocomplete-items shadow w-100"></div>
+            
+                            <div id="manualQtySection" class="mt-3 p-3 bg-light border border-primary rounded hidden">
+                                <div class="mb-2"><strong id="manualSelectedDrug" class="text-primary"></strong></div>
+                                <div class="mb-2">
+                                    <label for="manualQtyInput" class="form-label small fw-bold text-primary mb-1">調撥數量（輸入後按 Enter 送出）</label>
+                                    <input type="number" class="form-control border-primary" id="manualQtyInput" placeholder="輸入數量按 Enter" min="1">
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
+            
+                <div class="col-md-7">
+                    <div class="card academic-card p-3 p-md-4 bg-light border-primary h-100">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <h5 class="text-primary fw-bold mb-0">近兩日調撥紀錄</h5>
+                                <span class="badge bg-primary" id="transDayDateBadge"></span>
+                            </div>
+                            <div class="btn-group btn-group-sm" role="group" aria-label="切換調撥日期">
+                                <button type="button" class="btn btn-primary active" id="transDayTodayBtn">今日</button>
+                                <button type="button" class="btn btn-outline-primary" id="transDayYesterdayBtn">昨日</button>
+                            </div>
+                        </div>
+            
+                        <div class="mb-3">
+                            <input type="text" class="form-control form-control-sm" id="transFilterInput" placeholder="模糊篩選：藥品代碼、藥名、單位、藥師、狀態...">
+                        </div>
+            
+                        <div class="table-responsive" style="max-height: 520px; overflow-y: auto;">
+                            <table class="table table-bordered table-hover table-sm text-center align-middle small mb-0 bg-white">
+                                <thead class="table-primary">
+                                    <tr>
+                                        <th>時間</th>
+                                        <th>撥出 → 撥入</th>
+                                        <th>藥品</th>
+                                        <th>數量</th>
+                                        <th>藥師</th>
+                                        <th>狀態</th>
+                                        <th>操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="recentTwoDaysTransferBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
 
                 <!-- 調撥明細（單位視角彙總與作廢） -->
                 <div id="content-export-summary" class="hidden">
@@ -548,56 +579,73 @@
                     </div>
                 </div>
 
-                <!-- 管藥調劑（紅色系） -->
+                <!-- 2. 1-3級管藥調劑作業分頁 -->
                 <div id="content-ctrl-drug" class="row g-3 hidden position-relative">
                     <div id="ctrlSystemLockOverlay1" class="lock-overlay position-absolute top-0 start-0 w-100 h-100 d-flex flex-column justify-content-center align-items-center hidden">
                         <h2 class="text-danger fw-bold">🔒 調劑作業已鎖定</h2>
                         <p class="fw-bold" id="ctrlLockMessage1"></p>
-                        <button class="btn btn-danger" onclick="switchTab('ctrl-handover')">👉 前往交接班作業</button>
+                        <button type="button" class="btn btn-danger" onclick="switchTab('ctrl-handover')">👉 前往交接班作業</button>
                     </div>
-                    <div class="col-md-7">
+                
+                    <div class="col-md-5">
                         <div class="card academic-card p-3 p-md-4 border-danger border-2">
                             <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
                                 <h5 class="text-danger fw-bold mb-0">💊 1-3級管藥調劑作業</h5>
                                 <span class="badge bg-danger" id="ctrlStationDisplay"></span>
                             </div>
-                            <select class="form-select border-danger mb-3" id="ctrlActionType"></select>
-                            <div class="row g-2 mb-3 bg-light p-2 border rounded align-items-center position-relative">
-                                <div class="col-auto"><label class="fw-bold small mb-0">操作藥師：</label></div>
-                                <div class="col-6 position-relative">
-                                    <div class="input-group input-group-sm">
-                                        <input type="text" class="form-control" id="ctrlOperatorSearchInput" placeholder="姓名或員編...">
-                                        <button class="btn btn-outline-danger" type="button" id="ctrlResetOperatorBtn">重置</button>
-                                    </div>
-                                    <div id="ctrl-operator-autocomplete-list" class="autocomplete-items shadow w-100"></div>
+                
+                            <div class="mb-3">
+                                <label for="ctrlActionType" class="form-label small fw-bold text-danger mb-1">工作項目</label>
+                                <select class="form-select form-select-sm border-danger" id="ctrlActionType"></select>
+                            </div>
+                
+                            <div class="mb-3 p-2 bg-light border rounded position-relative">
+                                <label for="ctrlOperatorSearchInput" class="form-label small fw-bold mb-1">操作藥師</label>
+                                <div class="input-group input-group-sm">
+                                    <input type="text" class="form-control" id="ctrlOperatorSearchInput" placeholder="姓名或員編...">
+                                    <button class="btn btn-outline-danger" type="button" id="ctrlResetOperatorBtn">重置</button>
                                 </div>
-                                <div class="col-auto"><strong id="ctrlOperatorDisplay" class="text-danger small"></strong></div>
+                                <div id="ctrl-operator-autocomplete-list" class="autocomplete-items shadow w-100"></div>
+                                <div class="small text-danger fw-bold mt-1" id="ctrlOperatorDisplay"></div>
                             </div>
-                            <input type="text" class="form-control mb-3" id="ctrlRemarkInput" placeholder="備註說明...">
-                            <div class="btn-group w-100 mb-3">
-                                <input type="radio" class="btn-check" name="ctrlInputMode" id="ctrlModeBarcode" checked><label class="btn btn-outline-danger" for="ctrlModeBarcode">條碼刷入</label>
-                                <input type="radio" class="btn-check" name="ctrlInputMode" id="ctrlModeManual"><label class="btn btn-outline-danger" for="ctrlModeManual">手動搜尋</label>
+                
+                            <div class="mb-3">
+                                <label for="ctrlRemarkInput" class="form-label small fw-bold mb-1">備註說明</label>
+                                <input type="text" class="form-control form-control-sm" id="ctrlRemarkInput" placeholder="備註說明...">
                             </div>
-                            <div id="ctrlBarcodeSection"><input type="text" class="form-control form-control-lg border-danger" id="ctrlBarcodeInput" placeholder="刷入管藥條碼..."></div>
+                
+                            <div class="btn-group w-100 mb-3" role="group" aria-label="管藥調劑輸入模式">
+                                <input type="radio" class="btn-check" name="ctrlInputMode" id="ctrlModeBarcode" checked>
+                                <label class="btn btn-outline-danger" for="ctrlModeBarcode">條碼刷入</label>
+                                <input type="radio" class="btn-check" name="ctrlInputMode" id="ctrlModeManual">
+                                <label class="btn btn-outline-danger" for="ctrlModeManual">手動搜尋</label>
+                            </div>
+                
+                            <div id="ctrlBarcodeSection">
+                                <label for="ctrlBarcodeInput" class="form-label small fw-bold text-danger mb-1">刷入管藥條碼</label>
+                                <input type="text" class="form-control form-control-lg border-danger" id="ctrlBarcodeInput" placeholder="刷入管藥條碼...">
+                            </div>
+                
                             <div id="ctrlManualSection" class="hidden position-relative">
                                 <label for="ctrlDrugSearchInput" class="form-label small fw-bold text-danger mb-1">搜尋調劑藥品（輸入關鍵字後按 Enter 選取）</label>
                                 <input type="text" class="form-control form-control-lg border-danger" id="ctrlDrugSearchInput" placeholder="輸入批價代碼、藥品代碼或藥名...">
                                 <div id="ctrl-autocomplete-list" class="autocomplete-items shadow w-100"></div>
-                                <div id="ctrlManualQtySection" class="row g-2 mt-2 p-3 bg-light border border-danger rounded hidden">
-                                    <div class="col-12"><strong id="ctrlManualSelectedDrug" class="text-danger"></strong></div>
-                                    <div class="col-md-4">
+                
+                                <div id="ctrlManualQtySection" class="mt-3 p-3 bg-light border border-danger rounded hidden">
+                                    <div class="mb-2"><strong id="ctrlManualSelectedDrug" class="text-danger"></strong></div>
+                                    <div class="mb-2">
                                         <label for="ctrlManualPrescribeDate" class="form-label small fw-bold mb-1">處方日期</label>
                                         <input type="date" class="form-control form-control-sm" id="ctrlManualPrescribeDate">
                                     </div>
-                                    <div class="col-md-4">
+                                    <div class="mb-2">
                                         <label for="ctrlManualPatientNo" class="form-label small fw-bold mb-1">病歷號</label>
                                         <input type="text" class="form-control form-control-sm" id="ctrlManualPatientNo" placeholder="輸入病歷號">
                                     </div>
-                                    <div class="col-md-4">
+                                    <div class="mb-2">
                                         <label for="ctrlManualPrescribeNo" class="form-label small fw-bold mb-1">領藥號</label>
                                         <input type="text" class="form-control form-control-sm" id="ctrlManualPrescribeNo" placeholder="輸入領藥號">
                                     </div>
-                                    <div class="col-12">
+                                    <div class="mb-2">
                                         <label for="ctrlManualQtyInput" class="form-label small fw-bold text-danger mb-1">調劑數量（輸入後按 Enter 送出）</label>
                                         <input type="number" class="form-control border-danger" id="ctrlManualQtyInput" placeholder="輸入數量按 Enter" min="1">
                                     </div>
@@ -605,13 +653,26 @@
                             </div>
                         </div>
                     </div>
-                    <div class="col-md-5">
+                
+                    <div class="col-md-7">
                         <div class="card academic-card p-3 p-md-4 bg-light border-danger h-100">
-                            <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
-                                <h5 class="text-danger fw-bold mb-0">今日管藥調劑紀錄</h5>
-                                <span class="badge bg-danger" id="ctrlQueueCount">0 筆</span>
+                            <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                                <div class="d-flex align-items-center gap-2">
+                                    <h5 class="text-danger fw-bold mb-0">本班管藥調劑紀錄（近兩日）</h5>
+                                    <span class="badge bg-secondary" id="ctrlDayDateBadge"></span>
+                                    <span class="badge bg-danger" id="ctrlQueueCount">0 筆</span>
+                                </div>
+                                <div class="btn-group btn-group-sm" role="group" aria-label="切換調劑紀錄日期">
+                                    <button type="button" class="btn btn-danger active" id="ctrlDayTodayBtn">今日</button>
+                                    <button type="button" class="btn btn-outline-danger" id="ctrlDayYesterdayBtn">昨日</button>
+                                </div>
                             </div>
-                            <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
+                
+                            <div class="mb-3">
+                                <input type="text" class="form-control form-control-sm" id="ctrlFilterInput" placeholder="模糊篩選：藥品代碼、藥名、工作項目、藥師、狀態...">
+                            </div>
+                
+                            <div class="table-responsive" style="max-height: 520px; overflow-y: auto;">
                                 <table class="table table-bordered table-hover table-sm text-center align-middle small mb-0 bg-white">
                                     <thead class="table-danger">
                                         <tr>
@@ -630,78 +691,96 @@
                         </div>
                     </div>
                 </div>
-
-                <!-- 管藥退藥（橘橙色系） -->
+                
+                <!-- 3. 1-3級管藥退藥作業分頁 -->
                 <div id="content-ctrl-return" class="row g-3 hidden position-relative">
                     <div id="ctrlSystemLockOverlay2" class="lock-overlay position-absolute top-0 start-0 w-100 h-100 d-flex flex-column justify-content-center align-items-center hidden">
                         <h2 class="text-warning fw-bold">🔒 退藥作業已鎖定</h2>
                         <p class="fw-bold" id="ctrlLockMessage2"></p>
-                        <button class="btn btn-warning text-dark fw-bold" onclick="switchTab('ctrl-handover')">👉 前往交接班作業</button>
+                        <button type="button" class="btn btn-warning text-dark fw-bold" onclick="switchTab('ctrl-handover')">👉 前往交接班作業</button>
                     </div>
-                    <div class="col-md-7">
+                
+                    <div class="col-md-5">
                         <div class="card academic-card p-3 p-md-4 border-warning border-2">
                             <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
                                 <h5 class="fw-bold mb-0" style="color: #c2410c;">🔙 1-3級管藥退藥作業</h5>
                                 <span class="badge text-dark" style="background-color: #fdba74;" id="ctrlRetStationDisplay"></span>
                             </div>
-                            <select class="form-select mb-3" style="border-color: #ea580c;" id="ctrlRetActionType"></select>
-                            <div class="row g-2 mb-3 bg-light p-2 border rounded align-items-center position-relative">
-                                <div class="col-auto"><label class="fw-bold small mb-0">操作藥師：</label></div>
-                                <div class="col-6 position-relative">
-                                    <div class="input-group input-group-sm">
-                                        <input type="text" class="form-control" id="ctrlRetOperatorSearchInput" placeholder="姓名或員編...">
-                                        <button class="btn btn-outline-warning text-dark" type="button" id="ctrlRetResetOperatorBtn">重置</button>
-                                    </div>
-                                    <div id="ctrl-ret-operator-autocomplete-list" class="autocomplete-items shadow w-100"></div>
+                
+                            <div class="mb-3">
+                                <label for="ctrlRetActionType" class="form-label small fw-bold mb-1" style="color: #c2410c;">工作項目</label>
+                                <select class="form-select form-select-sm" style="border-color: #ea580c;" id="ctrlRetActionType"></select>
+                            </div>
+                
+                            <div class="mb-3 p-2 bg-light border rounded position-relative">
+                                <label for="ctrlRetOperatorSearchInput" class="form-label small fw-bold mb-1">操作藥師</label>
+                                <div class="input-group input-group-sm">
+                                    <input type="text" class="form-control" id="ctrlRetOperatorSearchInput" placeholder="姓名或員編...">
+                                    <button class="btn btn-outline-warning text-dark" type="button" id="ctrlRetResetOperatorBtn">重置</button>
                                 </div>
-                                <div class="col-auto"><strong id="ctrlRetOperatorDisplay" class="small" style="color: #c2410c;"></strong></div>
+                                <div id="ctrl-ret-operator-autocomplete-list" class="autocomplete-items shadow w-100"></div>
+                                <div class="small fw-bold mt-1" style="color: #c2410c;" id="ctrlRetOperatorDisplay"></div>
                             </div>
-                            <input type="text" class="form-control mb-3" id="ctrlRetRemarkInput" placeholder="退藥備註...">
-                            <div class="btn-group w-100 mb-3">
-                                <input type="radio" class="btn-check" name="ctrlRetInputMode" id="ctrlRetModeBarcode" checked><label class="btn btn-outline-warning text-dark fw-bold" for="ctrlRetModeBarcode">條碼退藥</label>
-                                <input type="radio" class="btn-check" name="ctrlRetInputMode" id="ctrlRetModeManual"><label class="btn btn-outline-warning text-dark fw-bold" for="ctrlRetModeManual">手動退藥</label>
+                
+                            <div class="mb-3">
+                                <label for="ctrlRetRemarkInput" class="form-label small fw-bold mb-1">退藥備註</label>
+                                <input type="text" class="form-control form-control-sm" id="ctrlRetRemarkInput" placeholder="退藥備註...">
                             </div>
+                
+                            <div class="btn-group w-100 mb-3" role="group" aria-label="管藥退藥輸入模式">
+                                <input type="radio" class="btn-check" name="ctrlRetInputMode" id="ctrlRetModeBarcode" checked>
+                                <label class="btn btn-outline-warning text-dark fw-bold" for="ctrlRetModeBarcode">條碼退藥</label>
+                                <input type="radio" class="btn-check" name="ctrlRetInputMode" id="ctrlRetModeManual">
+                                <label class="btn btn-outline-warning text-dark fw-bold" for="ctrlRetModeManual">手動退藥</label>
+                            </div>
+                
                             <div id="ctrlRetBarcodeSection">
                                 <label for="ctrlRetBarcodeInput" class="form-label small fw-bold mb-1" style="color: #c2410c;">刷入原管藥條碼</label>
                                 <input type="text" class="form-control form-control-lg" style="border-color: #ea580c;" id="ctrlRetBarcodeInput" placeholder="刷入原管藥條碼...">
+                
                                 <div id="ctrlRetBarcodeConfirmSection" class="mt-3 p-3 bg-light border rounded hidden" style="border-color: #ea580c !important;">
-                                    <div class="d-flex justify-content-between mb-2"><strong id="ctrlRetParsedDrug" style="color: #c2410c;"></strong><button class="btn btn-sm btn-outline-secondary" id="ctrlRetCancelBarcodeBtn">取消</button></div>
-                                    <div class="small mb-2">病歷號: <span id="ctrlRetParsedPatient"></span> | 領藥號: <span id="ctrlRetParsedPrescribe"></span> | 日期: <span id="ctrlRetParsedDate"></span></div>
-                                    <div class="row g-2">
-                                        <div class="col-4">
-                                            <label for="ctrlRetBarcodeReturnNo" class="form-label small fw-bold mb-1">退藥單號</label>
-                                            <input type="text" class="form-control form-control-sm" id="ctrlRetBarcodeReturnNo" placeholder="退藥單號">
-                                        </div>
-                                        <div class="col-8">
-                                            <label for="ctrlRetBarcodeQty" class="form-label small fw-bold mb-1" style="color: #c2410c;">退藥數量（預設條碼數量，可修改後按 Enter 送出）</label>
-                                            <input type="number" class="form-control" style="border-color: #ea580c;" id="ctrlRetBarcodeQty" placeholder="退藥數量按 Enter" min="1">
-                                        </div>
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <strong id="ctrlRetParsedDrug" style="color: #c2410c;"></strong>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" id="ctrlRetCancelBarcodeBtn">取消</button>
+                                    </div>
+                                    <div class="small mb-2">
+                                        病歷號: <span id="ctrlRetParsedPatient"></span> | 領藥號: <span id="ctrlRetParsedPrescribe"></span> | 日期: <span id="ctrlRetParsedDate"></span>
+                                    </div>
+                                    <div class="mb-2">
+                                        <label for="ctrlRetBarcodeReturnNo" class="form-label small fw-bold mb-1">退藥單號</label>
+                                        <input type="text" class="form-control form-control-sm" id="ctrlRetBarcodeReturnNo" placeholder="退藥單號">
+                                    </div>
+                                    <div class="mb-2">
+                                        <label for="ctrlRetBarcodeQty" class="form-label small fw-bold mb-1" style="color: #c2410c;">退藥數量（預設條碼數量，可修改後按 Enter 送出）</label>
+                                        <input type="number" class="form-control" style="border-color: #ea580c;" id="ctrlRetBarcodeQty" placeholder="退藥數量按 Enter" min="1">
                                     </div>
                                 </div>
                             </div>
+                
                             <div id="ctrlRetManualSection" class="hidden position-relative">
                                 <label for="ctrlRetDrugSearchInput" class="form-label small fw-bold mb-1" style="color: #c2410c;">搜尋退藥品項（輸入關鍵字後按 Enter 選取）</label>
                                 <input type="text" class="form-control form-control-lg" style="border-color: #ea580c;" id="ctrlRetDrugSearchInput" placeholder="搜尋退藥品項...">
                                 <div id="ctrl-ret-autocomplete-list" class="autocomplete-items shadow w-100"></div>
-                                <div id="ctrlRetManualQtySection" class="row g-2 mt-2 p-3 bg-light border rounded hidden" style="border-color: #ea580c !important;">
-                                    <div class="col-12"><strong id="ctrlRetManualSelectedDrug" style="color: #c2410c;"></strong></div>
-                                    <div class="col-md-3">
+                
+                                <div id="ctrlRetManualQtySection" class="mt-3 p-3 bg-light border rounded hidden" style="border-color: #ea580c !important;">
+                                    <div class="mb-2"><strong id="ctrlRetManualSelectedDrug" style="color: #c2410c;"></strong></div>
+                                    <div class="mb-2">
                                         <label for="ctrlRetManualPrescribeDate" class="form-label small fw-bold mb-1">處方日期</label>
                                         <input type="date" class="form-control form-control-sm" id="ctrlRetManualPrescribeDate">
                                     </div>
-                                    <div class="col-md-3">
+                                    <div class="mb-2">
                                         <label for="ctrlRetManualPatientNo" class="form-label small fw-bold mb-1">病歷號</label>
                                         <input type="text" class="form-control form-control-sm" id="ctrlRetManualPatientNo" placeholder="病歷號">
                                     </div>
-                                    <div class="col-md-3">
+                                    <div class="mb-2">
                                         <label for="ctrlRetManualPrescribeNo" class="form-label small fw-bold mb-1">領藥號</label>
                                         <input type="text" class="form-control form-control-sm" id="ctrlRetManualPrescribeNo" placeholder="領藥號">
                                     </div>
-                                    <div class="col-md-3">
+                                    <div class="mb-2">
                                         <label for="ctrlRetManualReturnNo" class="form-label small fw-bold mb-1">退藥單號</label>
                                         <input type="text" class="form-control form-control-sm" id="ctrlRetManualReturnNo" placeholder="退藥單號">
                                     </div>
-                                    <div class="col-12">
+                                    <div class="mb-2">
                                         <label for="ctrlRetManualQtyInput" class="form-label small fw-bold mb-1" style="color: #c2410c;">退藥數量（輸入後按 Enter 送出）</label>
                                         <input type="number" class="form-control" style="border-color: #ea580c;" id="ctrlRetManualQtyInput" placeholder="退藥數量按 Enter" min="1">
                                     </div>
@@ -709,13 +788,26 @@
                             </div>
                         </div>
                     </div>
-                    <div class="col-md-5">
+                
+                    <div class="col-md-7">
                         <div class="card academic-card p-3 p-md-4 bg-light h-100" style="border-color: #ea580c;">
-                            <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
-                                <h5 class="fw-bold mb-0" style="color: #c2410c;">今日管藥退藥紀錄</h5>
-                                <span class="badge text-dark" style="background-color: #fdba74;" id="ctrlRetQueueCount">0 筆</span>
+                            <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                                <div class="d-flex align-items-center gap-2">
+                                    <h5 class="fw-bold mb-0" style="color: #c2410c;">本班管藥退藥紀錄（近兩日）</h5>
+                                    <span class="badge bg-secondary" id="ctrlRetDayDateBadge"></span>
+                                    <span class="badge text-dark" style="background-color: #fdba74;" id="ctrlRetQueueCount">0 筆</span>
+                                </div>
+                                <div class="btn-group btn-group-sm" role="group" aria-label="切換退藥紀錄日期">
+                                    <button type="button" class="btn btn-outline-warning text-dark active" id="ctrlRetDayTodayBtn">今日</button>
+                                    <button type="button" class="btn btn-outline-warning text-dark" id="ctrlRetDayYesterdayBtn">昨日</button>
+                                </div>
                             </div>
-                            <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
+                
+                            <div class="mb-3">
+                                <input type="text" class="form-control form-control-sm" id="ctrlRetFilterInput" placeholder="模糊篩選：藥品代碼、藥名、工作項目、藥師、狀態...">
+                            </div>
+                
+                            <div class="table-responsive" style="max-height: 520px; overflow-y: auto;">
                                 <table class="table table-bordered table-hover table-sm text-center align-middle small mb-0 bg-white">
                                     <thead style="background-color: #ffedd5; color: #9a3412;">
                                         <tr>
