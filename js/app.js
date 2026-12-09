@@ -381,9 +381,9 @@ async function handleLogin() {
 
         window.initOperatorAndDept?.();
         window.initTransferModule?.();
+        await window.initCtrlHandoverSection?.();
         window.initCtrlDrugSection?.();
         window.initCtrlReturnSection?.();
-        window.initCtrlHandoverSection?.();
         window.initCtrlKeyHandoverSection?.();
         window.initExtraModules?.();
         window.refreshCtrlWorkItems?.();
@@ -432,6 +432,11 @@ window.switchTab = function(tabName) {
 
     if (tabName === 'ctrl-drug' || tabName === 'ctrl-return') {
         window.syncCtrlWorkLockUI?.();
+        if (tabName === 'ctrl-drug') {
+            window.loadTodayCtrlList?.();
+        } else if (tabName === 'ctrl-return') {
+            window.loadTodayCtrlRetList?.();
+        }
     }
 
     if (tabName === 'ctrl-handover' || tabName === 'ctrl-handover-history') {
