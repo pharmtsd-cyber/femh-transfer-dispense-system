@@ -148,14 +148,20 @@ document.addEventListener('DOMContentLoaded', () => {
     bindCtrlRetListControls();
 });
 
-window.initCtrlReturnSection = function() {
+window.initCtrlReturnSection = async function() {
     if (!window.currentUser?.station) return;
     window.syncCtrlWorkLockUI?.();
     document.getElementById('ctrlRetStationDisplay').innerText = `📍 目前工作站：${window.currentUser.station}`;
     window.refreshCtrlWorkItems?.();
     resetCtrlRetForms();
     setCtrlRetOp(window.currentUser.empId, window.currentUser.name);
-    window.loadTodayCtrlRetList?.();
+
+    if (!Array.isArray(window.handoverList) || window.handoverList.length === 0) {
+        try {
+            window.handoverList = await API.get("getHandovers", { station: window.currentUser.station });
+        } catch (_) {}
+    }
+    await window.loadTodayCtrlRetList?.();
 };
 
 function setCtrlRetOp(id, name) {
