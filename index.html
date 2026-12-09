@@ -62,6 +62,7 @@
                     <a class="nav-link text-danger" data-tab="ctrl-drug" href="#">💊 1-3級管藥/調劑</a>
                     <a class="nav-link text-danger" data-tab="ctrl-return" href="#">🔙 1-3級管藥/退藥</a>
                     <a class="nav-link text-danger" data-tab="ctrl-history" href="#">📊 確認管藥清單與查詢</a>
+                    <a class="nav-link text-danger" data-tab="ctrl-query-only" href="#">🔎 管制藥紀錄查詢</a>
                     <hr class="my-2">
                     <a class="nav-link" id="navDrugMasterTab" data-tab="drug-master-add" href="#">➕ 藥品主檔臨時維護</a>
                     <a class="nav-link hidden" id="navCtrlListSetupTab" data-tab="ctrl-list-setup" href="#">🚨 管制藥清單建置</a>
@@ -734,45 +735,40 @@
                     </div>
                 </div>
 
-            <!-- 確認管藥清單與查詢（覆核模式 / 清單模式） -->
+                <!-- 確認管藥清單與查詢（覆核模式 / 清單模式，範圍一律為交接統計區間） -->
                 <div id="content-ctrl-history" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                            <h5 class="text-danger fw-bold mb-0">📊 確認管藥清單與查詢</h5>
+                            <div>
+                                <h5 class="text-danger fw-bold mb-1">📊 確認管藥清單與查詢</h5>
+                                <div class="small text-muted" id="ctrlHistPeriodBadge">交接統計區間：載入中...</div>
+                            </div>
                             <div class="d-flex align-items-center gap-2">
                                 <div class="btn-group btn-group-sm" role="group" aria-label="檢視模式">
                                     <button type="button" class="btn btn-danger active fw-bold" id="ctrlHistModeReviewBtn">🗂️ 覆核模式</button>
                                     <button type="button" class="btn btn-outline-danger fw-bold" id="ctrlHistModeListBtn">📋 清單模式</button>
                                 </div>
-                                <span class="badge bg-dark" id="ctrlHistGroupCountBadge">0 組</span>
+                                <span class="badge bg-dark" id="ctrlHistGroupCountBadge">0 分段</span>
                                 <span class="badge bg-danger" id="ctrlHistTotalBadge">共 0 筆</span>
                             </div>
                         </div>
 
                         <div class="p-3 bg-light border rounded mb-3">
                             <div class="row g-2 align-items-end">
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">開始日期（留空不限）</label>
-                                    <input type="date" class="form-control form-control-sm" id="ctrlHistStartDate">
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">結束日期（留空不限）</label>
-                                    <input type="date" class="form-control form-control-sm" id="ctrlHistEndDate">
-                                </div>
-                                <div class="col-md-2">
+                                <div class="col-md-3">
                                     <label class="small fw-bold">作業類別</label>
                                     <select class="form-select form-select-sm" id="ctrlHistTypeFilter">
                                         <option value="全部">全部作業</option>
-                                        <option value="調劑">僅調劑</option>
-                                        <option value="退藥">僅退藥</option>
                                         <option value="調撥管制藥">僅調撥管制藥</option>
+                                        <option value="退藥">僅退藥</option>
+                                        <option value="調劑">僅調劑</option>
                                     </select>
                                 </div>
-                                <div class="col-md-3">
+                                <div class="col-md-5">
                                     <label class="small fw-bold">藥品關鍵字</label>
                                     <input type="text" class="form-control form-control-sm" id="ctrlHistKeyword" placeholder="代碼或藥名...">
                                 </div>
-                                <div class="col-md-3">
+                                <div class="col-md-4">
                                     <label class="small fw-bold">覆核狀態</label>
                                     <select class="form-select form-select-sm" id="ctrlHistReviewStatus">
                                         <option value="全部">全部狀態</option>
@@ -783,11 +779,8 @@
                                 </div>
                             </div>
                             <div class="row g-2 mt-2 align-items-center">
-                                <div class="col-auto">
-                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="ctrlHistTodayBtn">📅 僅看今日</button>
-                                </div>
                                 <div class="col-auto ms-auto d-flex gap-2">
-                                    <button type="button" class="btn btn-danger btn-sm fw-bold" id="ctrlHistSearchBtn">🔍 查詢</button>
+                                    <button type="button" class="btn btn-danger btn-sm fw-bold" id="ctrlHistSearchBtn">🔍 重新整理區間</button>
                                     <button type="button" class="btn btn-success btn-sm fw-bold" id="ctrlHistDownloadCsvBtn">🖨️ 列印 CSV 檔</button>
                                 </div>
                             </div>
@@ -807,6 +800,62 @@
                         </div>
 
                         <div id="ctrlHistContainer"></div>
+                    </div>
+                </div>
+
+                <!-- 管制藥紀錄查詢（純查詢＋列印 CSV，清單模式，依交接班時間分段由小到大） -->
+                <div id="content-ctrl-query-only" class="hidden">
+                    <div class="card academic-card p-3 p-md-4 bg-white">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                            <h5 class="text-danger fw-bold mb-0">🔎 管制藥紀錄查詢</h5>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="badge bg-dark" id="ctrlQueryGroupCountBadge">0 交接段</span>
+                                <span class="badge bg-danger" id="ctrlQueryTotalBadge">共 0 筆</span>
+                            </div>
+                        </div>
+
+                        <div class="p-3 bg-light border rounded mb-3">
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">開始日期</label>
+                                    <input type="date" class="form-control form-control-sm" id="ctrlQueryStartDate">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">結束日期</label>
+                                    <input type="date" class="form-control form-control-sm" id="ctrlQueryEndDate">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">作業類別</label>
+                                    <select class="form-select form-select-sm" id="ctrlQueryTypeFilter">
+                                        <option value="全部">全部作業</option>
+                                        <option value="調撥管制藥">僅調撥管制藥</option>
+                                        <option value="退藥">僅退藥</option>
+                                        <option value="調劑">僅調劑</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="small fw-bold">藥品關鍵字</label>
+                                    <input type="text" class="form-control form-control-sm" id="ctrlQueryKeyword" placeholder="代碼或藥名...">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="small fw-bold">覆核狀態</label>
+                                    <select class="form-select form-select-sm" id="ctrlQueryReviewStatus">
+                                        <option value="全部">全部狀態</option>
+                                        <option value="待處理">待處理（未覆核）</option>
+                                        <option value="已覆核">已覆核</option>
+                                        <option value="異常">異常</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="row g-2 mt-2 align-items-center">
+                                <div class="col-auto ms-auto d-flex gap-2">
+                                    <button type="button" class="btn btn-danger btn-sm fw-bold" id="ctrlQuerySearchBtn">🔍 查詢</button>
+                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="ctrlQueryDownloadCsvBtn">🖨️ 列印 CSV 檔</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="ctrlQueryContainer"></div>
                     </div>
                 </div>
 
@@ -1053,6 +1102,7 @@
 <script src="js/void_tx_modal.js"></script>
 <script src="js/ctrl_work_items.js"></script>
 <script src="js/ctrl_history.js"></script>
+<script src="js/ctrl_query_only.js"></script>
 <script src="js/handover_review_guard.js"></script>
 <script src="js/ctrl_handover.js"></script>
 <script src="js/ctrl_key_handover.js"></script>
