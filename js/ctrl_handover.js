@@ -1083,103 +1083,6 @@ function syncHandoverCardLockState() {
     applyDefaultHandoverAndReceiverForShift(currentShiftVal);
 }
 
-async function updateHandoverToCurrentTime() {
-    const targetRec = getActiveDetailRecord() || getPendingHandover() || getLatestValidHandover();
-    const handoverId = String(targetRec?.id || '').trim();
-
-    if (!handoverId || !isViewingLatestValidRecord(targetRec) || targetRec.check_status === '已完成') {
-        await Swal.fire('無法更新', '僅最新一筆未完成且未作廢的交接紀錄可更新至目前時間', 'warning');
-        return;
-    }
-
-    const remarkVal = (document.getElementById('handoverRemark')?.value || '').trim();
-    if (typeof ensureRemarkWhenBalanceDiffers === 'function' && !ensureRemarkWhenBalanceDiffers(remarkVal)) {
-        return;
-    }
-
-    if (!verifiedHandoverUser?.empId) {
-        const fallbackEmp = String(
-            window.selectedHandoverOperator?.empId ||
-            targetRec.handover_emp_id ||
-            window.currentUser?.empId ||
-            ''
-        ).trim();
-        const fallbackName = String(
-            window.selectedHandoverOperator?.name ||
-            targetRec.handover_name ||
-            window.currentUser?.name ||
-            ''
-        ).trim();
-        if (fallbackEmp) {
-            verifiedHandoverUser = {
-                empId: fallbackEmp,
-                name: fallbackName,
-                password: ''
-            };
-        }
-    }
-
-    const form = validateHandoverForLock();
-    if (!form) return;
-
-    const station = String(getCurrentStationName() || targetRec.station || '').trim();
-    const shiftType = String(form.shiftType || targetRec.shift_type || '開門班').trim();
-    const cleanHandoverEmpId = String(form.handoverEmpId || '').trim();
-
-    if (!handoverId || !station || !shiftType || !cleanHandoverEmpId) {
-        await Swal.fire(
-            '缺少交接單編號或人員資訊',
-            `單號：${handoverId || '無'}／單位：${station || '無'}／班別：${shiftType || '無'}／交班員編：${cleanHandoverEmpId || '無'}`,
-            'error'
-        );
-        return;
-    }
-
-    Swal.fire({
-        title: '更新至目前時間中...',
-        text: '正在依目前台灣時間重新計算結存與寫入交接單，請稍候',
-        allowOutsideClick: false,
-        allowEscapeKey: false,
-        didOpen: () => Swal.showLoading()
-    });
-
-    try {
-        await recalculateHandoverInventory(true);
-
-        const snapshot = buildSnapshotPayload();
-        const manualReceiverId = (verifiedReceiverUser && !verifiedReceiverUser.isDefaultFromLogin)
-            ? String(verifiedReceiverUser.empId || '').trim()
-            : '';
-        const receiverId = manualReceiverId || String(targetRec.receiver_emp_id || '').trim();
-
-        await API.post("upsertPendingHandover", {
-            id: handoverId,
-            station,
-            shift_type: shiftType,
-            handover_emp_id: cleanHandoverEmpId,
-            receiver_emp_id: receiverId,
-            remark: form.remark,
-            period_start: toTaipeiTimeStr(currentPeriodStartStr),
-            locked_end: toTaipeiTimeStr(currentLockedEndStr),
-            snapshot
-        });
-
-        activeViewingHandoverId = handoverId;
-        await window.fetchHandoverHistoryFromDB();
-
-        await Swal.fire({
-            icon: 'success',
-            title: '已更新至目前時間',
-            html: `統計結束時間：<strong>${API.escapeHtml(toTaipeiTimeStr(currentLockedEndStr))}</strong>`,
-            timer: 1500,
-            showConfirmButton: false
-        });
-    } catch (err) {
-        const errMsg = err?.message || '未知錯誤';
-        await Swal.fire('更新失敗', errMsg, 'error');
-    }
-}
-
 async function promptReceiverPasswordForConfirm(receiverEmpId, receiverName) {
     const displayUser = receiverName && receiverEmpId
         ? `${receiverName} (${receiverEmpId})`
@@ -1214,107 +1117,6 @@ async function promptReceiverPasswordForConfirm(receiverEmpId, receiverName) {
     });
 
     return ask.isConfirmed ? ask.value : null;
-}
-
-async function handleConfirmHandoverClick() {
-    const activeRec = typeof getActiveDetailRecord === 'function' ? getActiveDetailRecord() : null;
-    if (!activeRec || !activeRec.id) {
-        await Swal.fire('無法封存', '找不到目前檢視的待核對交接單', 'warning');
-        return;
-    }
-    if (activeRec.check_status !== '待核對') {
-        await Swal.fire('無法封存', `目前交接單狀態為「${activeRec.check_status}」，僅待核對單據可執行接班確認`, 'warning');
-        return;
-    }
-
-    const shiftType = document.getElementById('handoverShiftSelect')?.value || activeRec.shift_type || '開門班';
-    const remark = (document.getElementById('handoverRemark')?.value || '').trim();
-
-    if (typeof ensureRemarkWhenBalanceDiffers === 'function' && !ensureRemarkWhenBalanceDiffers(remark)) {
-        return;
-    }
-
-    const handoverEmpId = String(
-        verifiedHandoverUser?.empId ||
-        window.selectedHandoverOperator?.empId ||
-        activeRec.handover_emp_id ||
-        ''
-    ).trim();
-
-    let receiverEmpId = String(verifiedReceiverUser?.empId || '').trim();
-    let receiverName = String(verifiedReceiverUser?.name || '').trim();
-
-    if (!receiverEmpId) {
-        const rawInput = (document.getElementById('receiverOpSearchInput')?.value || '').trim();
-        if (rawInput) {
-            const m = rawInput.match(/\(([^)]+)\)$/);
-            const idCandidate = (m ? m[1] : rawInput).trim().toUpperCase();
-            const found = (window.realUserDB || []).find(
-                u => (u.user_id || '').trim().toUpperCase() === idCandidate ||
-                     (u.name || '').trim().toUpperCase() === rawInput.toUpperCase()
-            );
-            if (found) {
-                receiverEmpId = found.user_id;
-                receiverName = found.name;
-            }
-        }
-    }
-
-    if (!handoverEmpId) {
-        await Swal.fire('缺少交班人', '請先確認交班藥師', 'warning');
-        return;
-    }
-    if (!receiverEmpId) {
-        await Swal.fire('缺少接班人', '請先選擇接班藥師', 'warning');
-        return;
-    }
-
-    if (handoverEmpId.toUpperCase() === receiverEmpId.toUpperCase() && !remark) {
-        await Swal.fire('請填寫備註', '交班藥師與接班藥師為同一人時，必須填寫原因備註', 'warning');
-        document.getElementById('handoverRemark')?.focus();
-        return;
-    }
-
-    const receiverPassword = await promptReceiverPasswordForConfirm(receiverEmpId, receiverName);
-    if (!receiverPassword) return;
-
-    Swal.fire({
-        title: '接班確認封存中...',
-        allowOutsideClick: false,
-        allowEscapeKey: false,
-        didOpen: () => Swal.showLoading()
-    });
-
-    try {
-        const snapshot = typeof buildSnapshotPayload === 'function' ? buildSnapshotPayload() : [];
-        const periodStart = currentPeriodStartStr || activeRec.period_start || '';
-        const lockedEnd = currentLockedEndStr || activeRec.locked_end || nowTaipeiStr();
-
-        await API.post('confirmHandover', {
-            id: activeRec.id,
-            shift_type: shiftType,
-            handover_emp_id: handoverEmpId,
-            receiver_emp_id: receiverEmpId,
-            receiver_password: receiverPassword,
-            remark,
-            period_start: periodStart,
-            locked_end: lockedEnd,
-            snapshot
-        });
-
-        await window.fetchHandoverHistoryFromDB?.();
-        renderPendingHandoverBox?.();
-        syncHandoverCardLockState?.();
-
-        await Swal.fire({
-            icon: 'success',
-            title: '已完成接班確認並封存',
-            timer: 1500,
-            showConfirmButton: false
-        });
-    } catch (err) {
-        await Swal.fire('接班確認失敗', err.message || '密碼驗證失敗或封存錯誤', 'error');
-    }
 }
 
 async function unlockToRehandover() {
@@ -1660,18 +1462,207 @@ function ensureRemarkWhenBalanceDiffers(remarkText) {
     const cleanRemark = String(remarkText || '').trim();
     if (cleanRemark) return true;
 
-    const summary = diffs
-        .slice(0, 5)
-        .map(d => `${d.drug_name || d.inv_code}（當班結存 ${d.current_balance} / 實體點交 ${d.actual_qty}）`)
-        .join('、');
-
     Swal.fire(
         '實體點交與當班結存不符',
-        `偵測到 ${diffs.length} 項實體點交與當班結存不同（${summary}${diffs.length > 5 ? ' 等' : ''}），請於「備註」欄位填寫原因後再執行。`,
+        '偵測到實體點交與當班結存有差異，請先於「備註」填寫說明並完成紀錄覆核後再執行。',
         'warning'
     );
     document.getElementById('handoverRemark')?.focus();
     return false;
+}
+
+async function updateHandoverToCurrentTime() {
+    const targetRec = getActiveDetailRecord() || getPendingHandover() || getLatestValidHandover();
+    const handoverId = String(targetRec?.id || '').trim();
+
+    if (!handoverId || !isViewingLatestValidRecord(targetRec) || targetRec.check_status === '已完成') {
+        await Swal.fire('無法更新', '僅最新一筆未完成且未作廢的交接紀錄可更新至目前時間', 'warning');
+        return;
+    }
+
+    if (!verifiedHandoverUser?.empId) {
+        const fallbackEmp = String(
+            window.selectedHandoverOperator?.empId ||
+            targetRec.handover_emp_id ||
+            window.currentUser?.empId ||
+            ''
+        ).trim();
+        const fallbackName = String(
+            window.selectedHandoverOperator?.name ||
+            targetRec.handover_name ||
+            window.currentUser?.name ||
+            ''
+        ).trim();
+        if (fallbackEmp) {
+            verifiedHandoverUser = {
+                empId: fallbackEmp,
+                name: fallbackName,
+                password: ''
+            };
+        }
+    }
+
+    const form = validateHandoverForLock();
+    if (!form) return;
+
+    const station = String(getCurrentStationName() || targetRec.station || '').trim();
+    const shiftType = String(form.shiftType || targetRec.shift_type || '開門班').trim();
+    const cleanHandoverEmpId = String(form.handoverEmpId || '').trim();
+
+    if (!handoverId || !station || !shiftType || !cleanHandoverEmpId) {
+        await Swal.fire(
+            '缺少交接單編號或人員資訊',
+            `單號：${handoverId || '無'}／單位：${station || '無'}／班別：${shiftType || '無'}／交班員編：${cleanHandoverEmpId || '無'}`,
+            'error'
+        );
+        return;
+    }
+
+    Swal.fire({
+        title: '更新至目前時間中...',
+        text: '正在依目前台灣時間重新計算結存與寫入交接單，請稍候',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => Swal.showLoading()
+    });
+
+    try {
+        await recalculateHandoverInventory(true);
+
+        const snapshot = buildSnapshotPayload();
+        const manualReceiverId = (verifiedReceiverUser && !verifiedReceiverUser.isDefaultFromLogin)
+            ? String(verifiedReceiverUser.empId || '').trim()
+            : '';
+        const receiverId = manualReceiverId || String(targetRec.receiver_emp_id || '').trim();
+
+        await API.post("upsertPendingHandover", {
+            id: handoverId,
+            station,
+            shift_type: shiftType,
+            handover_emp_id: cleanHandoverEmpId,
+            receiver_emp_id: receiverId,
+            remark: form.remark,
+            period_start: toTaipeiTimeStr(currentPeriodStartStr),
+            locked_end: toTaipeiTimeStr(currentLockedEndStr),
+            snapshot
+        });
+
+        activeViewingHandoverId = handoverId;
+        await window.fetchHandoverHistoryFromDB();
+        await window.refreshHandoverReviewBanner?.();
+
+        await Swal.fire({
+            icon: 'success',
+            title: '已更新至目前時間',
+            html: `統計結束時間：<strong>${API.escapeHtml(toTaipeiTimeStr(currentLockedEndStr))}</strong>`,
+            timer: 1500,
+            showConfirmButton: false
+        });
+    } catch (err) {
+        const errMsg = err?.message || '未知錯誤';
+        await Swal.fire('更新失敗', errMsg, 'error');
+    }
+}
+
+async function handleConfirmHandoverClick() {
+    const activeRec = typeof getActiveDetailRecord === 'function' ? getActiveDetailRecord() : null;
+    if (!activeRec || !activeRec.id) {
+        await Swal.fire('無法封存', '找不到目前檢視的待核對交接單', 'warning');
+        return;
+    }
+    if (activeRec.check_status !== '待核對') {
+        await Swal.fire('無法封存', `目前交接單狀態為「${activeRec.check_status}」，僅待核對單據可執行接班確認`, 'warning');
+        return;
+    }
+
+    const shiftType = document.getElementById('handoverShiftSelect')?.value || activeRec.shift_type || '開門班';
+    const remark = (document.getElementById('handoverRemark')?.value || '').trim();
+
+    if (typeof ensureRemarkWhenBalanceDiffers === 'function' && !ensureRemarkWhenBalanceDiffers(remark)) {
+        return;
+    }
+
+    const handoverEmpId = String(
+        verifiedHandoverUser?.empId ||
+        window.selectedHandoverOperator?.empId ||
+        activeRec.handover_emp_id ||
+        ''
+    ).trim();
+
+    let receiverEmpId = String(verifiedReceiverUser?.empId || '').trim();
+    let receiverName = String(verifiedReceiverUser?.name || '').trim();
+
+    if (!receiverEmpId) {
+        const rawInput = (document.getElementById('receiverOpSearchInput')?.value || '').trim();
+        if (rawInput) {
+            const m = rawInput.match(/\(([^)]+)\)$/);
+            const idCandidate = (m ? m[1] : rawInput).trim().toUpperCase();
+            const found = (window.realUserDB || []).find(
+                u => (u.user_id || '').trim().toUpperCase() === idCandidate ||
+                     (u.name || '').trim().toUpperCase() === rawInput.toUpperCase()
+            );
+            if (found) {
+                receiverEmpId = found.user_id;
+                receiverName = found.name;
+            }
+        }
+    }
+
+    if (!handoverEmpId) {
+        await Swal.fire('缺少交班人', '請先確認交班藥師', 'warning');
+        return;
+    }
+    if (!receiverEmpId) {
+        await Swal.fire('缺少接班人', '請先選擇接班藥師', 'warning');
+        return;
+    }
+
+    if (handoverEmpId.toUpperCase() === receiverEmpId.toUpperCase() && !remark) {
+        await Swal.fire('請填寫備註', '交班藥師與接班藥師為同一人時，必須填寫原因備註', 'warning');
+        document.getElementById('handoverRemark')?.focus();
+        return;
+    }
+
+    const receiverPassword = await promptReceiverPasswordForConfirm(receiverEmpId, receiverName);
+    if (!receiverPassword) return;
+
+    Swal.fire({
+        title: '接班確認封存中...',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        didOpen: () => Swal.showLoading()
+    });
+
+    try {
+        const snapshot = typeof buildSnapshotPayload === 'function' ? buildSnapshotPayload() : [];
+        const periodStart = currentPeriodStartStr || activeRec.period_start || '';
+        const lockedEnd = currentLockedEndStr || activeRec.locked_end || nowTaipeiStr();
+
+        await API.post('confirmHandover', {
+            id: activeRec.id,
+            shift_type: shiftType,
+            handover_emp_id: handoverEmpId,
+            receiver_emp_id: receiverEmpId,
+            receiver_password: receiverPassword,
+            remark,
+            period_start: periodStart,
+            locked_end: lockedEnd,
+            snapshot
+        });
+
+        await window.fetchHandoverHistoryFromDB?.();
+        renderPendingHandoverBox?.();
+        syncHandoverCardLockState?.();
+
+        await Swal.fire({
+            icon: 'success',
+            title: '已完成接班確認並封存',
+            timer: 1500,
+            showConfirmButton: false
+        });
+    } catch (err) {
+        await Swal.fire('接班確認失敗', err.message || '密碼驗證失敗或封存錯誤', 'error');
+    }
 }
 
 function getLatestValidCloseHandover() {
