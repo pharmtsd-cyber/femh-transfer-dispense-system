@@ -61,7 +61,7 @@
                     <a class="nav-link text-danger fw-bold hidden" id="navKeyHandoverTab" data-tab="ctrl-key-handover" href="#">🔑 管藥鑰匙交接</a>
                     <a class="nav-link text-danger" data-tab="ctrl-drug" href="#">💊 1-3級管藥/調劑</a>
                     <a class="nav-link text-danger" data-tab="ctrl-return" href="#">🔙 1-3級管藥/退藥</a>
-                    <a class="nav-link text-danger" data-tab="ctrl-history" href="#">📊 1-3級管藥紀錄</a>
+                    <a class="nav-link text-danger" data-tab="ctrl-history" href="#">📊 確認管藥清單與查詢</a>
                     <hr class="my-2">
                     <a class="nav-link" id="navDrugMasterTab" data-tab="drug-master-add" href="#">➕ 藥品主檔臨時維護</a>
                     <a class="nav-link hidden" id="navCtrlListSetupTab" data-tab="ctrl-list-setup" href="#">🚨 管制藥清單建置</a>
@@ -734,11 +734,11 @@
                     </div>
                 </div>
 
-                <!-- 1-3級管藥紀錄（覆核模式 / 清單模式） -->
+            <!-- 確認管藥清單與查詢（覆核模式 / 清單模式） -->
                 <div id="content-ctrl-history" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
-                            <h5 class="text-danger fw-bold mb-0">📊 一到三級管制藥操作紀錄</h5>
+                            <h5 class="text-danger fw-bold mb-0">📊 確認管藥清單與查詢</h5>
                             <div class="d-flex align-items-center gap-2">
                                 <div class="btn-group btn-group-sm" role="group" aria-label="檢視模式">
                                     <button type="button" class="btn btn-danger active fw-bold" id="ctrlHistModeReviewBtn">🗂️ 覆核模式</button>
@@ -765,6 +765,7 @@
                                         <option value="全部">全部作業</option>
                                         <option value="調劑">僅調劑</option>
                                         <option value="退藥">僅退藥</option>
+                                        <option value="調撥管制藥">僅調撥管制藥</option>
                                     </select>
                                 </div>
                                 <div class="col-md-3">
@@ -783,7 +784,6 @@
                             </div>
                             <div class="row g-2 mt-2 align-items-center">
                                 <div class="col-auto">
-                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="ctrlHistAllBtn">♾️ 全部歷史</button>
                                     <button type="button" class="btn btn-outline-secondary btn-sm" id="ctrlHistTodayBtn">📅 僅看今日</button>
                                 </div>
                                 <div class="col-auto ms-auto d-flex gap-2">
