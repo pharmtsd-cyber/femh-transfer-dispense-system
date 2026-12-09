@@ -42,6 +42,7 @@
         const { start, end } = parsePeriodRangeFromText();
         const startDate = start.substring(0, 10);
         const endDate = end.substring(0, 10);
+        const currentStation = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
 
         const rows = await API.get('getTransactions', {
             startDate,
@@ -54,6 +55,16 @@
 
         const inRangeNormal = (Array.isArray(rows) ? rows : []).filter(r => {
             if (r.record_status === '已作廢') return false;
+
+            if (currentStation) {
+                if (r.record_category === '調劑' && (r.station || '').trim() !== currentStation) return false;
+                if (r.record_category === '調撥') {
+                    const outD = (r.out_dept || '').trim();
+                    const inD = (r.in_dept || '').trim();
+                    if (outD !== currentStation && inD !== currentStation) return false;
+                }
+            }
+
             const created = toTaipeiComparable(r.created_at);
             if (!created) return false;
             if (minCmp && created < minCmp) return false;
