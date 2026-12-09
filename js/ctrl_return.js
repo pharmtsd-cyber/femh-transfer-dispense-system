@@ -96,6 +96,7 @@ window.initCtrlReturnSection = function() {
     window.refreshCtrlWorkItems?.();
     resetCtrlRetForms();
     setCtrlRetOp(window.currentUser.empId, window.currentUser.name);
+    window.loadTodayCtrlRetList?.();
 };
 
 function setCtrlRetOp(id, name) {
@@ -377,9 +378,52 @@ async function submitCtrlRetTx(data) {
             remark: document.getElementById('ctrlRetRemarkInput').value.trim()
         });
         document.getElementById('ctrlRetRemarkInput').value = '';
-        await window.loadTodayCtrlList?.();
+        await window.loadTodayCtrlRetList?.();
         window.notifyCtrlTxCompleted?.('return');
     } catch (err) {
         alert("❌ 退藥寫入失敗：" + err.message);
     }
 }
+
+window.loadTodayCtrlRetList = async function() {
+    const tbody = document.getElementById('ctrlRetRecentList');
+    const countBadge = document.getElementById('ctrlRetQueueCount');
+    if (!tbody) return;
+
+    const today = getRetTodayDateString();
+    const rows = await API.get("getTransactions", { startDate: today, endDate: today, category: "調劑", isCtrl: "1" });
+    const returnRows = (Array.isArray(rows) ? rows : []).filter(r =>
+        String(r.action_type || '').includes('退藥') || Number(r.quantity) > 0
+    );
+
+    if (countBadge) countBadge.innerText = `${returnRows.length} 筆`;
+
+    tbody.innerHTML = returnRows.map(r => {
+        const isVoid = r.record_status === '已作廢';
+        const rawDt = String(r.created_at || '');
+        const timePart = rawDt.includes(' ') ? rawDt.split(' ')[1] : rawDt;
+        return `
+            <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
+                <td class="font-monospace" title="${API.escapeHtml(rawDt)}">${API.escapeHtml(timePart)}</td>
+                <td><span class="badge text-dark" style="background-color: #fdba74;">${API.escapeHtml(r.action_type || '退藥')}</span></td>
+                <td class="text-start">
+                    <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
+                    <div>${API.escapeHtml(r.drug_name || '')}</div>
+                </td>
+                <td class="fw-bold" style="color: #c2410c;">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                <td><span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
+                <td>
+                    ${!isVoid
+                        ? `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-2" onclick="voidCtrlReturnRecord(${r.id})">作廢</button>`
+                        : '-'}
+                </td>
+            </tr>
+        `;
+    }).join('') || `<tr><td colspan="6" class="text-muted py-3">今日尚無管藥退藥紀錄</td></tr>`;
+};
+
+window.voidCtrlReturnRecord = async function(txId) {
+    if (typeof window.voidTransactionWithAuth === 'function') {
+        await window.voidTransactionWithAuth(txId, window.loadTodayCtrlRetList);
+    }
+};
