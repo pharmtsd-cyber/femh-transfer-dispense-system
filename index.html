@@ -719,6 +719,55 @@
                     </div>
                 </div>
 
+                <!-- 1-3級管藥工作項目維護 -->
+                <div class="card academic-card p-3 p-md-4 bg-white mt-3" id="ctrlWorkItemsSetupCard">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                        <h5 class="text-danger fw-bold mb-0">🛠️ 1-3級管藥工作項目維護（調劑／退藥下拉選項）</h5>
+                        <span class="badge bg-secondary" id="ctrlWorkItemCountBadge">0 項</span>
+                    </div>
+                
+                    <div class="row g-2 mb-3 p-3 bg-light border rounded align-items-end">
+                        <div class="col-md-3">
+                            <label for="workItemStationSelect" class="form-label small fw-bold mb-1">作業單位</label>
+                            <select class="form-select form-select-sm" id="workItemStationSelect">
+                                <option value="門診藥局">門診藥局</option>
+                                <option value="住院藥局">住院藥局</option>
+                                <option value="急診藥局">急診藥局</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label for="workItemTabSelect" class="form-label small fw-bold mb-1">分頁類別</label>
+                            <select class="form-select form-select-sm" id="workItemTabSelect">
+                                <option value="調劑">調劑</option>
+                                <option value="退藥">退藥</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="newCtrlWorkItemInput" class="form-label small fw-bold mb-1">工作項目名稱</label>
+                            <input type="text" class="form-control form-control-sm" id="newCtrlWorkItemInput" placeholder="例如：線上調劑、化療調劑、病房退藥" autocomplete="off">
+                        </div>
+                        <div class="col-md-3">
+                            <button type="button" class="btn btn-danger btn-sm w-100 fw-bold" id="addCtrlWorkItemBtn">➕ 新增工作項目</button>
+                        </div>
+                    </div>
+                
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
+                            <thead class="table-danger">
+                                <tr>
+                                    <th style="width: 10%;">排序</th>
+                                    <th style="width: 18%;">單位</th>
+                                    <th style="width: 14%;">分頁類別</th>
+                                    <th>工作項目名稱</th>
+                                    <th style="width: 14%;">狀態</th>
+                                    <th style="width: 24%;">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ctrlWorkItemsTableBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
                 <!-- 藥品主檔維護 -->
                 <div id="content-drug-master-add" class="hidden">
                     <div class="row g-3">
