@@ -4,8 +4,8 @@
 
     function isPublicKioskMode() {
         const sw = document.getElementById('workModeSwitch');
-        if (sw) return !sw.checked;
-        return window.workMode !== 'personal';
+        if (sw) return Boolean(sw.checked);
+        return window.workMode === 'public';
     }
 
     function getStation() {
@@ -85,7 +85,7 @@
     }
 
     function focusTargetInput(el) {
-        if (!el) return;
+        if (!el || el.disabled) return;
         setTimeout(() => {
             el.focus();
             if (typeof el.select === 'function' && el.type === 'text') {
@@ -94,31 +94,100 @@
         }, 60);
     }
 
+    const SECTION_CONFIGS = [
+        {
+            mode: 'transfer',
+            tabName: 'transfer',
+            contentId: 'content-transfer',
+            opInputId: 'operatorSearchInput',
+            opDisplayId: 'operatorNameDisplay',
+            barcodeRadioId: 'modeBarcode',
+            manualRadioId: 'modeManual',
+            barcodeInputId: 'barcodeInput',
+            drugSearchId: 'drugSearchInput',
+            qtySectionId: 'manualQtySection',
+            qtyInputId: 'manualQtyInput'
+        },
+        {
+            mode: 'dispense',
+            tabName: 'ctrl-drug',
+            contentId: 'content-ctrl-drug',
+            opInputId: 'ctrlOperatorSearchInput',
+            opDisplayId: 'ctrlOperatorDisplay',
+            barcodeRadioId: 'ctrlModeBarcode',
+            manualRadioId: 'ctrlModeManual',
+            barcodeInputId: 'ctrlBarcodeInput',
+            drugSearchId: 'ctrlDrugSearchInput',
+            qtySectionId: 'ctrlManualQtySection',
+            qtyInputId: 'ctrlManualQtyInput'
+        },
+        {
+            mode: 'return',
+            tabName: 'ctrl-return',
+            contentId: 'content-ctrl-return',
+            opInputId: 'ctrlRetOperatorSearchInput',
+            opDisplayId: 'ctrlRetOperatorDisplay',
+            barcodeRadioId: 'ctrlRetModeBarcode',
+            manualRadioId: 'ctrlRetModeManual',
+            barcodeInputId: 'ctrlRetBarcodeInput',
+            drugSearchId: 'ctrlRetDrugSearchInput',
+            qtySectionId: 'ctrlRetManualQtySection',
+            qtyInputId: 'ctrlRetManualQtyInput'
+        }
+    ];
+
+    function getSectionConfig(modeOrTab) {
+        return SECTION_CONFIGS.find(c => c.mode === modeOrTab || c.tabName === modeOrTab) || SECTION_CONFIGS[1];
+    }
+
+    function resolveActiveQtyInput(cfg) {
+        if (cfg.mode === 'return') {
+            const barConfirm = document.getElementById('ctrlRetBarcodeConfirmSection');
+            if (barConfirm && !barConfirm.classList.contains('hidden')) {
+                return document.getElementById('ctrlRetBarcodeQty');
+            }
+        }
+        return document.getElementById(cfg.qtyInputId);
+    }
+
+    function hasSelectedOperator(cfg) {
+        const inputVal = (document.getElementById(cfg.opInputId)?.value || '').trim();
+        const dispVal = (document.getElementById(cfg.opDisplayId)?.innerText || '').trim();
+        return Boolean(inputVal || dispVal);
+    }
+
+    function focusAfterOperator(cfg) {
+        const isManual = Boolean(document.getElementById(cfg.manualRadioId)?.checked);
+        const qtySec = document.getElementById(cfg.qtySectionId);
+        const qtyEl = resolveActiveQtyInput(cfg);
+        if (isManual && qtySec && !qtySec.classList.contains('hidden') && qtyEl) {
+            focusTargetInput(qtyEl);
+        } else if (isManual) {
+            focusTargetInput(document.getElementById(cfg.drugSearchId));
+        } else {
+            focusTargetInput(document.getElementById(cfg.barcodeInputId));
+        }
+    }
+
     function applyCursorFlowForSection(mode) {
-        // mode: 'dispense' | 'return'
-        const isDispense = mode === 'dispense';
-        const opInputId = isDispense ? 'ctrlOperatorSearchInput' : 'ctrlRetOperatorSearchInput';
-        const barcodeInputId = isDispense ? 'ctrlBarcodeInput' : 'ctrlRetBarcodeInput';
-        const manualRadioId = isDispense ? 'ctrlModeManual' : 'ctrlRetModeManual';
-        const drugSearchId = isDispense ? 'ctrlDrugSearchInput' : 'ctrlRetDrugSearchInput';
-        const qtyInputId = isDispense ? 'ctrlManualQtyInput' : (document.getElementById('ctrlRetBarcodeConfirmSection')?.classList.contains('hidden') ? 'ctrlRetManualQtyInput' : 'ctrlRetBarcodeQty');
+        const cfg = getSectionConfig(mode);
+        const isManual = Boolean(document.getElementById(cfg.manualRadioId)?.checked);
+        const opInput = document.getElementById(cfg.opInputId);
+        const barcodeInput = document.getElementById(cfg.barcodeInputId);
+        const drugSearch = document.getElementById(cfg.drugSearchId);
+        const qtyInput = resolveActiveQtyInput(cfg);
 
-        const isManual = Boolean(document.getElementById(manualRadioId)?.checked);
-        const opInput = document.getElementById(opInputId);
-        const barcodeInput = document.getElementById(barcodeInputId);
-        const drugSearch = document.getElementById(drugSearchId);
-        const qtyInput = document.getElementById(qtyInputId);
-
+        // 公用機台模式：游標預設在操作藥師；選定後跳至刷條碼（或手動輸入框）
         if (isPublicKioskMode()) {
-            const hasOp = Boolean((opInput?.value || '').trim());
-            if (!hasOp && opInput) {
+            if (!hasSelectedOperator(cfg) && opInput) {
                 focusTargetInput(opInput);
                 return;
             }
         }
 
+        // 個人鎖定模式（或公用機台已選藥師）：跳過操作藥師，依條碼／手動設定落點
         if (isManual) {
-            const qtySection = document.getElementById(isDispense ? 'ctrlManualQtySection' : 'ctrlRetManualQtySection');
+            const qtySection = document.getElementById(cfg.qtySectionId);
             if (qtySection && !qtySection.classList.contains('hidden') && qtyInput) {
                 focusTargetInput(qtyInput);
             } else {
@@ -130,43 +199,28 @@
     }
 
     function bindCursorFlowListeners() {
-        const configs = [
-            {
-                mode: 'dispense',
-                opInputId: 'ctrlOperatorSearchInput',
-                barcodeRadioId: 'ctrlModeBarcode',
-                manualRadioId: 'ctrlModeManual',
-                barcodeInputId: 'ctrlBarcodeInput',
-                drugSearchId: 'ctrlDrugSearchInput',
-                qtySectionId: 'ctrlManualQtySection',
-                qtyInputId: 'ctrlManualQtyInput'
-            },
-            {
-                mode: 'return',
-                opInputId: 'ctrlRetOperatorSearchInput',
-                barcodeRadioId: 'ctrlRetModeBarcode',
-                manualRadioId: 'ctrlRetModeManual',
-                barcodeInputId: 'ctrlRetBarcodeInput',
-                drugSearchId: 'ctrlRetDrugSearchInput',
-                qtySectionId: 'ctrlRetManualQtySection',
-                qtyInputId: 'ctrlRetManualQtyInput'
-            }
-        ];
-
-        configs.forEach(cfg => {
+        SECTION_CONFIGS.forEach(cfg => {
             const opEl = document.getElementById(cfg.opInputId);
             const barRadio = document.getElementById(cfg.barcodeRadioId);
             const manRadio = document.getElementById(cfg.manualRadioId);
             const drugEl = document.getElementById(cfg.drugSearchId);
-            const qtyEl = document.getElementById(cfg.qtyInputId);
+            const manualQtyEl = document.getElementById(cfg.qtyInputId);
+            const retBarQtyEl = cfg.mode === 'return' ? document.getElementById('ctrlRetBarcodeQty') : null;
 
             if (opEl && opEl.dataset.cursorBound !== '1') {
                 opEl.dataset.cursorBound = '1';
-                // 選定藥師後（點擊下拉或按 Enter 選取後），若為公用機台模式則跳至刷條碼／搜尋框
                 opEl.addEventListener('change', () => {
-                    if ((opEl.value || '').trim()) {
-                        const isMan = Boolean(manRadio?.checked);
-                        focusTargetInput(isMan ? drugEl : document.getElementById(cfg.barcodeInputId));
+                    if (hasSelectedOperator(cfg)) {
+                        focusAfterOperator(cfg);
+                    }
+                });
+                opEl.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        setTimeout(() => {
+                            if (hasSelectedOperator(cfg)) {
+                                focusAfterOperator(cfg);
+                            }
+                        }, 120);
                     }
                 });
             }
@@ -195,34 +249,39 @@
                     if (e.key === 'Enter') {
                         setTimeout(() => {
                             const qtySec = document.getElementById(cfg.qtySectionId);
-                            if (qtySec && !qtySec.classList.contains('hidden')) {
-                                focusTargetInput(document.getElementById(cfg.qtyInputId));
+                            const qtyTarget = resolveActiveQtyInput(cfg);
+                            if (qtySec && !qtySec.classList.contains('hidden') && qtyTarget) {
+                                focusTargetInput(qtyTarget);
                             }
                         }, 120);
                     }
                 });
             }
 
-            if (qtyEl && qtyEl.dataset.cursorBound !== '1') {
-                qtyEl.dataset.cursorBound = '1';
-                qtyEl.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter') {
-                        setTimeout(() => {
-                            applyCursorFlowForSection(cfg.mode);
-                        }, 180);
-                    }
-                });
-            }
+            [manualQtyEl, retBarQtyEl].filter(Boolean).forEach(qEl => {
+                if (qEl.dataset.cursorBound !== '1') {
+                    qEl.dataset.cursorBound = '1';
+                    qEl.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter') {
+                            setTimeout(() => {
+                                applyCursorFlowForSection(cfg.mode);
+                            }, 200);
+                        }
+                    });
+                }
+            });
         });
 
         const modeSwitch = document.getElementById('workModeSwitch');
         if (modeSwitch && modeSwitch.dataset.cursorBound !== '1') {
             modeSwitch.dataset.cursorBound = '1';
             modeSwitch.addEventListener('change', () => {
-                if (!document.getElementById('content-ctrl-drug')?.classList.contains('hidden')) {
-                    applyCursorFlowForSection('dispense');
-                } else if (!document.getElementById('content-ctrl-return')?.classList.contains('hidden')) {
-                    applyCursorFlowForSection('return');
+                const activeCfg = SECTION_CONFIGS.find(c => {
+                    const el = document.getElementById(c.contentId);
+                    return el && !el.classList.contains('hidden');
+                });
+                if (activeCfg) {
+                    applyCursorFlowForSection(activeCfg.mode);
                 }
             });
         }
@@ -321,10 +380,12 @@
         populateWorkItemSelect('ctrlRetActionType', '退藥');
         renderWorkItemsMaintenanceTable();
 
-    document.querySelectorAll('#mainTabs .nav-link').forEach(link => {
+        document.querySelectorAll('#mainTabs .nav-link').forEach(link => {
             link.addEventListener('click', () => {
                 const tab = link.getAttribute('data-tab');
-                if (tab === 'ctrl-drug') {
+                if (tab === 'transfer') {
+                    applyCursorFlowForSection('transfer');
+                } else if (tab === 'ctrl-drug') {
                     populateWorkItemSelect('ctrlActionType', '調劑').then(() => applyCursorFlowForSection('dispense'));
                 } else if (tab === 'ctrl-return') {
                     populateWorkItemSelect('ctrlRetActionType', '退藥').then(() => applyCursorFlowForSection('return'));
