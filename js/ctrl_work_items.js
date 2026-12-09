@@ -91,7 +91,7 @@
             if (typeof el.select === 'function' && el.type === 'text') {
                 el.select();
             }
-        }, 60);
+        }, 90);
     }
 
     const SECTION_CONFIGS = [
@@ -150,12 +150,6 @@
         return document.getElementById(cfg.qtyInputId);
     }
 
-    function hasSelectedOperator(cfg) {
-        const inputVal = (document.getElementById(cfg.opInputId)?.value || '').trim();
-        const dispVal = (document.getElementById(cfg.opDisplayId)?.innerText || '').trim();
-        return Boolean(inputVal || dispVal);
-    }
-
     function focusAfterOperator(cfg) {
         const isManual = Boolean(document.getElementById(cfg.manualRadioId)?.checked);
         const qtySec = document.getElementById(cfg.qtySectionId);
@@ -169,6 +163,7 @@
         }
     }
 
+    // 進入分頁或送出完成後呼叫：公用機台模式先停在操作藥師；個人鎖定模式跳過操作藥師
     function applyCursorFlowForSection(mode) {
         const cfg = getSectionConfig(mode);
         const isManual = Boolean(document.getElementById(cfg.manualRadioId)?.checked);
@@ -177,15 +172,11 @@
         const drugSearch = document.getElementById(cfg.drugSearchId);
         const qtyInput = resolveActiveQtyInput(cfg);
 
-        // 公用機台模式：游標預設在操作藥師；選定後跳至刷條碼（或手動輸入框）
-        if (isPublicKioskMode()) {
-            if (!hasSelectedOperator(cfg) && opInput) {
-                focusTargetInput(opInput);
-                return;
-            }
+        if (isPublicKioskMode() && opInput && !opInput.disabled) {
+            focusTargetInput(opInput);
+            return;
         }
 
-        // 個人鎖定模式（或公用機台已選藥師）：跳過操作藥師，依條碼／手動設定落點
         if (isManual) {
             const qtySection = document.getElementById(cfg.qtySectionId);
             if (qtySection && !qtySection.classList.contains('hidden') && qtyInput) {
@@ -200,30 +191,11 @@
 
     function bindCursorFlowListeners() {
         SECTION_CONFIGS.forEach(cfg => {
-            const opEl = document.getElementById(cfg.opInputId);
             const barRadio = document.getElementById(cfg.barcodeRadioId);
             const manRadio = document.getElementById(cfg.manualRadioId);
             const drugEl = document.getElementById(cfg.drugSearchId);
             const manualQtyEl = document.getElementById(cfg.qtyInputId);
             const retBarQtyEl = cfg.mode === 'return' ? document.getElementById('ctrlRetBarcodeQty') : null;
-
-            if (opEl && opEl.dataset.cursorBound !== '1') {
-                opEl.dataset.cursorBound = '1';
-                opEl.addEventListener('change', () => {
-                    if (hasSelectedOperator(cfg)) {
-                        focusAfterOperator(cfg);
-                    }
-                });
-                opEl.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter') {
-                        setTimeout(() => {
-                            if (hasSelectedOperator(cfg)) {
-                                focusAfterOperator(cfg);
-                            }
-                        }, 120);
-                    }
-                });
-            }
 
             if (barRadio && barRadio.dataset.cursorBound !== '1') {
                 barRadio.dataset.cursorBound = '1';
@@ -265,7 +237,7 @@
                         if (e.key === 'Enter') {
                             setTimeout(() => {
                                 applyCursorFlowForSection(cfg.mode);
-                            }, 200);
+                            }, 220);
                         }
                     });
                 }
@@ -403,4 +375,10 @@
         await renderWorkItemsMaintenanceTable();
     };
     window.applyCtrlCursorFlow = applyCursorFlowForSection;
+    window.notifyCtrlOperatorSelected = function (mode) {
+        focusAfterOperator(getSectionConfig(mode));
+    };
+    window.notifyCtrlTxCompleted = function (mode) {
+        applyCursorFlowForSection(mode);
+    };
 })();
