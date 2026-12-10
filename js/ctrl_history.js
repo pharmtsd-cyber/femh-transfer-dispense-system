@@ -3,6 +3,7 @@
     let ctrlHistMode = 'review'; // 'review' | 'list'
     let ctrlHistRowsCache = [];
     let selectedCtrlHistIds = new Set();
+    let overridePeriodBounds = null;
 
     function getTodayDateStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
@@ -47,23 +48,52 @@
         return s;
     }
 
-    function getHandoverPeriodBounds() {
+    function extractBoundsFromHandoverDom(opts = {}) {
         const rangeEl = document.getElementById('handoverPeriodRangeText');
         const txt = (rangeEl?.textContent || '').trim();
         const matches = txt.match(/\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2})?/g) || [];
+
+        if (matches.length >= 2) {
+            const s = toTaipeiStr(matches[0]);
+            const e = toTaipeiStr(matches[1]);
+            const startStr = /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s} 00:00:00` : s.substring(0, 19);
+            const endStr = /^\d{4}-\d{2}-\d{2}$/.test(e) ? `${e} 23:59:59` : e.substring(0, 19);
+            return {
+                startStr,
+                endStr,
+                startDate: startStr.substring(0, 10),
+                endDate: endStr.substring(0, 10)
+            };
+        }
+
+        if (opts.startDate || opts.endDate) {
+            const sDate = opts.startDate || opts.endDate || getTodayDateStr();
+            const eDate = opts.endDate || opts.startDate || getTodayDateStr();
+            return {
+                startStr: `${sDate} 00:00:00`,
+                endStr: `${eDate} 23:59:59`,
+                startDate: sDate,
+                endDate: eDate
+            };
+        }
+
+        return null;
+    }
+
+    function getHandoverPeriodBounds() {
+        if (overridePeriodBounds && overridePeriodBounds.startStr && overridePeriodBounds.endStr) {
+            return { ...overridePeriodBounds };
+        }
+
+        const domBounds = extractBoundsFromHandoverDom();
+        if (domBounds) return domBounds;
+
         const today = getTodayDateStr();
-
-        let startStr = matches[0] ? toTaipeiStr(matches[0]) : `${today} 00:00:00`;
-        let endStr = matches[1] ? toTaipeiStr(matches[1]) : `${today} 23:59:59`;
-
-        if (/^\d{4}-\d{2}-\d{2}$/.test(startStr)) startStr = `${startStr} 00:00:00`;
-        if (/^\d{4}-\d{2}-\d{2}$/.test(endStr)) endStr = `${endStr} 23:59:59`;
-
         return {
-            startStr: startStr.substring(0, 19),
-            endStr: endStr.substring(0, 19),
-            startDate: startStr.substring(0, 10),
-            endDate: endStr.substring(0, 10)
+            startStr: `${today} 00:00:00`,
+            endStr: `${today} 23:59:59`,
+            startDate: today,
+            endDate: today
         };
     }
 
@@ -340,6 +370,7 @@
         });
         selectedCtrlHistIds.clear();
         await window.fetchCtrlHistoryFromDB();
+        await window.refreshHandoverReviewBanner?.();
     }
 
     window.markCtrlSingleAbnormal = async function (txId) {
@@ -521,6 +552,7 @@
             });
             selectedCtrlHistIds.clear();
             await window.fetchCtrlHistoryFromDB();
+            await window.refreshHandoverReviewBanner?.();
             await Swal.fire({ icon: 'success', title: '已標記為異常', timer: 1200, showConfirmButton: false });
         } catch (err) {
             await Swal.fire('標記失敗', err.message || '藥師密碼驗證失敗', 'error');
@@ -544,7 +576,15 @@
         renderCtrlHistoryView();
     };
 
-    window.jumpToCtrlHistoryUnreviewed = async function () {
+    window.jumpToCtrlHistoryUnreviewed = async function (opts = {}) {
+        overridePeriodBounds = extractBoundsFromHandoverDom(opts);
+
+        ctrlHistMode = 'review';
+        const revBtn = document.getElementById('ctrlHistModeReviewBtn');
+        const lstBtn = document.getElementById('ctrlHistModeListBtn');
+        if (revBtn) revBtn.className = 'btn btn-danger active fw-bold';
+        if (lstBtn) lstBtn.className = 'btn btn-outline-danger fw-bold';
+
         const stSel = document.getElementById('ctrlHistReviewStatus');
         const typeSel = document.getElementById('ctrlHistTypeFilter');
         const kwInput = document.getElementById('ctrlHistKeyword');
@@ -552,6 +592,7 @@
         if (stSel) stSel.value = '待處理';
         if (typeSel) typeSel.value = '全部';
         if (kwInput) kwInput.value = '';
+        selectedCtrlHistIds.clear();
 
         window.switchTab?.('ctrl-history');
         await window.fetchCtrlHistoryFromDB();
@@ -594,7 +635,10 @@
             renderCtrlHistoryView();
         });
 
-        document.getElementById('ctrlHistSearchBtn')?.addEventListener('click', window.fetchCtrlHistoryFromDB);
+        document.getElementById('ctrlHistSearchBtn')?.addEventListener('click', async () => {
+            overridePeriodBounds = null;
+            await window.fetchCtrlHistoryFromDB();
+        });
         document.getElementById('ctrlHistDownloadCsvBtn')?.addEventListener('click', exportCtrlHistoryCsv);
 
         ['ctrlHistTypeFilter', 'ctrlHistKeyword', 'ctrlHistReviewStatus'].forEach(id => {
