@@ -26,7 +26,7 @@ function getTaipeiTodayStr() {
 function formatTaipeiDateTime(raw) {
     if (!raw) return '-';
     const str = String(raw).trim();
-    if (/^\d{4}-\d{2}-\d{2}T/.test(str) || str.endsWith('Z')) {
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
         const d = new Date(str);
         if (!isNaN(d.getTime())) {
             return new Date(d.getTime() + 8 * 3600 * 1000)
@@ -210,7 +210,7 @@ function printUnitPerspectiveCsv() {
     lines.push([
         "時間", "撥出單位", "撥入單位", "流向", "管制藥",
         "工作站", "作業項目", "藥品代碼", "批價代碼", "藥品名稱",
-        "數量(單位視角)", "操作藥師", "紀錄狀態", "SAP狀態", "SAP原因", "作廢原因", "備註"
+        "數量(單位視角)", "結存量", "操作藥師", "紀錄狀態", "SAP狀態", "SAP原因", "作廢原因", "備註"
     ].map(escapeCell).join(","));
 
     const sortedDetails = [...detailRows].sort((a, b) => {
@@ -222,8 +222,14 @@ function printUnitPerspectiveCsv() {
     });
 
     sortedDetails.forEach(r => {
+        const isVoid = r.record_status === '已作廢';
         const flowStr = `${r.out_dept || '-'} -> ${r.in_dept || '-'}`;
-        const signedQty = r.record_status === '已作廢' ? 0 : getSignedQtyForUnit(r);
+        const signedQty = isVoid ? 0 : getSignedQtyForUnit(r);
+        const balCsv = isVoid
+            ? "-"
+            : (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== ''
+                ? r.balance_after
+                : "-");
         lines.push([
             formatTaipeiDateTime(r.created_at),
             r.out_dept || "",
@@ -236,6 +242,7 @@ function printUnitPerspectiveCsv() {
             r.price_code || "",
             r.drug_name || "",
             signedQty,
+            balCsv,
             r.operator_name || "",
             r.record_status || "",
             r.sap_status || "待處理",
@@ -262,16 +269,6 @@ function bindExportSummaryEvents() {
         todayBtn.dataset.bound = '1';
         todayBtn.addEventListener('click', () => {
             setExportDatesToToday();
-            fetchAndRenderExportSummary();
-        });
-    }
-
-    const allBtn = document.getElementById('expAllHistoryBtn');
-    if (allBtn && allBtn.dataset.bound !== '1') {
-        allBtn.dataset.bound = '1';
-        allBtn.addEventListener('click', () => {
-            document.getElementById('expStartDate').value = '';
-            document.getElementById('expEndDate').value = '';
             fetchAndRenderExportSummary();
         });
     }
@@ -333,7 +330,7 @@ async function fetchAndRenderExportSummary() {
     const endDate = document.getElementById('expEndDate')?.value || '';
 
     try {
-        const rows = await API.get("getTransactions", { startDate, endDate, category: "調撥", isCtrl: "全部" });
+        const rows = await API.get("getTransactions", { startDate, endDate, category: "調撥" });
         rawExportTransactions = Array.isArray(rows) ? rows : [];
         renderExportFlowCheckboxes(rawExportTransactions);
         applyExportFiltersAndRender();
@@ -468,6 +465,7 @@ function renderExportGroupedView() {
                                     <th style="width:5%;">選取</th>
                                     <th>時間</th>
                                     <th>數量</th>
+                                    <th>結存量</th>
                                     <th>操作藥師</th>
                                     <th>SAP 狀態 / 原因</th>
                                     <th>紀錄狀態</th>
@@ -480,6 +478,11 @@ function renderExportGroupedView() {
                                     const hasSap = Boolean(item.sap_status);
                                     const canVoid = !isVoid && !hasSap;
                                     const signedQty = isVoid ? 0 : getSignedQtyForUnit(item);
+                                    const balText = isVoid
+                                        ? '-'
+                                        : (item.balance_after !== null && item.balance_after !== undefined && item.balance_after !== ''
+                                            ? String(item.balance_after)
+                                            : '-');
 
                                     let actionCell = '-';
                                     if (isVoid) {
@@ -499,6 +502,7 @@ function renderExportGroupedView() {
                                             </td>
                                             <td class="font-monospace">${API.escapeHtml(formatTaipeiDateTime(item.created_at))}</td>
                                             <td>${isVoid ? `<span class="text-decoration-line-through">${getSignedQtyForUnit(item)}</span>` : formatSignedQtyBadge(signedQty)}</td>
+                                            <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
                                             <td>${API.escapeHtml(item.operator_name)}</td>
                                             <td>${getExportSapBadgeHtml(item.sap_status, item.sap_reason)}</td>
                                             <td><span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(item.record_status || '正常')}</span></td>
