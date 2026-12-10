@@ -62,7 +62,6 @@
                     <a class="nav-link text-danger hidden" id="navKeyHandoverTab" data-tab="ctrl-key-handover" href="#">🔑 管藥鑰匙交接</a>
                     <a class="nav-link text-danger" data-tab="ctrl-drug" href="#">💊 1-3級管藥/調劑</a>
                     <a class="nav-link text-danger" data-tab="ctrl-return" href="#">🔙 1-3級管藥/退藥</a>
-                    <a class="nav-link text-danger" data-tab="ctrl-history" href="#">📊 覆核管制藥</a>
                     <a class="nav-link text-danger" data-tab="ctrl-query-only" href="#">🔎 管制藥紀錄查詢</a>
                     <hr class="my-2">
                     <a class="nav-link" id="navDrugMasterTab" data-tab="drug-master-add" href="#">➕ 藥品主檔臨時維護</a>
@@ -406,12 +405,13 @@
                             <div class="fw-bold" id="handoverStatusText">載入中...</div>
                             <div class="small mt-1" id="handoverPendingInfo">待接班確認單：無</div>
                             <div class="small fw-bold text-dark mt-1 hidden" id="handoverReadonlyNotice">🔒 目前檢視的不是最新一筆有效交接紀錄，僅供檢視快照與明細（不可修改）。</div>
-                            <div id="handoverUnreviewedAlertBox" class="alert alert-danger py-2 px-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2 hidden" role="alert">
-                                <div class="small fw-bold mb-0" id="handoverUnreviewedText">⚠️ 統計區間內尚有 0 筆管制藥紀錄尚未「已覆核」，無法執行「鎖定並接班確認封存」。</div>
-                                <button type="button" class="btn btn-sm btn-danger fw-bold" id="goReviewUncheckedCtrlBtn">
-                                    🔍 前往覆核未確認紀錄
-                                </button>
-                            </div>
+                        </div>
+
+                        <div id="handoverUnreviewedAlertBox" class="alert alert-danger py-2 px-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2 hidden" role="alert">
+                            <div class="small fw-bold mb-0" id="handoverUnreviewedText">⚠️ 統計區間內尚有 0 筆管制藥紀錄尚未「已覆核」，無法執行「鎖定並接班確認封存」。</div>
+                            <button type="button" class="btn btn-sm btn-danger fw-bold" id="goReviewUncheckedCtrlBtn">
+                                🔍 前往覆核未確認紀錄
+                            </button>
                         </div>
 
                         <div class="row g-3 align-items-start">
