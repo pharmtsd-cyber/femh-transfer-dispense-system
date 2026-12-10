@@ -12,6 +12,24 @@
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
     }
 
+    function getOrderNoText(r) {
+        const isReturn = String(r.action_type || '').includes('退藥') || Number(r.quantity) > 0;
+        const val = isReturn
+            ? (r.return_no || r.prescribe_no || '')
+            : (r.prescribe_no || r.return_no || '');
+        return String(val || '').trim() || '-';
+    }
+
+    function getPatientNoText(r) {
+        return String(r.patient_no || '').trim() || '-';
+    }
+
+    function getNonTodayPrescribeDateText(r) {
+        const pDate = String(r.prescribe_date || '').trim();
+        if (!pDate || pDate === getTodayDateStr()) return '-';
+        return pDate;
+    }
+
     function toTaipeiStr(raw) {
         if (!raw) return '';
         const s = String(raw).trim();
@@ -97,7 +115,7 @@
             if (typeFilter !== '全部' && catLabel !== typeFilter) return false;
 
             if (kw) {
-                const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.patient_no || ''} ${r.operator_name || ''} ${r.out_dept || ''} ${r.in_dept || ''}`.toUpperCase();
+                const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.patient_no || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.operator_name || ''} ${r.out_dept || ''} ${r.in_dept || ''}`.toUpperCase();
                 if (!hay.includes(kw)) return false;
             }
 
@@ -140,6 +158,10 @@
                 ? String(r.balance_after)
                 : '-');
 
+        const orderNo = getOrderNoText(r);
+        const patientNo = getPatientNoText(r);
+        const nonTodayDate = getNonTodayPrescribeDateText(r);
+
         const actionBtn = voided
             ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
             : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1" onclick="markCtrlSingleAbnormal(${r.id})">異常</button>`;
@@ -155,14 +177,15 @@
                     <div class="small mt-1">${API.escapeHtml(r.action_type || '')}</div>
                     ${detailInfo}
                 </td>
-                <td class="font-monospace small">${API.escapeHtml(r.prescribe_date || '-')}</td>
+                <td class="font-monospace small">${API.escapeHtml(nonTodayDate)}</td>
+                <td class="font-monospace small">${API.escapeHtml(orderNo)}</td>
+                <td class="font-monospace small">${API.escapeHtml(patientNo)}</td>
                 <td class="text-start">
                     <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
                     <div class="small">${API.escapeHtml(r.drug_name || '')}</div>
                 </td>
                 <td class="fw-bold ${Number(r.quantity) < 0 ? 'text-danger' : 'text-success'}">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                 <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
-                <td class="small">${API.escapeHtml(r.patient_no || '-')}</td>
                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
                 <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
                 <td>
@@ -223,10 +246,11 @@
                     <th>時間（台灣）</th>
                     <th>作業／項目</th>
                     <th>處方日期</th>
+                    <th>領藥號/退藥號</th>
+                    <th>病歷號</th>
                     <th>藥品</th>
                     <th>數量</th>
                     <th>結存量</th>
-                    <th>病歷號</th>
                     <th>藥師</th>
                     <th>紀錄狀態</th>
                     <th>覆核狀態</th>
@@ -539,13 +563,13 @@
             Swal.fire('無資料可匯出', '目前篩選條件下沒有紀錄', 'info');
             return;
         }
-        const headers = ['時間（台灣）', '分類', '項目', '處方日期', '藥品代碼', '藥品名稱', '數量', '結存量', '病歷號', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
+        const headers = ['時間（台灣）', '分類', '項目', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
         const csvLines = [headers.join(',')].concat(rows.map(r => {
             const voided = isVoidRow(r);
             const balCsv = voided ? '-' : (r.balance_after ?? '-');
             return [
-                toTaipeiStr(r.created_at), classifyCtrlCategory(r), r.action_type, r.prescribe_date, r.inv_code, r.drug_name,
-                r.quantity, balCsv, r.patient_no, r.operator_name, r.record_status, getReviewStatusText(r), voided ? '' : r.sap_reason
+                toTaipeiStr(r.created_at), classifyCtrlCategory(r), r.action_type, getNonTodayPrescribeDateText(r), getOrderNoText(r), getPatientNoText(r),
+                r.inv_code, r.drug_name, r.quantity, balCsv, r.operator_name, r.record_status, getReviewStatusText(r), voided ? '' : r.sap_reason
             ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
         }));
 
