@@ -56,6 +56,7 @@
                     <a class="nav-link text-primary" data-tab="transfer" href="#">📦 調撥作業</a>
                     <a class="nav-link text-primary" data-tab="export-summary" href="#">📊 調撥明細</a>
                     <a class="nav-link text-primary" data-tab="sap-summary" href="#">📦 藥庫SAP登帳匯總</a>
+                    <a class="nav-link text-danger hidden" id="navCtrlStoreTransferTab" data-tab="ctrl-store-transfer" href="#">🚚 藥庫調撥管制藥</a>
                     <hr class="my-2">
                     <a class="nav-link text-danger" data-tab="ctrl-handover" href="#">🔄 管藥交接班作業</a>
                     <a class="nav-link text-danger  hidden" id="navKeyHandoverTab" data-tab="ctrl-key-handover" href="#">🔑 管藥鑰匙交接</a>
@@ -583,6 +584,7 @@
                 <div id="content-ctrl-drug" class="row g-3 hidden position-relative">
                     <div id="ctrlSystemLockOverlay1" class="lock-overlay position-absolute top-0 start-0 w-100 h-100 d-flex flex-column justify-content-center align-items-center hidden">
                         <h2 class="text-danger fw-bold">🔒 調劑作業已鎖定</h2>
+                        <button type="button" class="btn btn-sm btn-outline-danger fw-bold" onclick="openCtrlRealtimeBalanceModal('dispense')">📊 查看目前即時結存量</button>
                         <p class="fw-bold" id="ctrlLockMessage1"></p>
                         <button type="button" class="btn btn-danger" onclick="switchTab('ctrl-handover')">👉 前往交接班作業</button>
                     </div>
@@ -704,6 +706,7 @@
                         <div class="card academic-card p-3 p-md-4 border-warning border-2">
                             <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
                                 <h5 class="fw-bold mb-0" style="color: #c2410c;">🔙 1-3級管藥退藥作業</h5>
+                                <button type="button" class="btn btn-sm btn-outline-warning text-dark fw-bold" onclick="openCtrlRealtimeBalanceModal('return')">📊 查看目前即時結存量</button>
                                 <span class="badge text-dark" style="background-color: #fdba74;" id="ctrlRetStationDisplay"></span>
                             </div>
                 
