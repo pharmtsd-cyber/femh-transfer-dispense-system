@@ -100,9 +100,9 @@ function bindBaseUIEvents() {
     document.getElementById('content-work-item-setup')?.classList.add('hidden');
 
     document.querySelectorAll('#mainTabs .nav-link').forEach(tab => {
-        tab.addEventListener('click', (e) => {
+        tab.addEventListener('click', async (e) => {
             e.preventDefault();
-            switchTab(e.currentTarget.dataset.tab);
+            await switchTab(e.currentTarget.dataset.tab);
         });
     });
 }
@@ -352,6 +352,7 @@ async function handleLogin() {
         document.getElementById('userStationBadge').innerText = `📍 ${station}`;
 
         const hideForStoreOnly = isDrugMgmtStation && !isAdmin;
+        document.querySelector('#mainTabs .nav-link[data-tab="ctrl-handover-history"]')?.classList.toggle('hidden', hideForStoreOnly);
         document.querySelector('#mainTabs .nav-link[data-tab="ctrl-handover"]')?.classList.toggle('hidden', hideForStoreOnly);
         document.querySelector('#mainTabs .nav-link[data-tab="ctrl-drug"]')?.classList.toggle('hidden', hideForStoreOnly);
         document.querySelector('#mainTabs .nav-link[data-tab="ctrl-return"]')?.classList.toggle('hidden', hideForStoreOnly);
@@ -384,7 +385,7 @@ async function handleLogin() {
         }
 
         document.getElementById('mainSection').classList.remove('hidden');
-        switchTab('transfer');
+        await switchTab('transfer');
     } catch (err) {
         alert("❌ 登入失敗：" + err.message);
         resetLoginInputsAndFocus();
@@ -397,13 +398,13 @@ async function handleLogin() {
     }
 }
 
-window.switchTab = function(tabName) {
+window.switchTab = async function(tabName) {
     const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
     const isAdmin = Boolean(window.currentUser?.isAdmin);
     const isDrugMgmtStation = station === '藥品管理組';
     const canManageSap = isAdmin || isDrugMgmtStation;
 
-    if (isDrugMgmtStation && !isAdmin && ['ctrl-handover', 'ctrl-drug', 'ctrl-return', 'ctrl-history'].includes(tabName)) {
+    if (isDrugMgmtStation && !isAdmin && ['ctrl-handover-history', 'ctrl-handover', 'ctrl-drug', 'ctrl-return', 'ctrl-history'].includes(tabName)) {
         tabName = 'transfer';
     }
     if (tabName === 'ctrl-key-handover' && station !== '急診藥局') {
@@ -417,7 +418,8 @@ window.switchTab = function(tabName) {
     }
 
     document.querySelectorAll('#mainTabs .nav-link').forEach(t => t.classList.remove('active'));
-    document.querySelector(`#mainTabs .nav-link[data-tab="${tabName}"]`)?.classList.add('active');
+    const activeLinkTab = tabName === 'ctrl-handover' ? 'ctrl-handover-history' : tabName;
+    document.querySelector(`#mainTabs .nav-link[data-tab="${activeLinkTab}"]`)?.classList.add('active');
 
     document.querySelectorAll('.content-area > div[id^="content-"]').forEach(div => div.classList.add('hidden'));
     document.getElementById(`content-${tabName}`)?.classList.remove('hidden');
@@ -425,34 +427,46 @@ window.switchTab = function(tabName) {
     if (tabName === 'ctrl-drug' || tabName === 'ctrl-return') {
         window.syncCtrlWorkLockUI?.();
         if (tabName === 'ctrl-drug') {
-            window.loadTodayCtrlList?.();
+            await window.loadTodayCtrlList?.();
         } else if (tabName === 'ctrl-return') {
-            window.loadTodayCtrlRetList?.();
+            await window.loadTodayCtrlRetList?.();
         }
     }
 
-    if (tabName === 'ctrl-handover' || tabName === 'ctrl-handover-history') {
-        window.fetchHandoverHistoryFromDB?.();
+    if (tabName === 'ctrl-handover-history') {
+        await window.fetchHandoverHistoryFromDB?.();
     }
+
+    if (tabName === 'ctrl-handover') {
+        await window.fetchHandoverHistoryFromDB?.();
+        await window.refreshHandoverReviewBanner?.();
+    }
+
     if (tabName === 'ctrl-key-handover') {
-        window.initCtrlKeyHandoverSection?.();
+        await window.initCtrlKeyHandoverSection?.();
     }
+
     if (tabName === 'ctrl-history') {
-        window.fetchCtrlHistoryFromDB?.();
+        await window.fetchCtrlHistoryFromDB?.();
     }
+
     if (tabName === 'work-item-setup') {
-        window.refreshCtrlWorkItems?.();
+        await window.refreshCtrlWorkItems?.();
     }
+
     if (tabName === 'sap-summary') {
-        window.initSapSummaryView?.();
+        await window.initSapSummaryView?.();
     }
+
     if (tabName === 'ctrl-store-transfer') {
-        window.initCtrlStoreTransferView?.();
+        await window.initCtrlStoreTransferView?.();
     }
+
     if (tabName === 'export-summary') {
-        window.initExportSummaryView?.();
+        await window.initExportSummaryView?.();
     }
+
     if (tabName === 'ctrl-query-only') {
-        window.fetchCtrlQueryOnlyFromDB?.();
+        await window.fetchCtrlQueryOnlyFromDB?.();
     }
 };
