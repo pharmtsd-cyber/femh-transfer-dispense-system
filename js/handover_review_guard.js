@@ -106,15 +106,15 @@
         const confirmBtn = document.getElementById('confirmHandoverBtn');
         if (!box || !textEl) return;
 
+        if (confirmBtn) confirmBtn.disabled = false;
+
         try {
             const { unreviewedCount } = await countUnreviewedInPeriod();
             if (unreviewedCount > 0) {
-                textEl.textContent = `⚠️ 交接統計區間內尚有 ${unreviewedCount} 筆管制藥紀錄尚未「已覆核」，需全數已覆核才可執行「鎖定並接班確認封存」。`;
+                textEl.textContent = `⚠️ 交接統計區間內尚有 ${unreviewedCount} 筆管制藥紀錄尚未「已覆核」（可先查看覆核清單時間區間與狀態，再決定是否前往覆核或作廢重新交班）。`;
                 setAlertBoxVisible(box, true);
-                if (confirmBtn) confirmBtn.disabled = true;
             } else {
                 setAlertBoxVisible(box, false);
-                if (confirmBtn) confirmBtn.disabled = false;
             }
         } catch (_) {
             setAlertBoxVisible(box, false);
