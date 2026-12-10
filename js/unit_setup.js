@@ -65,7 +65,7 @@ function bindUnitSetupEvents() {
                 renderUnitSetupTables();
                 await Swal.fire({ icon: 'success', title: '已新增類別', timer: 1200, showConfirmButton: false });
             } catch (err) {
-                await Swal.fire('新增類別失敗', err.message, 'error');
+                await Swal.fire('新增類別失敗', err.message || '無法新增類別', 'error');
             }
         });
     }
@@ -93,7 +93,7 @@ function bindUnitSetupEvents() {
                 await refreshTransferUnitsAll();
                 await Swal.fire({ icon: 'success', title: '已新增單位', timer: 1200, showConfirmButton: false });
             } catch (err) {
-                await Swal.fire('新增單位失敗', err.message, 'error');
+                await Swal.fire('新增單位失敗', err.message || '無法新增單位', 'error');
             }
         });
     }
@@ -116,7 +116,7 @@ function bindUnitSetupEvents() {
                 await refreshTransferUnitsAll();
                 await Swal.fire({ icon: 'success', title: '單位排序已儲存', timer: 1200, showConfirmButton: false });
             } catch (err) {
-                await Swal.fire('儲存排序失敗', err.message, 'error');
+                await Swal.fire('儲存排序失敗', err.message || '無法儲存排序', 'error');
             }
         });
     }
@@ -199,7 +199,7 @@ window.editUnitCategory = async function(id) {
         await refreshTransferUnitsAll();
         await Swal.fire({ icon: 'success', title: '已更新類別名稱', timer: 1200, showConfirmButton: false });
     } catch (err) {
-        await Swal.fire('修改類別失敗', err.message, 'error');
+        await Swal.fire('修改類別失敗', err.message || '無法修改類別名稱', 'error');
     }
 };
 
@@ -216,7 +216,7 @@ window.toggleUnitCategoryStatus = async function(id, nextStatus) {
         await refreshCategoriesAndSelects();
         renderUnitSetupTables();
     } catch (err) {
-        await Swal.fire('狀態更新失敗', err.message, 'error');
+        await Swal.fire('狀態更新失敗', err.message || '無法更新類別狀態', 'error');
     }
 };
 
@@ -395,7 +395,7 @@ window.editTransferUnit = async function(id) {
         await refreshTransferUnitsAll();
         await Swal.fire({ icon: 'success', title: '已更新單位', timer: 1200, showConfirmButton: false });
     } catch (err) {
-        await Swal.fire('更新失敗', err.message, 'error');
+        await Swal.fire('更新失敗', err.message || '無法更新單位', 'error');
     }
 };
 
@@ -413,6 +413,6 @@ window.toggleTransferUnitStatus = async function(id, nextStatus) {
         });
         await refreshTransferUnitsAll();
     } catch (err) {
-        await Swal.fire('狀態更新失敗', err.message, 'error');
+        await Swal.fire('狀態更新失敗', err.message || '無法更新單位狀態', 'error');
     }
 };
