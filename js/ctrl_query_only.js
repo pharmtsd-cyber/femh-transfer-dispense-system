@@ -2,6 +2,29 @@
 (function () {
     let queryRowsCache = [];
 
+    function getLoginStationName() {
+        return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    }
+
+    function syncQueryStationFilterDefault(forceDefault = false) {
+        const sel = document.getElementById('ctrlQueryStationFilter');
+        if (!sel) return;
+        const station = getLoginStationName();
+        if (station && !Array.from(sel.options).some(o => o.value === station)) {
+            const opt = document.createElement('option');
+            opt.value = station;
+            opt.textContent = station;
+            sel.appendChild(opt);
+        }
+        if (forceDefault || !sel.dataset.userPicked) {
+            if (station && Array.from(sel.options).some(o => o.value === station)) {
+                sel.value = station;
+            } else {
+                sel.value = '全部';
+            }
+        }
+    }
+    
     function getTodayDateStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
     }
