@@ -55,6 +55,55 @@
         return (r.sap_status || '').trim() || '待處理';
     }
 
+    function renderSapBadgeHtml(r) {
+        if (r.record_status === '已作廢') {
+            return '<span class="badge bg-secondary">已作廢</span>';
+        }
+        const st = getSapLabel(r);
+        if (st === '已覆核' || st === '已輸入SAP') {
+            return `<span class="badge bg-success">${API.escapeHtml(st)}</span>`;
+        }
+        if (st === '不輸入SAP' || st === '異常') {
+            return `<span class="badge bg-warning text-dark">${API.escapeHtml(st)}</span>`;
+        }
+        return `<span class="badge bg-secondary">${API.escapeHtml(st)}</span>`;
+    }
+
+    function hasModifiedOrVoidRecord(r) {
+        if (!r) return false;
+        if (r.record_status === '已作廢') return true;
+        if (String(r.updated_at || '').trim() !== '') return true;
+        if (String(r.void_reason || '').trim() !== '' || String(r.void_name || '').trim() !== '') return true;
+        if (String(r.sap_updated_at || '').trim() !== '' && String(r.sap_reason || '').trim() !== '') return true;
+        return false;
+    }
+
+    window.openExportDetailModal = async function (txId) {
+        const r = exportRowsCache.find(item => Number(item.id) === Number(txId));
+        if (!r) return;
+
+        const createdTp = toTaipeiTimeStr(r.created_at);
+        const updatedTp = toTaipeiTimeStr(r.updated_at || r.sap_updated_at || '');
+        const sapSt = getSapLabel(r);
+
+        await Swal.fire({
+            title: '調撥紀錄異動／作廢明細',
+            html: `
+                <div class="text-start small">
+                    <div class="mb-1"><strong>流向：</strong>${API.escapeHtml(getFlowKey(r))}</div>
+                    <div class="mb-1"><strong>藥品：</strong>${API.escapeHtml(r.inv_code || '')} - ${API.escapeHtml(r.drug_name || '')}</div>
+                    <div class="mb-1"><strong>建立時間：</strong><span class="font-monospace">${API.escapeHtml(createdTp || '-')}</span></div>
+                    <div class="mb-1"><strong>紀錄狀態：</strong>${API.escapeHtml(r.record_status || '正常')}｜<strong>SAP 狀態：</strong>${API.escapeHtml(sapSt)}</div>
+                    <div class="mb-1"><strong>數量：</strong>${API.escapeHtml(String(r.quantity ?? '-'))}｜<strong>操作人員：</strong>${API.escapeHtml(r.operator_name || '-')}</div>
+                    <div class="mb-1"><strong>異動／編輯時間：</strong><span class="font-monospace">${API.escapeHtml(updatedTp || '-')}</span></div>
+                    <div class="mb-1"><strong>作廢人員／理由：</strong>${API.escapeHtml(r.void_name || '-')}${r.void_emp_id ? ` (${API.escapeHtml(r.void_emp_id)})` : ''}｜${API.escapeHtml(r.void_reason || '-')}</div>
+                    <div class="mb-1"><strong>SAP／備註：</strong>${API.escapeHtml(r.sap_updated_by_name || '-')}｜${API.escapeHtml(r.sap_reason || r.remark || '-')}</div>
+                </div>
+            `,
+            confirmButtonText: '關閉'
+        });
+    };
+
     function updateSelectedLabel() {
         const el = document.getElementById('expSelectedCountLabel');
         if (el) el.textContent = `已選 ${selectedExportIds.size} 筆明細`;
@@ -178,6 +227,9 @@
                                     const dateHtml = nonTodayDate !== '-'
                                         ? `<span class="badge bg-info text-dark">${API.escapeHtml(nonTodayDate)}</span>`
                                         : '-';
+                                    const detailBtnHtml = hasModifiedOrVoidRecord(r)
+                                        ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" onclick="openExportDetailModal(${r.id})">詳細</button>`
+                                        : '';
                                     return `
                                         <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
                                             <td>${!voided ? `<input type="checkbox" class="form-check-input exp-row-chk" data-id="${r.id}" ${selectedExportIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}</td>
@@ -191,8 +243,11 @@
                                             </td>
                                             <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                                             <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
-                                            <td><span class="badge bg-secondary">${API.escapeHtml(getSapLabel(r))}</span></td>
-                                            <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
+                                            <td>${renderSapBadgeHtml(r)}</td>
+                                            <td>
+                                                <span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span>
+                                                ${detailBtnHtml}
+                                            </td>
                                         </tr>
                                     `;
                                 }).join('')}
