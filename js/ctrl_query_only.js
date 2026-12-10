@@ -40,7 +40,6 @@
         return (r.sap_status || '').trim() || '待處理';
     }
 
-    // 依交接班紀錄區間對應交接班時間分段；若無對應交接班則歸入「未歸屬交接班段」
     function resolveShiftSegment(tpTime) {
         const list = Array.isArray(window.handoverList)
             ? window.handoverList
@@ -107,6 +106,11 @@
             ? 'bg-primary'
             : (catLabel === '退藥' ? 'bg-warning text-dark' : 'bg-danger');
         const tpTime = toTaipeiStr(r.created_at);
+        const balText = voided
+            ? '-'
+            : (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== ''
+                ? String(r.balance_after)
+                : '-');
 
         return `
             <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
@@ -121,6 +125,7 @@
                     <div class="small">${API.escapeHtml(r.drug_name || '')}</div>
                 </td>
                 <td class="fw-bold ${Number(r.quantity) < 0 ? 'text-danger' : 'text-success'}">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
                 <td class="small">${API.escapeHtml(r.patient_no || '-')}</td>
                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
                 <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
@@ -154,11 +159,9 @@
             segMap.get(seg.sortKey).items.push({ row: r, tpTime });
         });
 
-        // 交接班時間分段由小到大排序
         const sortedSegments = Array.from(segMap.entries())
             .sort((a, b) => a[0].localeCompare(b[0]))
             .map(([, val]) => {
-                // 段內明細亦依時間由小到大排序
                 val.items.sort((x, y) => x.tpTime.localeCompare(y.tpTime));
                 return val;
             });
@@ -173,6 +176,7 @@
                     <th>處方日期</th>
                     <th>藥品</th>
                     <th>數量</th>
+                    <th>結存量</th>
                     <th>病歷號</th>
                     <th>藥師</th>
                     <th>紀錄狀態</th>
@@ -211,14 +215,16 @@
             Swal.fire('無資料可匯出', '目前篩選條件下沒有紀錄', 'info');
             return;
         }
-        const headers = ['交接班時間分段', '時間（台灣）', '分類', '項目', '處方日期', '藥品代碼', '藥品名稱', '數量', '病歷號', '藥師', '紀錄狀態', '覆核狀態'];
+        const headers = ['交接班時間分段', '時間（台灣）', '分類', '項目', '處方日期', '藥品代碼', '藥品名稱', '數量', '結存量', '病歷號', '藥師', '紀錄狀態', '覆核狀態'];
         const sorted = [...rows].sort((a, b) => toTaipeiStr(a.created_at).localeCompare(toTaipeiStr(b.created_at)));
         const csvLines = [headers.join(',')].concat(sorted.map(r => {
             const tpTime = toTaipeiStr(r.created_at);
             const seg = resolveShiftSegment(tpTime);
+            const voided = isVoidRow(r);
+            const balCsv = voided ? '-' : (r.balance_after ?? '-');
             return [
                 seg.key, tpTime, classifyCtrlCategory(r), r.action_type, r.prescribe_date,
-                r.inv_code, r.drug_name, r.quantity, r.patient_no, r.operator_name,
+                r.inv_code, r.drug_name, r.quantity, balCsv, r.patient_no, r.operator_name,
                 r.record_status, getReviewStatusText(r)
             ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
         }));
