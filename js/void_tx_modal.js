@@ -141,7 +141,6 @@
                 reasonInput?.addEventListener('keydown', (e) => {
                     if (e.key === 'Enter') {
                         e.preventDefault();
-                        // 不自動送出，保留在理由框讓使用者人工點選確認作廢
                     }
                 });
 
@@ -261,7 +260,8 @@
     window.canVoidTransactionRow = function (r) {
         if (!r) return false;
         if (r.record_status === '已作廢') return false;
-        if (String(r.sap_status || '').trim() !== '') return false;
+        const sapSt = String(r.sap_status || '').trim();
+        if (sapSt === '已輸入SAP' || sapSt === '已覆核') return false;
         return true;
     };
 
@@ -273,9 +273,8 @@
             return `<button type="button" class="btn btn-sm ${btnClass} py-0 px-2" onclick="${voidClickHandlerJs}">作廢</button>`;
         }
         if (r && r.sap_status) {
-            return `<span class="badge bg-info text-dark">${API.escapeHtml(r.sap_status)}</span>`;
+            return `<span class="badge bg-success">${API.escapeHtml(r.sap_status)}</span>`;
         }
         return '-';
     };
-    
 })();
