@@ -437,6 +437,7 @@ window.fetchHandoverHistoryFromDB = async function() {
         // 切頁或重新載入時固定依目前檢視單據既有區間顯示，不自動推算最新時間
         await recalculateHandoverInventory(false);
         renderHandoverHistory();
+        await window.refreshHandoverReviewBanner?.();
         await Promise.all([
             window.loadTodayCtrlList?.(),
             window.loadTodayCtrlRetList?.()
