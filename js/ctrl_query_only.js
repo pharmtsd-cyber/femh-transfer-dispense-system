@@ -62,6 +62,55 @@
         return (r.sap_status || '').trim() || '待處理';
     }
 
+    function renderReviewBadgeHtml(r) {
+        if (r.record_status === '已作廢') {
+            return '<span class="badge bg-light text-muted border">免覆核</span>';
+        }
+        const st = getReviewStatus(r);
+        if (st === '已覆核') {
+            return '<span class="badge bg-success">已覆核</span>';
+        }
+        if (st === '異常') {
+            const title = r.sap_reason ? ` title="${API.escapeHtml(r.sap_reason)}"` : '';
+            return `<span class="badge bg-warning text-dark"${title}>異常</span>`;
+        }
+        return '<span class="badge bg-secondary">待處理</span>';
+    }
+
+    function hasModifiedOrVoidRecord(r) {
+        if (!r) return false;
+        if (r.record_status === '已作廢') return true;
+        if (String(r.updated_at || '').trim() !== '') return true;
+        if (String(r.void_reason || '').trim() !== '' || String(r.void_name || '').trim() !== '') return true;
+        if (String(r.sap_updated_at || '').trim() !== '' && String(r.sap_reason || '').trim() !== '') return true;
+        return false;
+    }
+
+    window.openCtrlQueryDetailModal = async function (txId) {
+        const r = ctrlQueryRowsCache.find(item => Number(item.id) === Number(txId));
+        if (!r) return;
+
+        const createdTp = toTaipeiTimeStr(r.created_at);
+        const updatedTp = toTaipeiTimeStr(r.updated_at || r.sap_updated_at || '');
+        const revSt = getReviewStatus(r);
+
+        await Swal.fire({
+            title: '管制藥紀錄異動／作廢明細',
+            html: `
+                <div class="text-start small">
+                    <div class="mb-1"><strong>藥品：</strong>${API.escapeHtml(r.inv_code || '')} - ${API.escapeHtml(r.drug_name || '')}</div>
+                    <div class="mb-1"><strong>建立時間：</strong><span class="font-monospace">${API.escapeHtml(createdTp || '-')}</span></div>
+                    <div class="mb-1"><strong>紀錄狀態：</strong>${API.escapeHtml(r.record_status || '正常')}｜<strong>覆核狀態：</strong>${API.escapeHtml(revSt)}</div>
+                    <div class="mb-1"><strong>數量：</strong>${API.escapeHtml(String(r.quantity ?? '-'))}｜<strong>操作人員：</strong>${API.escapeHtml(r.operator_name || '-')}</div>
+                    <div class="mb-1"><strong>異動／編輯時間：</strong><span class="font-monospace">${API.escapeHtml(updatedTp || '-')}</span></div>
+                    <div class="mb-1"><strong>作廢人員／理由：</strong>${API.escapeHtml(r.void_name || '-')}${r.void_emp_id ? ` (${API.escapeHtml(r.void_emp_id)})` : ''}｜${API.escapeHtml(r.void_reason || '-')}</div>
+                    <div class="mb-1"><strong>覆核人員／備註：</strong>${API.escapeHtml(r.sap_updated_by_name || '-')}｜${API.escapeHtml(r.sap_reason || r.remark || '-')}</div>
+                </div>
+            `,
+            confirmButtonText: '關閉'
+        });
+    };
+
     function resolveShiftSegmentForRow(r, handovers) {
         const ts = toTaipeiTimeStr(r.created_at);
         if (!ts) return '其他／未分班';
@@ -132,6 +181,10 @@
             ? `<span class="badge bg-info text-dark">${API.escapeHtml(nonTodayDate)}</span>`
             : '-';
 
+        const detailBtnHtml = hasModifiedOrVoidRecord(r)
+            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" onclick="openCtrlQueryDetailModal(${r.id})">詳細</button>`
+            : '';
+
         return `
             <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
@@ -147,8 +200,11 @@
                 <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                 <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
-                <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
-                <td><span class="badge bg-secondary">${API.escapeHtml(getReviewStatus(r))}</span></td>
+                <td>
+                    <span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span>
+                    ${detailBtnHtml}
+                </td>
+                <td>${renderReviewBadgeHtml(r)}</td>
             </tr>
         `;
     }
