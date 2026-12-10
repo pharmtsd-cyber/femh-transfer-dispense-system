@@ -389,8 +389,7 @@ function getCurrentStationName() {
 }
 
 function getPendingHandover() {
-    const valid = getSortedValidHandovers();
-    return valid.find(r => String(r.check_status || '').trim() === '待核對') || null;
+    return getSortedValidHandovers().find(r => r.check_status === '待核對') || null;
 }
 
 function getRecordEffectiveTime(rec) {
@@ -434,7 +433,6 @@ window.fetchHandoverHistoryFromDB = async function() {
         renderPendingHandoverBox();
         syncHandoverCardLockState();
         window.syncKeyHandoverWithHandoverList?.(station, window.handoverList);
-        // 切頁或重新載入時固定依目前檢視單據既有區間顯示，不自動推算最新時間
         await recalculateHandoverInventory(false);
         renderHandoverHistory();
         await window.refreshHandoverReviewBanner?.();
@@ -651,10 +649,11 @@ async function createHandoverAndOpenDetail() {
         const lockedEnd = createdAtNow;
 
         activeViewingHandoverId = null;
+        actualQtyDraftMap = {};
         currentPeriodStartStr = periodStart;
         currentLockedEndStr = lockedEnd;
 
-        await recalculateHandoverInventoryWithRange(periodStart, lockedEnd, true, false);
+        await recalculateHandoverInventoryWithRange(periodStart, lockedEnd, true, false, true);
         const snapshot = buildSnapshotPayload();
 
         const res = await API.post("createHandover", {
@@ -709,6 +708,7 @@ async function createHandoverAndOpenDetail() {
         syncHandoverCardLockState();
         applyDefaultHandoverAndReceiverForShift(shiftType);
         renderHandoverHistory();
+        await window.refreshHandoverReviewBanner?.();
 
         const detailShiftSel = document.getElementById('handoverShiftSelect');
         if (detailShiftSel) detailShiftSel.value = shiftType;
@@ -794,7 +794,6 @@ function calcUnitSignedTransferQty(tx, stationName) {
     return 0;
 }
 
-// lockNow=true 僅在主動點選「更新至目前時間」時使用；切頁或一般重新整理一律傳 lockNow=false
 async function recalculateHandoverInventory(lockNow = false) {
     const station = getCurrentStationName();
     if (!station) return;
@@ -826,12 +825,22 @@ async function recalculateHandoverInventory(lockNow = false) {
     }
 
     const useSavedSnapshotOnly = Boolean(activeRec && (activeRec.check_status === '已完成' || activeRec.check_status === '已作廢' || !isLatestValid));
-    await recalculateHandoverInventoryWithRange(periodStart, lockedEnd, canEditLatest, useSavedSnapshotOnly);
+    await recalculateHandoverInventoryWithRange(
+        periodStart,
+        lockedEnd,
+        canEditLatest,
+        useSavedSnapshotOnly,
+        Boolean(lockNow && canEditLatest)
+    );
 }
 
-async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, canEditLatest, useSavedSnapshotOnly) {
+async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, canEditLatest, useSavedSnapshotOnly, syncActualWithBalance = false) {
     const station = getCurrentStationName();
     if (!station) return;
+
+    if (syncActualWithBalance) {
+        actualQtyDraftMap = {};
+    }
 
     const activeRec = getActiveDetailRecord();
     currentPeriodStartStr = toTaipeiTimeStr(periodStart);
@@ -943,11 +952,13 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
 
         const periodNetChange = dispenseAdjQty + transferAdjQty;
         const currentBalance = prevBalance + periodNetChange;
-        const actualQty = actualQtyDraftMap[inv] !== undefined
-            ? Number(actualQtyDraftMap[inv])
-            : (savedSnap && savedSnap.actual_qty !== undefined && savedSnap.actual_qty !== null && savedSnap.actual_qty !== ''
-                ? Number(savedSnap.actual_qty)
-                : currentBalance);
+        const actualQty = syncActualWithBalance
+            ? currentBalance
+            : (actualQtyDraftMap[inv] !== undefined
+                ? Number(actualQtyDraftMap[inv])
+                : (savedSnap && savedSnap.actual_qty !== undefined && savedSnap.actual_qty !== null && savedSnap.actual_qty !== ''
+                    ? Number(savedSnap.actual_qty)
+                    : currentBalance));
 
         return {
             inv_code: d.inv_code,
@@ -1631,7 +1642,7 @@ async function handleConfirmHandoverClick() {
     );
     const remark = (document.getElementById('handoverRemark')?.value || '').trim();
 
-    if (typeof ensureRemarkWhenBalanceDiffers === 'function' && !ensureRemarkWhenBalanceDiffers(remark)) {
+    if (!ensureRemarkWhenBalanceDiffers(remark)) {
         return;
     }
 
@@ -1696,7 +1707,7 @@ async function handleConfirmHandoverClick() {
         if (!currentPeriodStartStr || !currentLockedEndStr) {
             await recalculateHandoverInventory(false);
         }
-        const snapshot = typeof buildSnapshotPayload === 'function' ? buildSnapshotPayload() : [];
+        const snapshot = buildSnapshotPayload();
         const periodStart = currentPeriodStartStr || activeRec?.period_start || `${nowTaipeiStr().substring(0, 10)} 00:00:00`;
         const lockedEnd = currentLockedEndStr || activeRec?.locked_end || nowTaipeiStr();
 
