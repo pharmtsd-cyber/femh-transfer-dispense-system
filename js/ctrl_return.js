@@ -544,6 +544,11 @@ window.loadTodayCtrlRetList = async function() {
         const rawDt = normalizeRetTaipeiDt(r.created_at);
         const timePart = rawDt.includes(' ') ? rawDt.split(' ')[1] : rawDt;
         const actHtml = renderRetActionCell(r, `voidCtrlReturnRecord(${r.id})`);
+        const balText = isVoid
+            ? '-'
+            : (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== ''
+                ? String(r.balance_after)
+                : '-');
 
         return `
             <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
@@ -554,12 +559,13 @@ window.loadTodayCtrlRetList = async function() {
                     <div>${API.escapeHtml(r.drug_name || '')}</div>
                 </td>
                 <td class="fw-bold" style="color: #c2410c;">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
                 <td>${API.escapeHtml(r.operator_name || '-')}</td>
                 <td><span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
                 <td>${actHtml}</td>
             </tr>
         `;
-    }).join('') || `<tr><td colspan="7" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無可顯示的管藥退藥紀錄</td></tr>`;
+    }).join('') || `<tr><td colspan="8" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無可顯示的管藥退藥紀錄</td></tr>`;
 };
 
 window.voidCtrlReturnRecord = async function(txId) {
