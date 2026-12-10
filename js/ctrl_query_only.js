@@ -24,7 +24,7 @@
             }
         }
     }
-    
+
     function getTodayDateStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
     }
@@ -94,11 +94,25 @@
     }
 
     function filterQueryRows(rows) {
+        const stationFilter = document.getElementById('ctrlQueryStationFilter')?.value || '全部';
         const typeFilter = document.getElementById('ctrlQueryTypeFilter')?.value || '全部';
         const kw = (document.getElementById('ctrlQueryKeyword')?.value || '').trim().toUpperCase();
         const revFilter = document.getElementById('ctrlQueryReviewStatus')?.value || '全部';
 
         return (rows || []).filter(r => {
+            if (stationFilter !== '全部') {
+                const st = String(r.station || '').trim();
+                const outD = String(r.out_dept || '').trim();
+                const inD = String(r.in_dept || '').trim();
+                const cat = classifyCtrlCategory(r);
+
+                if (cat === '調撥管制藥') {
+                    if (outD !== stationFilter && inD !== stationFilter && st !== stationFilter) return false;
+                } else {
+                    if (st !== stationFilter) return false;
+                }
+            }
+
             if (typeFilter !== '全部' && classifyCtrlCategory(r) !== typeFilter) return false;
 
             if (kw) {
@@ -158,6 +172,7 @@
     }
 
     function renderQueryOnlyView() {
+        syncQueryStationFilterDefault(false);
         const container = document.getElementById('ctrlQueryContainer');
         const groupBadge = document.getElementById('ctrlQueryGroupCountBadge');
         const totalBadge = document.getElementById('ctrlQueryTotalBadge');
@@ -225,6 +240,7 @@
     }
 
     window.fetchCtrlQueryOnlyFromDB = async function () {
+        syncQueryStationFilterDefault(false);
         const startDate = document.getElementById('ctrlQueryStartDate')?.value || '';
         const endDate = document.getElementById('ctrlQueryEndDate')?.value || '';
         const rows = await API.get('getTransactions', { startDate, endDate, isCtrl: '1' });
@@ -265,6 +281,16 @@
         const eEl = document.getElementById('ctrlQueryEndDate');
         if (sEl && !sEl.value) sEl.value = today;
         if (eEl && !eEl.value) eEl.value = today;
+
+        syncQueryStationFilterDefault(false);
+
+        const stSel = document.getElementById('ctrlQueryStationFilter');
+        if (stSel) {
+            stSel.addEventListener('change', () => {
+                stSel.dataset.userPicked = '1';
+                renderQueryOnlyView();
+            });
+        }
 
         document.getElementById('ctrlQuerySearchBtn')?.addEventListener('click', window.fetchCtrlQueryOnlyFromDB);
         document.getElementById('ctrlQueryDownloadCsvBtn')?.addEventListener('click', exportQueryOnlyCsv);
