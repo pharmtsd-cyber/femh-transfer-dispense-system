@@ -1284,6 +1284,10 @@ function renderHandoverHistory() {
 
         let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="openHandoverDetailById('${API.escapeHtml(item.id)}')">詳細</button>`;
 
+        if (shiftLabel === '關門班' && !isVoid) {
+            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-dark me-1" onclick="printCloseHandoverPdfReport('${API.escapeHtml(item.id)}')">PDF</button>`;
+        }
+
         if (isLatestValidRow && !isVoid && !isCompleted) {
             actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${API.escapeHtml(item.id)}')">作廢</button>`;
         }
@@ -1306,6 +1310,178 @@ function renderHandoverHistory() {
         `;
     }).join('');
 }
+
+window.printCloseHandoverPdfReport = async function(handoverId) {
+    const rec = (window.handoverList || []).find(r => String(r.id) === String(handoverId));
+    if (!rec) {
+        await Swal.fire('找不到紀錄', '查無此筆關門班交接紀錄', 'warning');
+        return;
+    }
+
+    const station = String(rec.station || getCurrentStationName() || '').trim();
+    const startStr = toTaipeiTimeStr(rec.period_start || rec.created_at);
+    const endStr = toTaipeiTimeStr(rec.locked_end || rec.created_at);
+    const startDate = startStr.substring(0, 10);
+    const endDate = endStr.substring(0, 10);
+
+    let txRows = [];
+    try {
+        const res = await API.get('getTransactions', {
+            startDate,
+            endDate,
+            category: '全部',
+            isCtrl: '1'
+        });
+        txRows = (Array.isArray(res) ? res : [])
+            .filter(t => {
+                if (t.record_status === '已作廢') return false;
+                const ts = toTaipeiTimeStr(t.created_at);
+                if (!ts || ts < startStr || ts > endStr) return false;
+                if (t.record_category === '調劑') return (t.station || '').trim() === station;
+                if (t.record_category === '調撥') {
+                    return (t.out_dept || '').trim() === station || (t.in_dept || '').trim() === station;
+                }
+                return false;
+            })
+            .sort((a, b) => toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at)));
+    } catch (_) {
+        txRows = [];
+    }
+
+    const snapMap = new Map();
+    if (Array.isArray(rec.snapshot)) {
+        rec.snapshot.forEach(s => {
+            snapMap.set(String(s.inv_code || '').trim().toUpperCase(), s);
+        });
+    }
+
+    const drugList = (window.ctrlDrugDB || []).length
+        ? window.ctrlDrugDB
+        : Array.from(snapMap.values());
+
+    const esc = (v) => String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const drugRowsHtml = drugList.map((d, idx) => {
+        const inv = String(d.inv_code || '').trim();
+        const s = snapMap.get(inv.toUpperCase()) || {};
+        const prevQty = Number(s.prev_balance ?? 0);
+        const netQty = Number(s.period_net_change ?? 0);
+        const theoQty = Number(s.theoretical_qty ?? (prevQty + netQty));
+        const actQty = Number(s.actual_qty ?? theoQty);
+
+        const drugTx = txRows.filter(t => String(t.inv_code || '').trim().toUpperCase() === inv.toUpperCase());
+        const txText = drugTx.length
+            ? drugTx.map(t => {
+                const tp = toTaipeiTimeStr(t.created_at);
+                const flow = t.record_category === '調撥'
+                    ? `${t.out_dept || '-'}→${t.in_dept || '-'}`
+                    : (t.action_type || '調劑/退藥');
+                const qNum = Number(t.quantity || 0);
+                const qSign = qNum > 0 ? `+${qNum}` : `${qNum}`;
+                return `${tp} [${flow}] ${qSign}`;
+            }).join('；')
+            : '無異動';
+
+        return `
+            <tr>
+                <td>${idx + 1}</td>
+                <td class="mono">${esc(inv)}</td>
+                <td class="mono">${esc(d.price_code || s.price_code || '-')}</td>
+                <td class="left bold">${esc(d.drug_name || s.drug_name || '')}</td>
+                <td class="right">${prevQty}</td>
+                <td class="right">${netQty > 0 ? `+${netQty}` : netQty}</td>
+                <td class="right bold">${theoQty}</td>
+                <td class="right bold">${actQty}</td>
+                <td class="left small-tx">${esc(txText)}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const htmlDoc = `<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<title>關門班管制藥結存報表 - ${esc(station)}</title>
+<style>
+  @page { size: A4 landscape; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Microsoft JhengHei", "PingFang TC", sans-serif; color: #111; margin: 0; padding: 0; font-size: 10pt; }
+  .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #222; padding-bottom: 6px; margin-bottom: 10px; }
+  .title { font-size: 15pt; font-weight: 700; margin: 0; }
+  .meta { font-size: 9pt; color: #333; line-height: 1.5; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; word-break: break-word; }
+  th, td { border: 1px solid #444; padding: 4px 5px; font-size: 8.5pt; line-height: 1.3; vertical-align: top; }
+  th { background: #f2f2f2; font-weight: 700; text-align: center; }
+  thead { display: table-header-group; }
+  tr { page-break-inside: avoid; break-inside: avoid; }
+  .mono { font-family: Consolas, monospace; text-align: center; }
+  .left { text-align: left; }
+  .right { text-align: right; }
+  .bold { font-weight: 700; }
+  .small-tx { font-size: 7.8pt; color: #222; }
+  @media print {
+    .no-print { display: none !important; }
+  }
+</style>
+</head>
+<body>
+  <div class="no-print" style="margin-bottom:8px;text-align:right;">
+    <button onclick="window.print()" style="padding:6px 14px;font-size:10pt;cursor:pointer;">列印 / 另存 PDF</button>
+  </div>
+  <div class="header">
+    <div>
+      <h1 class="title">亞東紀念醫院 藥學部｜關門班管制藥品結存報表</h1>
+      <div class="meta">
+        單號：<span class="mono">${esc(rec.id)}</span> ｜ 
+        登入單位：<strong>${esc(station)}</strong> ｜ 
+        班別：<strong>關門班</strong> ｜ 
+        狀態：${esc(rec.check_status || '')}
+      </div>
+    </div>
+    <div class="meta" style="text-align:right;">
+      <div>統計區間（時間由小至大）：<strong>${esc(startStr)}</strong> ～ <strong>${esc(endStr)}</strong></div>
+      <div>交班藥師：${esc(rec.handover_name || '-')} ｜ 接班藥師：${esc(rec.receiver_name || '-')}</div>
+    </div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:4%;">序</th>
+        <th style="width:9%;">藥品代碼</th>
+        <th style="width:9%;">批價代碼</th>
+        <th style="width:20%;">管制藥品名稱</th>
+        <th style="width:7%;">前班結存</th>
+        <th style="width:7%;">當班異動</th>
+        <th style="width:7%;">當班結存</th>
+        <th style="width:7%;">實體點交</th>
+        <th style="width:32%;">區間異動明細（時間由小至大）</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${drugRowsHtml || '<tr><td colspan="9" style="text-align:center;">無管制藥品資料</td></tr>'}
+    </tbody>
+  </table>
+  <script>
+    window.addEventListener('load', () => {
+      setTimeout(() => { window.print(); }, 200);
+    });
+  </script>
+</body>
+</html>`;
+
+    const win = window.open('', '_blank');
+    if (!win) {
+        await Swal.fire('無法開啟視窗', '請允許瀏覽器開啟彈出視窗以產生 PDF 報表', 'warning');
+        return;
+    }
+    win.document.open();
+    win.document.write(htmlDoc);
+    win.document.close();
+};
 
 window.voidHandover = async function(id) {
     const latestValid = getLatestValidHandover();
