@@ -11,6 +11,7 @@ let verifiedHandoverUser = null; // { empId, name, password }
 let verifiedReceiverUser = null; // { empId, name, password, isDefaultFromLogin }
 let handoverOpActiveIdx = -1;
 let receiverOpActiveIdx = -1;
+let lastVoidOperatorMap = {};
 
 document.addEventListener('DOMContentLoaded', () => {
     bindHandoverFormEvents();
@@ -101,19 +102,15 @@ function normalizeShiftLabel(rawShift) {
     return s || '開門班';
 }
 
-function computeNextRecommendedShift(lastValidRecord) {
-    if (!lastValidRecord) return '開門班';
-    const prevNormalized = normalizeShiftLabel(lastValidRecord.shift_type);
-    if (prevNormalized === '關門班') return '開門班';
-    if (prevNormalized === '開門班') return '交接班';
-    if (prevNormalized === '交接班') return '關門班';
-    return '開門班';
-}
-
 function getSortedValidHandovers() {
     return (window.handoverList || [])
         .filter(r => r && String(r.check_status || '').trim() !== '已作廢')
-        .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
+        .sort((a, b) => {
+            const ta = toTaipeiTimeStr(a.created_at || a.locked_end || '');
+            const tb = toTaipeiTimeStr(b.created_at || b.locked_end || '');
+            if (tb !== ta) return tb.localeCompare(ta);
+            return String(b.id || '').localeCompare(String(a.id || ''));
+        });
 }
 
 function getLatestValidHandover() {
@@ -136,12 +133,29 @@ function isViewingLatestValidRecord(record) {
 }
 
 function getActiveDetailRecord() {
-    const list = window.handoverList || [];
+    const validList = getSortedValidHandovers();
+    const allList = window.handoverList || [];
+
     if (activeViewingHandoverId) {
-        const found = list.find(r => String(r.id) === String(activeViewingHandoverId));
-        if (found) return found;
+        const foundValid = validList.find(r => String(r.id) === String(activeViewingHandoverId));
+        if (foundValid) return foundValid;
+        const foundAny = allList.find(r => String(r.id) === String(activeViewingHandoverId));
+        if (foundAny) return foundAny;
     }
-    return getLatestValidHandover() || null;
+
+    const pending = getPendingHandover();
+    if (pending) {
+        activeViewingHandoverId = pending.id;
+        return pending;
+    }
+
+    const latest = getLatestValidHandover();
+    if (latest) {
+        activeViewingHandoverId = latest.id;
+        return latest;
+    }
+
+    return null;
 }
 
 function findUserInDB(empId) {
@@ -375,7 +389,7 @@ function getCurrentStationName() {
 }
 
 function getPendingHandover() {
-    return (window.handoverList || []).find(r => r.check_status === '待核對') || null;
+    return getSortedValidHandovers().find(r => r.check_status === '待核對') || null;
 }
 
 function getRecordEffectiveTime(rec) {
@@ -419,6 +433,7 @@ window.fetchHandoverHistoryFromDB = async function() {
         renderPendingHandoverBox();
         syncHandoverCardLockState();
         window.syncKeyHandoverWithHandoverList?.(station, window.handoverList);
+        // 切頁或重新載入時固定依目前檢視單據既有區間顯示，不自動推算最新時間
         await recalculateHandoverInventory(false);
         renderHandoverHistory();
         await Promise.all([
@@ -542,7 +557,7 @@ function evaluateHandoverCycleState() {
     };
 }
 
-function renderHandoverFlowStepper(station, list) {
+function renderHandoverFlowStepper() {
     const flowEl = document.getElementById('handoverFlowStepper');
     if (!flowEl) return;
     const state = evaluateHandoverCycleState();
@@ -569,7 +584,7 @@ function updateHandoverListDefaultShift() {
         createBtn.classList.toggle('disabled', shouldDisable);
     }
 
-    renderHandoverFlowStepper(state.station, window.handoverList || []);
+    renderHandoverFlowStepper();
 
     if (hint) {
         if (!state.canCreate && state.blockReason) {
@@ -619,14 +634,15 @@ async function createHandoverAndOpenDetail() {
     });
 
     try {
-        const nowTp = nowTaipeiStr();
-        const todayPrefix = nowTp.substring(0, 10);
+        // 按下新增交接班當下的時間作為建立時間與預設統計起迄時間
+        const createdAtNow = nowTaipeiStr();
+        const todayPrefix = createdAtNow.substring(0, 10);
         const lastCompleted = getLastCompletedHandover();
 
         const periodStart = lastCompleted
             ? getRecordEffectiveTime(lastCompleted)
             : `${todayPrefix} 00:00:00`;
-        const lockedEnd = nowTp;
+        const lockedEnd = createdAtNow;
 
         activeViewingHandoverId = null;
         currentPeriodStartStr = periodStart;
@@ -648,13 +664,17 @@ async function createHandoverAndOpenDetail() {
             snapshot
         });
 
-        await window.fetchHandoverHistoryFromDB();
-        activeViewingHandoverId = res?.id || (getLatestValidHandover()?.id ?? null);
+        window.handoverList = await API.get("getHandovers", { station });
+        const createdId = res?.id || (getLatestValidHandover()?.id ?? null);
+        activeViewingHandoverId = createdId;
 
-        await recalculateHandoverInventory(false);
+        updateHandoverListDefaultShift();
+        updateHandoverLockAndOptions();
         renderPendingHandoverBox();
         syncHandoverCardLockState();
         applyDefaultHandoverAndReceiverForShift(shiftType);
+        await recalculateHandoverInventory(false);
+        renderHandoverHistory();
 
         const detailShiftSel = document.getElementById('handoverShiftSelect');
         if (detailShiftSel) detailShiftSel.value = shiftType;
@@ -670,10 +690,6 @@ window.openHandoverDetailById = function(handoverId) {
     activeViewingHandoverId = handoverId || null;
     window.switchTab?.('ctrl-handover');
 };
-
-function hasCompletedOpenShiftBeforeClose() {
-    return evaluateHandoverCycleState().isDispenseReturnOpen;
-}
 
 function canUseCtrlDispenseOrReturn() {
     return evaluateHandoverCycleState().isDispenseReturnOpen;
@@ -744,12 +760,14 @@ function calcUnitSignedTransferQty(tx, stationName) {
     return 0;
 }
 
+// lockNow=true 僅在主動點選「更新至目前時間」時使用；切頁或一般重新整理一律傳 lockNow=false
 async function recalculateHandoverInventory(lockNow = false) {
     const station = getCurrentStationName();
     if (!station) return;
 
     const activeRec = getActiveDetailRecord();
-    const canEditLatest = !activeRec || (isViewingLatestValidRecord(activeRec) && activeRec.check_status !== '已完成');
+    const isLatestValid = Boolean(activeRec && isViewingLatestValidRecord(activeRec));
+    const canEditLatest = Boolean(activeRec && isLatestValid && activeRec.check_status !== '已完成' && activeRec.check_status !== '已作廢');
 
     const nowTp = nowTaipeiStr();
     const todayPrefix = nowTp.substring(0, 10);
@@ -763,17 +781,18 @@ async function recalculateHandoverInventory(lockNow = false) {
     let lockedEnd = '';
 
     if (lockNow && canEditLatest) {
-        periodStart = completedEndStart;
+        periodStart = activeRec.period_start ? toTaipeiTimeStr(activeRec.period_start) : completedEndStart;
         lockedEnd = nowTp;
-    } else if (activeRec && activeRec.period_start && activeRec.locked_end) {
-        periodStart = toTaipeiTimeStr(activeRec.period_start);
-        lockedEnd = toTaipeiTimeStr(activeRec.locked_end);
+    } else if (activeRec && (activeRec.period_start || activeRec.locked_end)) {
+        periodStart = toTaipeiTimeStr(activeRec.period_start || activeRec.created_at || completedEndStart);
+        lockedEnd = toTaipeiTimeStr(activeRec.locked_end || activeRec.created_at || periodStart);
     } else {
         periodStart = completedEndStart;
         lockedEnd = nowTp;
     }
 
-    await recalculateHandoverInventoryWithRange(periodStart, lockedEnd, canEditLatest, !canEditLatest && Boolean(activeRec));
+    const useSavedSnapshotOnly = Boolean(activeRec && (activeRec.check_status === '已完成' || activeRec.check_status === '已作廢' || !isLatestValid));
+    await recalculateHandoverInventoryWithRange(periodStart, lockedEnd, canEditLatest, useSavedSnapshotOnly);
 }
 
 async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, canEditLatest, useSavedSnapshotOnly) {
@@ -1044,7 +1063,7 @@ function buildSnapshotPayload() {
 function syncHandoverCardLockState() {
     const activeRec = getActiveDetailRecord();
     const isLatestValid = Boolean(activeRec && isViewingLatestValidRecord(activeRec));
-    const isLatestEditable = !activeRec || (isLatestValid && activeRec.check_status !== '已完成');
+    const isLatestEditable = Boolean(activeRec && isLatestValid && activeRec.check_status !== '已完成' && activeRec.check_status !== '已作廢');
     const isCompleted = Boolean(activeRec && activeRec.check_status === '已完成');
     const isVoid = Boolean(activeRec && activeRec.check_status === '已作廢');
     const canRehandover = isLatestValid && isCompleted;
@@ -1054,10 +1073,6 @@ function syncHandoverCardLockState() {
         readonlyNotice.classList.toggle('hidden', !activeRec || isLatestValid);
     }
 
-    const unlockedFlag = typeof window.isHandoverUnlockedForEdit === 'boolean'
-        ? window.isHandoverUnlockedForEdit
-        : false;
-
     const updateNowBtn = document.getElementById('updateToNowHandoverBtn');
     const rehandoverBtn = document.getElementById('unlockRehandoverBtn');
     const confirmBtn = document.getElementById('confirmHandoverBtn');
@@ -1065,8 +1080,6 @@ function syncHandoverCardLockState() {
     const remarkEl = document.getElementById('handoverRemark');
     const hoInput = document.getElementById('handoverOpSearchInput');
     const hoReset = document.getElementById('handoverResetOpBtn');
-
-    const cardEditable = isLatestEditable && (unlockedFlag || activeRec?.check_status === '待核對');
 
     if (shiftSel) shiftSel.disabled = !isLatestEditable || isVoid;
     if (hoInput) hoInput.disabled = !isLatestEditable || isVoid;
@@ -1080,7 +1093,7 @@ function syncHandoverCardLockState() {
     if (confirmBtn) confirmBtn.disabled = !isLatestEditable || isVoid;
 
     document.querySelectorAll('.actual-qty-input').forEach(inp => {
-        inp.disabled = !cardEditable || isVoid;
+        inp.disabled = !isLatestEditable || isVoid;
     });
 
     const currentShiftVal = shiftSel?.value || activeRec?.shift_type || '開門班';
@@ -1180,8 +1193,6 @@ function getShiftBadgeStyleClass(shiftLabel) {
     if (s === '關門班') return 'badge bg-dark';
     return 'badge bg-secondary';
 }
-
-let lastVoidOperatorMap = {};
 
 function renderHandoverHistory() {
     const tbody = document.getElementById('handoverHistTableBody');
@@ -1479,7 +1490,7 @@ async function updateHandoverToCurrentTime() {
     const targetRec = getActiveDetailRecord() || getPendingHandover() || getLatestValidHandover();
     const handoverId = String(targetRec?.id || '').trim();
 
-    if (!handoverId || !isViewingLatestValidRecord(targetRec) || targetRec.check_status === '已完成') {
+    if (!handoverId || !isViewingLatestValidRecord(targetRec) || targetRec.check_status === '已完成' || targetRec.check_status === '已作廢') {
         await Swal.fire('無法更新', '僅最新一筆未完成且未作廢的交接紀錄可更新至目前時間', 'warning');
         return;
     }
@@ -1531,6 +1542,7 @@ async function updateHandoverToCurrentTime() {
     });
 
     try {
+        activeViewingHandoverId = handoverId;
         await recalculateHandoverInventory(true);
 
         const snapshot = buildSnapshotPayload();
@@ -1569,7 +1581,7 @@ async function updateHandoverToCurrentTime() {
 }
 
 async function handleConfirmHandoverClick() {
-    const activeRec = typeof getActiveDetailRecord === 'function' ? getActiveDetailRecord() : null;
+    const activeRec = getActiveDetailRecord() || getPendingHandover();
     if (!activeRec || !activeRec.id) {
         await Swal.fire('無法封存', '找不到目前檢視的待核對交接單', 'warning');
         return;
@@ -1582,7 +1594,7 @@ async function handleConfirmHandoverClick() {
     const shiftType = document.getElementById('handoverShiftSelect')?.value || activeRec.shift_type || '開門班';
     const remark = (document.getElementById('handoverRemark')?.value || '').trim();
 
-    if (typeof ensureRemarkWhenBalanceDiffers === 'function' && !ensureRemarkWhenBalanceDiffers(remark)) {
+    if (!ensureRemarkWhenBalanceDiffers(remark)) {
         return;
     }
 
@@ -1638,7 +1650,7 @@ async function handleConfirmHandoverClick() {
     });
 
     try {
-        const snapshot = typeof buildSnapshotPayload === 'function' ? buildSnapshotPayload() : [];
+        const snapshot = buildSnapshotPayload();
         const periodStart = currentPeriodStartStr || activeRec.period_start || '';
         const lockedEnd = currentLockedEndStr || activeRec.locked_end || nowTaipeiStr();
 
@@ -1654,6 +1666,7 @@ async function handleConfirmHandoverClick() {
             snapshot
         });
 
+        activeViewingHandoverId = activeRec.id;
         await window.fetchHandoverHistoryFromDB?.();
         renderPendingHandoverBox?.();
         syncHandoverCardLockState?.();
@@ -1822,7 +1835,7 @@ function setReceiverOperatorDisplay(empId, name, isManual = false) {
 }
 
 function applyDefaultHandoverAndReceiverForShift(shiftType) {
-    const activeRec = typeof getActiveDetailRecord === 'function' ? getActiveDetailRecord() : null;
+    const activeRec = getActiveDetailRecord();
     const normalizedShift = normalizeShiftLabel(
         shiftType ||
         document.getElementById('handoverShiftSelect')?.value ||
