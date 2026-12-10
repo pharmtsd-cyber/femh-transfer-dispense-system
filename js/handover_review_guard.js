@@ -38,6 +38,19 @@
         return s.replace('T', ' ').substring(0, 19);
     }
 
+    function belongsToCurrentStation(r, currentStation) {
+        if (!currentStation) return true;
+        const st = String(r.station || '').trim();
+        const outD = String(r.out_dept || '').trim();
+        const inD = String(r.in_dept || '').trim();
+        const isTransfer = String(r.record_category || '').trim() === '調撥' || String(r.action_type || '').includes('調撥');
+
+        if (isTransfer) {
+            return outD === currentStation || inD === currentStation || st === currentStation;
+        }
+        return st === currentStation;
+    }
+
     async function countUnreviewedInPeriod() {
         const { start, end } = parsePeriodRangeFromText();
         const startDate = start.substring(0, 10);
@@ -55,15 +68,7 @@
 
         const inRangeNormal = (Array.isArray(rows) ? rows : []).filter(r => {
             if (r.record_status === '已作廢') return false;
-
-            if (currentStation) {
-                if (r.record_category === '調劑' && (r.station || '').trim() !== currentStation) return false;
-                if (r.record_category === '調撥') {
-                    const outD = (r.out_dept || '').trim();
-                    const inD = (r.in_dept || '').trim();
-                    if (outD !== currentStation && inD !== currentStation) return false;
-                }
-            }
+            if (!belongsToCurrentStation(r, currentStation)) return false;
 
             const created = toTaipeiComparable(r.created_at);
             if (!created) return false;
