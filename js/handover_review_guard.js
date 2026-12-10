@@ -26,7 +26,7 @@
     function toTaipeiComparable(raw) {
         const s = String(raw || '').trim();
         if (!s) return '';
-        if (/^\d{4}-\d{2}-\d{2}T/.test(s) || s.endsWith('Z')) {
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
             const d = new Date(s);
             if (!isNaN(d.getTime())) {
                 return new Date(d.getTime() + 8 * 3600 * 1000)
@@ -131,16 +131,14 @@
             }
         }, true);
 
-        document.querySelectorAll('#mainTabs .nav-link').forEach(link => {
-            link.addEventListener('click', () => {
-                if (link.getAttribute('data-tab') === 'ctrl-handover') {
-                    setTimeout(refreshHandoverReviewBanner, 300);
-                }
+        document.querySelectorAll('#mainTabs .nav-link, #createHandoverFromListBtn').forEach(el => {
+            el.addEventListener('click', () => {
+                setTimeout(refreshHandoverReviewBanner, 450);
             });
         });
 
         document.getElementById('updateToNowHandoverBtn')?.addEventListener('click', () => {
-            setTimeout(refreshHandoverReviewBanner, 400);
+            setTimeout(refreshHandoverReviewBanner, 500);
         });
     });
 
