@@ -1581,12 +1581,21 @@ async function updateHandoverToCurrentTime() {
 }
 
 async function handleConfirmHandoverClick() {
-    const activeRec = getActiveDetailRecord() || getPendingHandover();
+    let activeRec = typeof getActiveDetailRecord === 'function' ? getActiveDetailRecord() : null;
+
+    if ((!activeRec || activeRec.check_status !== '待核對') && typeof getPendingHandover === 'function') {
+        const pendingRec = getPendingHandover();
+        if (pendingRec) {
+            activeRec = pendingRec;
+            activeViewingHandoverId = pendingRec.id;
+        }
+    }
+
     if (!activeRec || !activeRec.id) {
-        await Swal.fire('無法封存', '找不到目前檢視的待核對交接單', 'warning');
+        await Swal.fire('無法封存', '找不到目前檢視的待核對交接單，請先於交接班清單新增交接單或點選「詳細」', 'warning');
         return;
     }
-    if (activeRec.check_status !== '待核對') {
+    if (String(activeRec.check_status || '').trim() !== '待核對') {
         await Swal.fire('無法封存', `目前交接單狀態為「${activeRec.check_status}」，僅待核對單據可執行接班確認`, 'warning');
         return;
     }
@@ -1594,7 +1603,7 @@ async function handleConfirmHandoverClick() {
     const shiftType = document.getElementById('handoverShiftSelect')?.value || activeRec.shift_type || '開門班';
     const remark = (document.getElementById('handoverRemark')?.value || '').trim();
 
-    if (!ensureRemarkWhenBalanceDiffers(remark)) {
+    if (typeof ensureRemarkWhenBalanceDiffers === 'function' && !ensureRemarkWhenBalanceDiffers(remark)) {
         return;
     }
 
@@ -1650,7 +1659,7 @@ async function handleConfirmHandoverClick() {
     });
 
     try {
-        const snapshot = buildSnapshotPayload();
+        const snapshot = typeof buildSnapshotPayload === 'function' ? buildSnapshotPayload() : [];
         const periodStart = currentPeriodStartStr || activeRec.period_start || '';
         const lockedEnd = currentLockedEndStr || activeRec.locked_end || nowTaipeiStr();
 
