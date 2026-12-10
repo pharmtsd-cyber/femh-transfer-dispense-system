@@ -360,6 +360,11 @@ async function handleLogin() {
             navSapTab.classList.toggle('hidden', !canManageSap);
         }
 
+        const navStoreTab = document.getElementById('navCtrlStoreTransferTab');
+        if (navStoreTab) {
+            navStoreTab.classList.toggle('hidden', !canManageSap);
+        }
+
         const navCtrlListTab = document.getElementById('navCtrlListSetupTab');
         if (navCtrlListTab) {
             navCtrlListTab.classList.toggle('hidden', !isAdmin);
@@ -414,7 +419,7 @@ window.switchTab = function(tabName) {
     if (tabName === 'ctrl-key-handover' && station !== '急診藥局') {
         tabName = 'transfer';
     }
-    if (tabName === 'sap-summary' && !window.currentUser?.canManageSap) {
+    if ((tabName === 'sap-summary' || tabName === 'ctrl-store-transfer') && !window.currentUser?.canManageSap) {
         tabName = 'transfer';
     }
     if ((tabName === 'ctrl-list-setup' || tabName === 'unit-setup' || tabName === 'work-item-setup') && !window.currentUser?.isAdmin) {
@@ -453,6 +458,9 @@ window.switchTab = function(tabName) {
     }
     if (tabName === 'sap-summary') {
         window.initSapSummaryView?.();
+    }
+    if (tabName === 'ctrl-store-transfer') {
+        window.initCtrlStoreTransferView?.();
     }
     if (tabName === 'export-summary') {
         window.initExportSummaryView?.();
