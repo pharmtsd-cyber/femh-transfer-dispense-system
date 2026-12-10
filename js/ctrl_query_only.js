@@ -1,6 +1,7 @@
 // js/ctrl_query_only.js
 (function () {
     let ctrlQueryRowsCache = [];
+    let stationHandoversCache = [];
 
     function getTaipeiTodayStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
@@ -19,6 +20,14 @@
             }
         }
         return s.replace('T', ' ').substring(0, 19);
+    }
+
+    function normalizeShiftName(raw) {
+        const s = String(raw || '').trim();
+        if (s === '開門班' || s === '開台交接') return '開門班';
+        if (s === '交接班' || s === '換班交接') return '交接班';
+        if (s === '關門班' || s === '當日結算交接') return '關門班';
+        return s || '其他／未分班';
     }
 
     function classifyCategory(r) {
@@ -53,6 +62,28 @@
         return (r.sap_status || '').trim() || '待處理';
     }
 
+    function resolveShiftSegmentForRow(r, handovers) {
+        const ts = toTaipeiTimeStr(r.created_at);
+        if (!ts) return '其他／未分班';
+
+        const validHos = (handovers || [])
+            .filter(h => h && String(h.check_status || '').trim() !== '已作廢')
+            .map(h => ({
+                shift: normalizeShiftName(h.shift_type),
+                start: toTaipeiTimeStr(h.period_start || h.created_at),
+                end: toTaipeiTimeStr(h.locked_end || h.created_at)
+            }))
+            .filter(h => ['開門班', '交接班', '關門班'].includes(h.shift));
+
+        const matched = validHos.find(h => {
+            if (h.start && ts < h.start) return false;
+            if (h.end && ts > h.end) return false;
+            return true;
+        });
+
+        return matched ? matched.shift : '其他／未分班';
+    }
+
     function getFilteredQueryRows() {
         const stationFilter = document.getElementById('ctrlQueryStationFilter')?.value || '全部';
         const typeFilter = document.getElementById('ctrlQueryTypeFilter')?.value || '全部';
@@ -85,6 +116,43 @@
         });
     }
 
+    function renderQueryRowHtml(r) {
+        const voided = r.record_status === '已作廢';
+        const cat = classifyCategory(r);
+        const stationInfo = cat === '調撥管制藥'
+            ? `${API.escapeHtml(r.out_dept || '-')} ➔ ${API.escapeHtml(r.in_dept || '-')}`
+            : API.escapeHtml(r.station || '-');
+        const balText = voided
+            ? '-'
+            : (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== ''
+                ? String(r.balance_after)
+                : '-');
+        const nonTodayDate = formatNonTodayPrescribeDate(r);
+        const dateHtml = nonTodayDate !== '-'
+            ? `<span class="badge bg-info text-dark">${API.escapeHtml(nonTodayDate)}</span>`
+            : '-';
+
+        return `
+            <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
+                <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
+                <td class="small">${stationInfo}</td>
+                <td><span class="badge bg-danger">${API.escapeHtml(cat)}</span></td>
+                <td class="font-monospace small">${dateHtml}</td>
+                <td class="font-monospace small">${API.escapeHtml(formatOrderNo(r))}</td>
+                <td class="font-monospace small">${API.escapeHtml(formatPatientNo(r))}</td>
+                <td class="text-start">
+                    <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
+                    <div class="small">${API.escapeHtml(r.drug_name || '')}</div>
+                </td>
+                <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
+                <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
+                <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
+                <td><span class="badge bg-secondary">${API.escapeHtml(getReviewStatus(r))}</span></td>
+            </tr>
+        `;
+    }
+
     function renderQueryView() {
         const container = document.getElementById('ctrlQueryContainer');
         const groupBadge = document.getElementById('ctrlQueryGroupCountBadge');
@@ -93,73 +161,68 @@
 
         const rows = getFilteredQueryRows();
         if (totalBadge) totalBadge.textContent = `共 ${rows.length} 筆`;
-        if (groupBadge) groupBadge.textContent = '查詢清單';
 
         if (!rows.length) {
+            if (groupBadge) groupBadge.textContent = '0 班別段';
             container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">查無符合條件的管制藥紀錄</div>';
             return;
         }
 
-        container.innerHTML = `
-            <div class="table-responsive">
-                <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
-                    <thead class="table-danger">
-                        <tr>
-                            <th>時間（台灣）</th>
-                            <th>單位／流向</th>
-                            <th>作業類別</th>
-                            <th>處方日期</th>
-                            <th>領藥號/退藥號</th>
-                            <th>病歷號</th>
-                            <th>藥品</th>
-                            <th>數量</th>
-                            <th>結存量</th>
-                            <th>藥師</th>
-                            <th>紀錄狀態</th>
-                            <th>覆核狀態</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${rows.map(r => {
-                            const voided = r.record_status === '已作廢';
-                            const cat = classifyCategory(r);
-                            const stationInfo = cat === '調撥管制藥'
-                                ? `${API.escapeHtml(r.out_dept || '-')} ➔ ${API.escapeHtml(r.in_dept || '-')}`
-                                : API.escapeHtml(r.station || '-');
-                            const balText = voided
-                                ? '-'
-                                : (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== ''
-                                    ? String(r.balance_after)
-                                    : '-');
-                            const nonTodayDate = formatNonTodayPrescribeDate(r);
-                            const dateHtml = nonTodayDate !== '-'
-                                ? `<span class="badge bg-info text-dark">${API.escapeHtml(nonTodayDate)}</span>`
-                                : '-';
+        const order = ['開門班', '交接班', '關門班', '其他／未分班'];
+        const buckets = {};
+        rows.forEach(r => {
+            const seg = resolveShiftSegmentForRow(r, stationHandoversCache);
+            if (!buckets[seg]) buckets[seg] = [];
+            buckets[seg].push(r);
+        });
 
-                            return `
-                                <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
-                                    <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
-                                    <td class="small">${stationInfo}</td>
-                                    <td><span class="badge bg-danger">${API.escapeHtml(cat)}</span></td>
-                                    <td class="font-monospace small">${dateHtml}</td>
-                                    <td class="font-monospace small">${API.escapeHtml(formatOrderNo(r))}</td>
-                                    <td class="font-monospace small">${API.escapeHtml(formatPatientNo(r))}</td>
-                                    <td class="text-start">
-                                        <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
-                                        <div class="small">${API.escapeHtml(r.drug_name || '')}</div>
-                                    </td>
-                                    <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
-                                    <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
-                                    <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
-                                    <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
-                                    <td><span class="badge bg-secondary">${API.escapeHtml(getReviewStatus(r))}</span></td>
-                                </tr>
-                            `;
-                        }).join('')}
-                    </tbody>
-                </table>
-            </div>
+        const activeSegments = order.filter(k => buckets[k] && buckets[k].length > 0);
+        if (groupBadge) groupBadge.textContent = `${activeSegments.length} 班別段`;
+
+        const tableHead = `
+            <thead class="table-danger">
+                <tr>
+                    <th>時間（台灣）</th>
+                    <th>單位／流向</th>
+                    <th>作業類別</th>
+                    <th>處方日期</th>
+                    <th>領藥號/退藥號</th>
+                    <th>病歷號</th>
+                    <th>藥品</th>
+                    <th>數量</th>
+                    <th>結存量</th>
+                    <th>藥師</th>
+                    <th>紀錄狀態</th>
+                    <th>覆核狀態</th>
+                </tr>
+            </thead>
         `;
+
+        container.innerHTML = activeSegments.map(seg => {
+            const list = [...buckets[seg]].sort((a, b) => toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at)));
+            const normalList = list.filter(x => x.record_status !== '已作廢');
+            const sumQty = normalList.reduce((acc, x) => acc + Number(x.quantity || 0), 0);
+            const hdrCls = seg === '開門班'
+                ? 'bg-success bg-opacity-10 text-success'
+                : (seg === '交接班'
+                    ? 'bg-primary bg-opacity-10 text-primary'
+                    : (seg === '關門班' ? 'bg-dark bg-opacity-10 text-dark' : 'bg-secondary bg-opacity-10 text-secondary'));
+
+            return `
+                <div class="card mb-3 border-danger">
+                    <div class="card-header ${hdrCls} d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                        <strong>${API.escapeHtml(seg)}</strong>
+                        <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${list.length} 筆）｜正常數量加總：${sumQty}</span>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
+                            ${tableHead}
+                            <tbody>${list.map(renderQueryRowHtml).join('')}</tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        }).join('');
     }
 
     window.fetchCtrlQueryOnlyFromDB = async function () {
@@ -169,14 +232,23 @@
         if (sEl && !sEl.value) sEl.value = today;
         if (eEl && !eEl.value) eEl.value = today;
 
+        const stationFilter = document.getElementById('ctrlQueryStationFilter')?.value || '全部';
+        const hoStation = stationFilter !== '全部'
+            ? stationFilter
+            : (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+
         try {
-            const rows = await API.get('getTransactions', {
-                startDate: sEl?.value || today,
-                endDate: eEl?.value || today,
-                category: '全部',
-                isCtrl: '1'
-            });
+            const [rows, hoList] = await Promise.all([
+                API.get('getTransactions', {
+                    startDate: sEl?.value || today,
+                    endDate: eEl?.value || today,
+                    category: '全部',
+                    isCtrl: '1'
+                }),
+                hoStation ? API.get('getHandovers', { station: hoStation }).catch(() => []) : Promise.resolve([])
+            ]);
             ctrlQueryRowsCache = Array.isArray(rows) ? rows : [];
+            stationHandoversCache = Array.isArray(hoList) ? hoList : [];
             renderQueryView();
         } catch (err) {
             console.warn('查詢管制藥紀錄失敗:', err);
@@ -189,11 +261,12 @@
             Swal.fire('無資料', '目前沒有可匯出的紀錄', 'info');
             return;
         }
-        const headers = ['時間（台灣）', '單位', '撥出', '撥入', '作業類別', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態'];
+        const headers = ['班別分段', '時間（台灣）', '單位', '撥出', '撥入', '作業類別', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態'];
         const lines = [headers.join(',')].concat(rows.map(r => {
             const voided = r.record_status === '已作廢';
             const balCsv = voided ? '-' : (r.balance_after ?? '-');
             return [
+                resolveShiftSegmentForRow(r, stationHandoversCache),
                 toTaipeiTimeStr(r.created_at),
                 r.station || '',
                 r.out_dept || '',
