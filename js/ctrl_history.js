@@ -114,6 +114,12 @@
             : '';
 
         const tpTime = toTaipeiStr(r.created_at);
+        const balText = voided
+            ? '-'
+            : (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== ''
+                ? String(r.balance_after)
+                : '-');
+
         const actionBtn = voided
             ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
             : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1" onclick="markCtrlSingleAbnormal(${r.id})">異常</button>`;
@@ -135,6 +141,7 @@
                     <div class="small">${API.escapeHtml(r.drug_name || '')}</div>
                 </td>
                 <td class="fw-bold ${Number(r.quantity) < 0 ? 'text-danger' : 'text-success'}">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
                 <td class="small">${API.escapeHtml(r.patient_no || '-')}</td>
                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
                 <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
@@ -198,6 +205,7 @@
                     <th>處方日期</th>
                     <th>藥品</th>
                     <th>數量</th>
+                    <th>結存量</th>
                     <th>病歷號</th>
                     <th>藥師</th>
                     <th>紀錄狀態</th>
@@ -509,11 +517,15 @@
             Swal.fire('無資料可匯出', '目前篩選條件下沒有紀錄', 'info');
             return;
         }
-        const headers = ['時間（台灣）', '分類', '項目', '處方日期', '藥品代碼', '藥品名稱', '數量', '病歷號', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
-        const csvLines = [headers.join(',')].concat(rows.map(r => [
-            toTaipeiStr(r.created_at), classifyCtrlCategory(r), r.action_type, r.prescribe_date, r.inv_code, r.drug_name,
-            r.quantity, r.patient_no, r.operator_name, r.record_status, getReviewStatusText(r), isVoidRow(r) ? '' : r.sap_reason
-        ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')));
+        const headers = ['時間（台灣）', '分類', '項目', '處方日期', '藥品代碼', '藥品名稱', '數量', '結存量', '病歷號', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
+        const csvLines = [headers.join(',')].concat(rows.map(r => {
+            const voided = isVoidRow(r);
+            const balCsv = voided ? '-' : (r.balance_after ?? '-');
+            return [
+                toTaipeiStr(r.created_at), classifyCtrlCategory(r), r.action_type, r.prescribe_date, r.inv_code, r.drug_name,
+                r.quantity, balCsv, r.patient_no, r.operator_name, r.record_status, getReviewStatusText(r), voided ? '' : r.sap_reason
+            ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+        }));
 
         const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
         const a = document.createElement('a');
