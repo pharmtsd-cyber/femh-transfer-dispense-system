@@ -7,7 +7,7 @@
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '門診藥局').trim();
     }
 
-    window.openCtrlRealtimeBalanceModal = async function (mode = 'dispense') {
+    window.openCtrlRealtimeBalanceModal = async function () {
         const station = getCurrentStation();
         Swal.fire({
             title: '載入即時結存中...',
@@ -21,16 +21,13 @@
             const prevMap = data?.prev_balances || {};
             const statMap = data?.period_stats || {};
             const drugs = window.ctrlDrugDB || [];
-
             const isStore = station === '藥品管理組';
 
             const rowsHtml = drugs.map(d => {
                 const key = (d.inv_code || '').toUpperCase();
                 const prevQty = Number(prevMap[key] ?? 0);
                 const st = statMap[key] || { transfer_qty: 0, dispense_qty: 0, return_qty: 0 };
-                const transferVal = isStore
-                    ? Number(st.transfer_qty || 0)
-                    : Number(st.transfer_qty || 0);
+                const transferVal = Number(st.transfer_qty || 0);
                 const dispenseVal = Number(st.dispense_qty || 0);
                 const returnVal = Number(st.return_qty || 0);
                 const nowBal = Number(balMap[key] ?? 0);
