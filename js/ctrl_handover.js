@@ -1624,16 +1624,10 @@ async function handleConfirmHandoverClick() {
         }
     }
 
-    if (!activeRec || !activeRec.id) {
-        await Swal.fire('無法封存', '找不到目前檢視的待核對交接單，請先於交接班清單新增交接單或點選「詳細」', 'warning');
-        return;
-    }
-    if (String(activeRec.check_status || '').trim() !== '待核對') {
-        await Swal.fire('無法封存', `目前交接單狀態為「${activeRec.check_status}」，僅待核對單據可執行接班確認`, 'warning');
-        return;
-    }
-
-    const shiftType = document.getElementById('handoverShiftSelect')?.value || activeRec.shift_type || '開門班';
+    const station = getCurrentStationName();
+    const shiftType = normalizeShiftLabel(
+        document.getElementById('handoverShiftSelect')?.value || activeRec?.shift_type || '開門班'
+    );
     const remark = (document.getElementById('handoverRemark')?.value || '').trim();
 
     if (typeof ensureRemarkWhenBalanceDiffers === 'function' && !ensureRemarkWhenBalanceDiffers(remark)) {
@@ -1643,7 +1637,8 @@ async function handleConfirmHandoverClick() {
     const handoverEmpId = String(
         verifiedHandoverUser?.empId ||
         window.selectedHandoverOperator?.empId ||
-        activeRec.handover_emp_id ||
+        activeRec?.handover_emp_id ||
+        window.currentUser?.empId ||
         ''
     ).trim();
 
@@ -1681,6 +1676,11 @@ async function handleConfirmHandoverClick() {
         return;
     }
 
+    if (activeRec && String(activeRec.check_status || '').trim() !== '待核對') {
+        await Swal.fire('無法封存', `目前交接單狀態為「${activeRec.check_status}」，僅待核對單據可執行接班確認`, 'warning');
+        return;
+    }
+
     const receiverPassword = await promptReceiverPasswordForConfirm(receiverEmpId, receiverName);
     if (!receiverPassword) return;
 
@@ -1692,12 +1692,36 @@ async function handleConfirmHandoverClick() {
     });
 
     try {
+        if (!currentPeriodStartStr || !currentLockedEndStr) {
+            await recalculateHandoverInventory(false);
+        }
         const snapshot = typeof buildSnapshotPayload === 'function' ? buildSnapshotPayload() : [];
-        const periodStart = currentPeriodStartStr || activeRec.period_start || '';
-        const lockedEnd = currentLockedEndStr || activeRec.locked_end || nowTaipeiStr();
+        const periodStart = currentPeriodStartStr || activeRec?.period_start || `${nowTaipeiStr().substring(0, 10)} 00:00:00`;
+        const lockedEnd = currentLockedEndStr || activeRec?.locked_end || nowTaipeiStr();
+
+        let targetId = activeRec?.id ? String(activeRec.id).trim() : '';
+        if (!targetId) {
+            const createRes = await API.post('createHandover', {
+                station,
+                shift_type: shiftType,
+                handover_emp_id: handoverEmpId,
+                receiver_emp_id: '',
+                receiver_password: '',
+                remark: '',
+                period_start: periodStart,
+                locked_end: lockedEnd,
+                skip_password_check: true,
+                snapshot
+            });
+            targetId = String(createRes?.id || '').trim();
+            if (!targetId) {
+                throw new Error('建立待核對交接單失敗，未取得單號');
+            }
+            activeViewingHandoverId = targetId;
+        }
 
         await API.post('confirmHandover', {
-            id: activeRec.id,
+            id: targetId,
             shift_type: shiftType,
             handover_emp_id: handoverEmpId,
             receiver_emp_id: receiverEmpId,
@@ -1708,7 +1732,7 @@ async function handleConfirmHandoverClick() {
             snapshot
         });
 
-        activeViewingHandoverId = activeRec.id;
+        activeViewingHandoverId = targetId;
         await window.fetchHandoverHistoryFromDB?.();
         renderPendingHandoverBox?.();
         syncHandoverCardLockState?.();
