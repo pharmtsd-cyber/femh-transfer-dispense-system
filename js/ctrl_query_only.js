@@ -157,7 +157,7 @@
             }
 
             if (kw) {
-                const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.patient_no || ''} ${r.operator_name || ''} ${r.station || ''} ${r.out_dept || ''} ${r.in_dept || ''}`.toUpperCase();
+                const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.patient_no || ''} ${r.operator_name || ''} ${r.station || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.action_type || ''}`.toUpperCase();
                 if (!hay.includes(kw)) return false;
             }
 
@@ -168,6 +168,11 @@
     function renderQueryRowHtml(r) {
         const voided = r.record_status === '已作廢';
         const cat = classifyCategory(r);
+        const workItemText = String(r.action_type || '').trim();
+        const workItemHtml = workItemText
+            ? `<div class="small text-dark mt-1">${API.escapeHtml(workItemText)}</div>`
+            : '';
+
         const stationInfo = cat === '調撥管制藥'
             ? `${API.escapeHtml(r.out_dept || '-')} ➔ ${API.escapeHtml(r.in_dept || '-')}`
             : API.escapeHtml(r.station || '-');
@@ -189,7 +194,10 @@
             <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
                 <td class="small">${stationInfo}</td>
-                <td><span class="badge bg-danger">${API.escapeHtml(cat)}</span></td>
+                <td>
+                    <span class="badge bg-danger">${API.escapeHtml(cat)}</span>
+                    ${workItemHtml}
+                </td>
                 <td class="font-monospace small">${dateHtml}</td>
                 <td class="font-monospace small">${API.escapeHtml(formatOrderNo(r))}</td>
                 <td class="font-monospace small">${API.escapeHtml(formatPatientNo(r))}</td>
@@ -317,7 +325,7 @@
             Swal.fire('無資料', '目前沒有可匯出的紀錄', 'info');
             return;
         }
-        const headers = ['班別分段', '時間（台灣）', '單位', '撥出', '撥入', '作業類別', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態'];
+        const headers = ['班別分段', '時間（台灣）', '單位', '撥出', '撥入', '作業類別', '工作項目', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態'];
         const lines = [headers.join(',')].concat(rows.map(r => {
             const voided = r.record_status === '已作廢';
             const balCsv = voided ? '-' : (r.balance_after ?? '-');
@@ -328,6 +336,7 @@
                 r.out_dept || '',
                 r.in_dept || '',
                 classifyCategory(r),
+                r.action_type || '',
                 formatNonTodayPrescribeDate(r),
                 formatOrderNo(r),
                 formatPatientNo(r),
