@@ -4,8 +4,6 @@
     let selectedTransDayOffset = 0; // 0: 今日, 1: 昨日
     let selectedTransferDrug = null;
     let selectedTransferOperator = null;
-    let drugAutoIdx = -1;
-    let opAutoIdx = -1;
 
     function getTaipeiDateStr(offsetDays = 0) {
         const ms = Date.now() + 8 * 3600 * 1000 - offsetDays * 86400 * 1000;
@@ -29,6 +27,38 @@
 
     function getCurrentStation() {
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    }
+
+    function isTransferRelatedToLoginStation(r, station) {
+        if (!station) return true;
+        const st = String(r.station || '').trim();
+        const outD = String(r.out_dept || '').trim();
+        const inD = String(r.in_dept || '').trim();
+        return outD === station || inD === station || st === station;
+    }
+
+    function isEnteredSapRecord(r) {
+        const sapSt = String(r?.sap_status || '').trim();
+        return sapSt === '已輸入SAP' || sapSt === '已覆核';
+    }
+
+    function renderActionCellWithSapGuard(r, voidFnName) {
+        if (r.record_status === '已作廢') {
+            const voidDt = toTaipeiDateTimeStr(r.updated_at || '');
+            return `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(voidDt)}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`;
+        }
+
+        if (isEnteredSapRecord(r)) {
+            const sapSt = String(r.sap_status || '').trim();
+            const sapReason = String(r.sap_reason || '').trim();
+            return `
+                <div class="small text-muted fw-bold">已入SAP，不可作廢</div>
+                <div class="mt-1"><span class="badge bg-success">${API.escapeHtml(sapSt)}</span></div>
+                ${sapReason ? `<div class="small text-secondary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">備註：${API.escapeHtml(sapReason)}</div>` : ''}
+            `;
+        }
+
+        return `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="${voidFnName}(${r.id})">作廢</button>`;
     }
 
     function formatOrderNo(r) {
@@ -153,7 +183,7 @@
         await window.loadRecentTwoDaysTransfers();
     }
 
-    function renderTransferRowHtml(r, todayStr) {
+    function renderTransferRowHtml(r) {
         const isVoid = r.record_status === '已作廢';
         const taipeiDt = toTaipeiDateTimeStr(r.created_at);
         const timePart = taipeiDt.split(' ')[1] || taipeiDt;
@@ -166,10 +196,7 @@
         const orderNo = formatOrderNo(r);
         const patientNo = formatPatientNo(r);
         const nonTodayBadge = formatNonTodayPrescribeDateHtml(r);
-
-        const actionHtml = isVoid
-            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiDateTimeStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
-            : `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="voidRecentTransferRecord(${r.id})">作廢</button>`;
+        const actionHtml = renderActionCellWithSapGuard(r, 'voidRecentTransferRecord');
 
         return `
             <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
@@ -193,14 +220,6 @@
         `;
     }
 
-    function isTransferRelatedToLoginStation(r, station) {
-        if (!station) return true;
-        const st = String(r.station || '').trim();
-        const outD = String(r.out_dept || '').trim();
-        const inD = String(r.in_dept || '').trim();
-        return outD === station || inD === station || st === station;
-    }
-
     function renderRecentTwoDaysTable() {
         const tbody = document.getElementById('recentTwoDaysTransferBody');
         const badge = document.getElementById('transDayDateBadge');
@@ -222,7 +241,7 @@
             return hay.includes(kw);
         });
 
-        tbody.innerHTML = dayRows.map(r => renderTransferRowHtml(r, todayStr)).join('')
+        tbody.innerHTML = dayRows.map(r => renderTransferRowHtml(r)).join('')
             || `<tr><td colspan="10" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無與「${API.escapeHtml(station || '本單位')}」相關的調撥紀錄</td></tr>`;
     }
 
@@ -244,6 +263,12 @@
     };
 
     window.voidRecentTransferRecord = async function (id) {
+        const target = allTwoDaysTransfers.find(r => Number(r.id) === Number(id));
+        if (target && isEnteredSapRecord(target)) {
+            await Swal.fire('無法作廢', '此筆紀錄已入 SAP，不可作廢', 'warning');
+            return;
+        }
+
         const ask = await Swal.fire({
             title: '作廢調撥紀錄',
             input: 'text',
@@ -325,12 +350,10 @@
             const q = opInp.value.trim().toUpperCase();
             if (!opList) return;
             opList.innerHTML = '';
-            opAutoIdx = -1;
             if (!q) return;
-            const matches = (window.realUserDB || []).filter(u =>
+            (window.realUserDB || []).filter(u =>
                 (u.user_id || '').toUpperCase().includes(q) || (u.name || '').toUpperCase().includes(q)
-            ).slice(0, 12);
-            matches.forEach((u, i) => {
+            ).slice(0, 12).forEach(u => {
                 const div = document.createElement('div');
                 div.className = 'autocomplete-item p-2 border-bottom';
                 div.style.cursor = 'pointer';
@@ -344,7 +367,6 @@
                 });
                 opList.appendChild(div);
             });
-            opAutoIdx = matches.length ? 0 : -1;
         });
 
         const drugInp = document.getElementById('drugSearchInput');
@@ -353,14 +375,12 @@
             const q = drugInp.value.trim().toUpperCase();
             if (!drugList) return;
             drugList.innerHTML = '';
-            drugAutoIdx = -1;
             if (!q) return;
-            const matches = (window.realDrugDB || []).filter(d =>
+            (window.realDrugDB || []).filter(d =>
                 (d.price_code || '').toUpperCase().includes(q) ||
                 (d.inv_code || '').toUpperCase().includes(q) ||
                 (d.drug_name || '').toUpperCase().includes(q)
-            ).slice(0, 15);
-            matches.forEach((d, i) => {
+            ).slice(0, 15).forEach(d => {
                 const div = document.createElement('div');
                 div.className = 'autocomplete-item p-2 border-bottom';
                 div.style.cursor = 'pointer';
@@ -377,7 +397,6 @@
                 });
                 drugList.appendChild(div);
             });
-            drugAutoIdx = matches.length ? 0 : -1;
         });
 
         document.getElementById('manualQtyInput')?.addEventListener('keydown', async (e) => {
