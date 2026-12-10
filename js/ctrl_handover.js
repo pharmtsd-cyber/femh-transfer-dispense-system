@@ -389,7 +389,8 @@ function getCurrentStationName() {
 }
 
 function getPendingHandover() {
-    return getSortedValidHandovers().find(r => r.check_status === '待核對') || null;
+    const valid = getSortedValidHandovers();
+    return valid.find(r => String(r.check_status || '').trim() === '待核對') || null;
 }
 
 function getRecordEffectiveTime(rec) {
@@ -599,10 +600,14 @@ async function createHandoverAndOpenDetail() {
     const station = getCurrentStationName();
     const shiftType = normalizeShiftLabel(document.getElementById('handoverListShiftSelect')?.value || '開門班');
     const loginEmpId = (window.currentUser?.empId || '').trim();
+    const loginName = (window.currentUser?.name || '').trim();
 
     const latestValid = getLatestValidHandover();
-    if (latestValid && latestValid.check_status === '待核對') {
-        await Swal.fire('尚有待核對單', '目前已有「待核對」狀態的最新交接單，請先完成接班確認或作廢', 'warning');
+    if (latestValid && String(latestValid.check_status || '').trim() === '待核對') {
+        activeViewingHandoverId = latestValid.id;
+        renderPendingHandoverBox();
+        syncHandoverCardLockState();
+        window.switchTab?.('ctrl-handover');
         return;
     }
 
@@ -619,6 +624,7 @@ async function createHandoverAndOpenDetail() {
 
     const { handoverOp } = resolveDefaultOperatorsForShift(shiftType);
     const effectiveHandoverEmpId = (handoverOp?.empId || loginEmpId || '').trim();
+    const effectiveHandoverName = (handoverOp?.name || loginName || effectiveHandoverEmpId).trim();
 
     if (!effectiveHandoverEmpId) {
         await Swal.fire('缺少交班人員', '找不到預設交班人員編或目前登入人員編', 'warning');
@@ -634,7 +640,6 @@ async function createHandoverAndOpenDetail() {
     });
 
     try {
-        // 按下新增交接班當下的時間作為建立時間與預設統計起迄時間
         const createdAtNow = nowTaipeiStr();
         const todayPrefix = createdAtNow.substring(0, 10);
         const lastCompleted = getLastCompletedHandover();
@@ -664,16 +669,44 @@ async function createHandoverAndOpenDetail() {
             snapshot
         });
 
-        window.handoverList = await API.get("getHandovers", { station });
-        const createdId = res?.id || (getLatestValidHandover()?.id ?? null);
+        const createdId = res?.id || `HO_${Date.now()}`;
+        const fallbackPendingRecord = {
+            id: createdId,
+            station,
+            shift_type: shiftType,
+            handover_emp_id: effectiveHandoverEmpId,
+            handover_name: effectiveHandoverName,
+            receiver_emp_id: "",
+            receiver_name: "",
+            remark: "",
+            check_status: "待核對",
+            period_start: periodStart,
+            locked_end: lockedEnd,
+            created_at: createdAtNow,
+            snapshot
+        };
+
+        let fetchedList = [];
+        try {
+            fetchedList = await API.get("getHandovers", { station });
+        } catch (_) {}
+
+        const listArr = Array.isArray(fetchedList) ? fetchedList : [];
+        const hasCreatedInList = listArr.some(r => String(r.id) === String(createdId));
+        window.handoverList = hasCreatedInList ? listArr : [fallbackPendingRecord, ...listArr];
+
         activeViewingHandoverId = createdId;
+        verifiedHandoverUser = {
+            empId: effectiveHandoverEmpId,
+            name: effectiveHandoverName,
+            password: ''
+        };
 
         updateHandoverListDefaultShift();
         updateHandoverLockAndOptions();
         renderPendingHandoverBox();
         syncHandoverCardLockState();
         applyDefaultHandoverAndReceiverForShift(shiftType);
-        await recalculateHandoverInventory(false);
         renderHandoverHistory();
 
         const detailShiftSel = document.getElementById('handoverShiftSelect');
