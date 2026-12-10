@@ -29,6 +29,39 @@
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
     }
 
+    function isTransferRecord(r) {
+        return String(r.record_category || '').trim() === '調撥' || String(r.action_type || '').includes('調撥');
+    }
+
+    function isCtrlRecord(r) {
+        if (Number(r.is_ctrl) === 1) return true;
+        if (Number(r.is_ctrl) === 0) return false;
+        const inv = String(r.inv_code || '').trim().toUpperCase();
+        const pc = String(r.price_code || '').trim().toUpperCase();
+        return (window.allCtrlDrugsDB || []).some(d =>
+            (d.inv_code || '').toUpperCase() === inv ||
+            (pc && (d.price_code || '').toUpperCase() === pc)
+        );
+    }
+
+    function isRelatedCtrlTransfer(r, station) {
+        if (!isTransferRecord(r) || !isCtrlRecord(r)) return false;
+        if (!station) return true;
+        const st = String(r.station || '').trim();
+        const outD = String(r.out_dept || '').trim();
+        const inD = String(r.in_dept || '').trim();
+        return outD === station || inD === station || st === station;
+    }
+
+    function formatWorkItemCell(r) {
+        if (isTransferRecord(r)) {
+            const outD = r.out_dept || '-';
+            const inD = r.in_dept || '-';
+            return `<span class="badge bg-primary">調撥</span><div class="small text-muted mt-1">${API.escapeHtml(outD)} → ${API.escapeHtml(inD)}</div>`;
+        }
+        return API.escapeHtml(r.action_type || '調劑');
+    }
+
     function formatOrderNo(r) {
         const isReturn = String(r.action_type || '').includes('退藥') || Number(r.quantity) > 0;
         const val = isReturn
@@ -95,6 +128,8 @@
         const orderNo = formatOrderNo(r);
         const patientNo = formatPatientNo(r);
         const nonTodayBadge = formatNonTodayPrescribeDateHtml(r);
+        const qtyNum = Number(r.quantity ?? 0);
+        const qtyCls = qtyNum > 0 ? 'text-success' : 'text-danger';
 
         const actHtml = isVoid
             ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiTimeStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
@@ -103,7 +138,7 @@
         return `
             <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td class="font-monospace" title="${API.escapeHtml(tpDt)}">${API.escapeHtml(timePart)}</td>
-                <td>${API.escapeHtml(r.action_type || '調劑')}</td>
+                <td>${formatWorkItemCell(r)}</td>
                 <td class="text-start">
                     <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
                     <div>${API.escapeHtml(r.drug_name || '')}</div>
@@ -111,7 +146,7 @@
                 </td>
                 <td class="font-monospace small">${API.escapeHtml(orderNo)}</td>
                 <td class="font-monospace small">${API.escapeHtml(patientNo)}</td>
-                <td class="fw-bold text-danger">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                <td class="fw-bold ${qtyCls}">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                 <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
                 <td>${API.escapeHtml(r.operator_name || '-')}</td>
                 <td><span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
@@ -136,14 +171,14 @@
             const dStr = toTaipeiTimeStr(r.created_at).substring(0, 10);
             if (dStr !== targetDate) return false;
             if (!kw) return true;
-            const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.action_type || ''} ${r.operator_name || ''} ${r.record_status || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.patient_no || ''}`.toUpperCase();
+            const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.action_type || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.operator_name || ''} ${r.record_status || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.patient_no || ''}`.toUpperCase();
             return hay.includes(kw);
         });
 
         if (countBadge) countBadge.textContent = `${rows.length} 筆`;
 
         tbody.innerHTML = rows.map(r => renderCtrlDispenseRow(r, todayStr)).join('')
-            || `<tr><td colspan="10" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無管藥調劑紀錄</td></tr>`;
+            || `<tr><td colspan="10" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無管藥調劑或相關調撥紀錄</td></tr>`;
     }
 
     window.loadTodayCtrlList = async function () {
@@ -154,12 +189,16 @@
             const rows = await API.get('getTransactions', {
                 startDate,
                 endDate,
-                category: '調劑',
+                category: '全部',
                 isCtrl: '1'
             });
             ctrlRowsCache = (Array.isArray(rows) ? rows : []).filter(r => {
-                if (station && (r.station || '').trim() !== station) return false;
-                return !String(r.action_type || '').includes('退藥') && Number(r.quantity || 0) <= 0;
+                if (!isCtrlRecord(r)) return false;
+                const isDispense = (!station || (r.station || '').trim() === station)
+                    && !isTransferRecord(r)
+                    && !String(r.action_type || '').includes('退藥')
+                    && Number(r.quantity || 0) <= 0;
+                return isDispense || isRelatedCtrlTransfer(r, station);
             });
             renderCtrlDispenseTable();
         } catch (err) {
@@ -169,7 +208,7 @@
 
     window.voidCtrlDispenseRecord = async function (id) {
         const ask = await Swal.fire({
-            title: '作廢管藥調劑紀錄',
+            title: '作廢管藥紀錄',
             input: 'text',
             inputLabel: '作廢理由',
             inputValue: '輸入錯誤',
