@@ -193,11 +193,20 @@
         `;
     }
 
+    function isTransferRelatedToLoginStation(r, station) {
+        if (!station) return true;
+        const st = String(r.station || '').trim();
+        const outD = String(r.out_dept || '').trim();
+        const inD = String(r.in_dept || '').trim();
+        return outD === station || inD === station || st === station;
+    }
+
     function renderRecentTwoDaysTable() {
         const tbody = document.getElementById('recentTwoDaysTransferBody');
         const badge = document.getElementById('transDayDateBadge');
         if (!tbody) return;
 
+        const station = getCurrentStation();
         const todayStr = getTaipeiDateStr(0);
         const targetDate = getTaipeiDateStr(selectedTransDayOffset);
         if (badge) badge.textContent = targetDate;
@@ -205,6 +214,7 @@
         const kw = (document.getElementById('transFilterInput')?.value || '').trim().toUpperCase();
 
         const dayRows = (allTwoDaysTransfers || []).filter(r => {
+            if (!isTransferRelatedToLoginStation(r, station)) return false;
             const dStr = toTaipeiDateTimeStr(r.created_at).substring(0, 10);
             if (dStr !== targetDate) return false;
             if (!kw) return true;
@@ -213,7 +223,7 @@
         });
 
         tbody.innerHTML = dayRows.map(r => renderTransferRowHtml(r, todayStr)).join('')
-            || `<tr><td colspan="10" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無調撥紀錄</td></tr>`;
+            || `<tr><td colspan="10" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無與「${API.escapeHtml(station || '本單位')}」相關的調撥紀錄</td></tr>`;
     }
 
     window.loadRecentTwoDaysTransfers = async function () {
