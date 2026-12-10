@@ -53,6 +53,30 @@
         return outD === station || inD === station || st === station;
     }
 
+    function isEnteredSapRecord(r) {
+        const sapSt = String(r?.sap_status || '').trim();
+        return sapSt === '已輸入SAP' || sapSt === '已覆核';
+    }
+
+    function renderActionCellWithSapGuard(r, voidFnName) {
+        if (r.record_status === '已作廢') {
+            const voidDt = toTaipeiTimeStr(r.updated_at || '');
+            return `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(voidDt)}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`;
+        }
+
+        if (isEnteredSapRecord(r)) {
+            const sapSt = String(r.sap_status || '').trim();
+            const sapReason = String(r.sap_reason || '').trim();
+            return `
+                <div class="small text-muted fw-bold">已入SAP，不可作廢</div>
+                <div class="mt-1"><span class="badge bg-success">${API.escapeHtml(sapSt)}</span></div>
+                ${sapReason ? `<div class="small text-secondary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">備註：${API.escapeHtml(sapReason)}</div>` : ''}
+            `;
+        }
+
+        return `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="${voidFnName}(${r.id})">作廢</button>`;
+    }
+
     function formatWorkItemCell(r) {
         if (isTransferRecord(r)) {
             const outD = r.out_dept || '-';
@@ -115,7 +139,7 @@
         }
     }
 
-    function renderCtrlDispenseRow(r, todayStr) {
+    function renderCtrlDispenseRow(r) {
         const isVoid = r.record_status === '已作廢';
         const tpDt = toTaipeiTimeStr(r.created_at);
         const timePart = tpDt.split(' ')[1] || tpDt;
@@ -130,10 +154,7 @@
         const nonTodayBadge = formatNonTodayPrescribeDateHtml(r);
         const qtyNum = Number(r.quantity ?? 0);
         const qtyCls = qtyNum > 0 ? 'text-success' : 'text-danger';
-
-        const actHtml = isVoid
-            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiTimeStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
-            : `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="voidCtrlDispenseRecord(${r.id})">作廢</button>`;
+        const actHtml = renderActionCellWithSapGuard(r, 'voidCtrlDispenseRecord');
 
         return `
             <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
@@ -177,7 +198,7 @@
 
         if (countBadge) countBadge.textContent = `${rows.length} 筆`;
 
-        tbody.innerHTML = rows.map(r => renderCtrlDispenseRow(r, todayStr)).join('')
+        tbody.innerHTML = rows.map(r => renderCtrlDispenseRow(r)).join('')
             || `<tr><td colspan="10" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無管藥調劑或相關調撥紀錄</td></tr>`;
     }
 
@@ -207,6 +228,12 @@
     };
 
     window.voidCtrlDispenseRecord = async function (id) {
+        const target = ctrlRowsCache.find(r => Number(r.id) === Number(id));
+        if (target && isEnteredSapRecord(target)) {
+            await Swal.fire('無法作廢', '此筆紀錄已入 SAP，不可作廢', 'warning');
+            return;
+        }
+
         const ask = await Swal.fire({
             title: '作廢管藥紀錄',
             input: 'text',
