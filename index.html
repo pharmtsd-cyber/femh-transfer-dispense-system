@@ -973,6 +973,17 @@
                                     <input type="date" class="form-control form-control-sm" id="ctrlQueryEndDate">
                                 </div>
                                 <div class="col-md-2">
+                                    <label class="small fw-bold">單位</label>
+                                    <select class="form-select form-select-sm" id="ctrlQueryStationFilter">
+                                        <option value="全部">全部單位</option>
+                                        <option value="門診藥局">門診藥局</option>
+                                        <option value="住院藥局">住院藥局</option>
+                                        <option value="急診藥局">急診藥局</option>
+                                        <option value="調配藥局">調配藥局</option>
+                                        <option value="藥品管理組">藥品管理組</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
                                     <label class="small fw-bold">作業類別</label>
                                     <select class="form-select form-select-sm" id="ctrlQueryTypeFilter">
                                         <option value="全部">全部作業</option>
@@ -981,11 +992,11 @@
                                         <option value="調劑">僅調劑</option>
                                     </select>
                                 </div>
-                                <div class="col-md-3">
+                                <div class="col-md-2">
                                     <label class="small fw-bold">藥品關鍵字</label>
                                     <input type="text" class="form-control form-control-sm" id="ctrlQueryKeyword" placeholder="代碼或藥名...">
                                 </div>
-                                <div class="col-md-3">
+                                <div class="col-md-2">
                                     <label class="small fw-bold">覆核狀態</label>
                                     <select class="form-select form-select-sm" id="ctrlQueryReviewStatus">
                                         <option value="全部">全部狀態</option>
