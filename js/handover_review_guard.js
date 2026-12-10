@@ -51,6 +51,17 @@
         return st === currentStation;
     }
 
+    function setAlertBoxVisible(box, visible) {
+        if (!box) return;
+        if (visible) {
+            box.classList.remove('hidden');
+            box.style.display = 'flex';
+        } else {
+            box.classList.add('hidden');
+            box.style.display = 'none';
+        }
+    }
+
     async function countUnreviewedInPeriod() {
         const { start, end } = parsePeriodRangeFromText();
         const startDate = start.substring(0, 10);
@@ -77,7 +88,11 @@
             return true;
         });
 
-        const unreviewed = inRangeNormal.filter(r => (r.sap_status || '').trim() !== '已覆核');
+        const unreviewed = inRangeNormal.filter(r => {
+            const st = String(r.sap_status || '').trim();
+            return st !== '已覆核';
+        });
+
         return {
             unreviewedCount: unreviewed.length,
             startDate,
@@ -95,16 +110,21 @@
             const { unreviewedCount } = await countUnreviewedInPeriod();
             if (unreviewedCount > 0) {
                 textEl.textContent = `⚠️ 交接統計區間內尚有 ${unreviewedCount} 筆管制藥紀錄尚未「已覆核」，需全數已覆核才可執行「鎖定並接班確認封存」。`;
-                box.classList.remove('hidden');
+                setAlertBoxVisible(box, true);
                 if (confirmBtn) confirmBtn.disabled = true;
             } else {
-                box.classList.add('hidden');
+                setAlertBoxVisible(box, false);
                 if (confirmBtn) confirmBtn.disabled = false;
             }
-        } catch (_) {}
+        } catch (_) {
+            setAlertBoxVisible(box, false);
+        }
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+        const box = document.getElementById('handoverUnreviewedAlertBox');
+        setAlertBoxVisible(box, false);
+
         document.getElementById('goReviewUncheckedCtrlBtn')?.addEventListener('click', async () => {
             const { startDate, endDate } = await countUnreviewedInPeriod();
             window.jumpToCtrlHistoryUnreviewed?.({ startDate, endDate });
@@ -133,12 +153,12 @@
 
         document.querySelectorAll('#mainTabs .nav-link, #createHandoverFromListBtn').forEach(el => {
             el.addEventListener('click', () => {
-                setTimeout(refreshHandoverReviewBanner, 450);
+                setTimeout(refreshHandoverReviewBanner, 600);
             });
         });
 
         document.getElementById('updateToNowHandoverBtn')?.addEventListener('click', () => {
-            setTimeout(refreshHandoverReviewBanner, 500);
+            setTimeout(refreshHandoverReviewBanner, 700);
         });
     });
 
