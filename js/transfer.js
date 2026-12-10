@@ -413,18 +413,21 @@ function bindTransferModeAndKeyboardEvents() {
             if (e.key === 'ArrowDown') {
                 if (items.length) {
                     e.preventDefault();
+                    e.stopPropagation();
                     transferDrugActiveIdx = transferDrugActiveIdx < 0 ? 0 : (transferDrugActiveIdx + 1) % items.length;
                     highlightTransferDrugItems(listDiv);
                 }
             } else if (e.key === 'ArrowUp') {
                 if (items.length) {
                     e.preventDefault();
+                    e.stopPropagation();
                     transferDrugActiveIdx = transferDrugActiveIdx <= 0 ? items.length - 1 : transferDrugActiveIdx - 1;
                     highlightTransferDrugItems(listDiv);
                 }
             } else if (e.key === 'Enter') {
                 if (items.length) {
                     e.preventDefault();
+                    e.stopPropagation();
                     const targetIdx = transferDrugActiveIdx >= 0 ? transferDrugActiveIdx : 0;
                     items[targetIdx]?.click();
                 }
@@ -730,6 +733,7 @@ window.loadRecentTwoDaysTransfers = async function() {
     const todayStr = getTaipeiDateStr(0);
     const yesterdayStr = getTaipeiDateStr(-1);
     const targetDate = transferSelectedDay === 'yesterday' ? yesterdayStr : todayStr;
+    const loginStation = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
 
     try {
         const rows = await API.get("getTransactions", {
@@ -741,6 +745,12 @@ window.loadRecentTwoDaysTransfers = async function() {
 
         const dayRows = recentTwoDaysCache
             .filter(r => toTaipeiDateTimeStr(r.created_at).startsWith(targetDate))
+            .filter(r => {
+                if (!loginStation) return true;
+                const outD = String(r.out_dept || '').trim();
+                const inD = String(r.in_dept || '').trim();
+                return outD === loginStation || inD === loginStation;
+            })
             .filter(matchesTransferFilter);
 
         tbody.innerHTML = dayRows.map(r => {
