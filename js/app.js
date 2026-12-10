@@ -330,9 +330,10 @@ async function handleLogin() {
         localStorage.setItem('workStation', station);
 
         const isAdmin = user.is_admin === '是';
-        const isDrugMgmt = (user.department || '').includes('藥品管理組');
+        const isDrugMgmtStation = station === '藥品管理組';
+        const isDrugMgmt = isDrugMgmtStation || (user.department || '').includes('藥品管理組');
         const isSpecial = (user.mgmt_role === '單位主管' || isAdmin);
-        const canManageSap = isAdmin || isDrugMgmt;
+        const canManageSap = isAdmin || isDrugMgmtStation;
 
         window.currentUser = {
             empId: user.user_id,
@@ -349,6 +350,12 @@ async function handleLogin() {
         document.getElementById('userDeptDisplay').innerText = window.currentUser.dept;
         document.getElementById('userRoleBadge').innerText = isSpecial ? "管理員" : "藥師";
         document.getElementById('userStationBadge').innerText = `📍 ${station}`;
+
+        const hideForStoreOnly = isDrugMgmtStation && !isAdmin;
+        document.querySelector('#mainTabs .nav-link[data-tab="ctrl-handover"]')?.classList.toggle('hidden', hideForStoreOnly);
+        document.querySelector('#mainTabs .nav-link[data-tab="ctrl-drug"]')?.classList.toggle('hidden', hideForStoreOnly);
+        document.querySelector('#mainTabs .nav-link[data-tab="ctrl-return"]')?.classList.toggle('hidden', hideForStoreOnly);
+        document.querySelector('#mainTabs .nav-link[data-tab="ctrl-history"]')?.classList.toggle('hidden', hideForStoreOnly);
 
         const navKeyTab = document.getElementById('navKeyHandoverTab');
         if (navKeyTab) {
@@ -415,18 +422,20 @@ async function handleLogin() {
 
 window.switchTab = function(tabName) {
     const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    const isAdmin = Boolean(window.currentUser?.isAdmin);
+    const isDrugMgmtStation = station === '藥品管理組';
 
+    if (isDrugMgmtStation && !isAdmin && ['ctrl-handover', 'ctrl-drug', 'ctrl-return', 'ctrl-history'].includes(tabName)) {
+        tabName = 'transfer';
+    }
     if (tabName === 'ctrl-key-handover' && station !== '急診藥局') {
         tabName = 'transfer';
     }
     if ((tabName === 'sap-summary' || tabName === 'ctrl-store-transfer') && !window.currentUser?.canManageSap) {
         tabName = 'transfer';
     }
-    if ((tabName === 'ctrl-list-setup' || tabName === 'unit-setup' || tabName === 'work-item-setup') && !window.currentUser?.isAdmin) {
+    if ((tabName === 'ctrl-list-setup' || tabName === 'unit-setup' || tabName === 'work-item-setup') && !isAdmin) {
         tabName = 'transfer';
-    }
-    if (tabName === 'transfer' || tabName === 'ctrl-drug' || tabName === 'ctrl-return') {
-        window.applyCtrlCursorFlow?.(tabName);
     }
 
     document.querySelectorAll('#mainTabs .nav-link').forEach(t => t.classList.remove('active'));
