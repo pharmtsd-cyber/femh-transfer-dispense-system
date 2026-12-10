@@ -8,6 +8,10 @@
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
     }
 
+    function getCurrentStationName() {
+        return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    }
+
     function toTaipeiStr(raw) {
         if (!raw) return '';
         const s = String(raw).trim();
@@ -57,6 +61,19 @@
         return '調劑';
     }
 
+    function belongsToLoginStation(r, station) {
+        if (!station) return true;
+        const st = String(r.station || '').trim();
+        const outD = String(r.out_dept || '').trim();
+        const inD = String(r.in_dept || '').trim();
+        const cat = classifyCtrlCategory(r);
+
+        if (cat === '調撥管制藥') {
+            return outD === station || inD === station || st === station;
+        }
+        return st === station;
+    }
+
     function getReviewStatusText(r) {
         if (isVoidRow(r)) return '免覆核';
         return (r.sap_status || '').trim() || '待處理';
@@ -68,11 +85,14 @@
     }
 
     function filterRows(rows) {
+        const station = getCurrentStationName();
         const typeFilter = document.getElementById('ctrlHistTypeFilter')?.value || '全部';
         const kw = (document.getElementById('ctrlHistKeyword')?.value || '').trim().toUpperCase();
         const revFilter = document.getElementById('ctrlHistReviewStatus')?.value || '全部';
 
         return (rows || []).filter(r => {
+            if (!belongsToLoginStation(r, station)) return false;
+
             const catLabel = classifyCtrlCategory(r);
             if (typeFilter !== '全部' && catLabel !== typeFilter) return false;
 
@@ -217,7 +237,7 @@
 
         if (!rows.length) {
             if (groupBadge) groupBadge.textContent = '0 分段';
-            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-white">交接統計區間內查無符合條件的管制藥紀錄</div>';
+            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-white">本單位交接統計區間內查無符合條件的管制藥紀錄</div>';
             updateSelectedCountUI();
             return;
         }
@@ -484,14 +504,16 @@
     };
 
     window.fetchCtrlHistoryFromDB = async function () {
+        const station = getCurrentStationName();
         const { startStr, endStr, startDate, endDate } = getHandoverPeriodBounds();
         const badge = document.getElementById('ctrlHistPeriodBadge');
         if (badge) {
-            badge.textContent = `交接統計區間（台灣時間）：${startStr} ～ ${endStr}`;
+            badge.textContent = `單位：${station || '全部'}｜交接統計區間（台灣時間）：${startStr} ～ ${endStr}`;
         }
 
         const rows = await API.get('getTransactions', { startDate, endDate, isCtrl: '1' });
         ctrlHistRowsCache = (Array.isArray(rows) ? rows : []).filter(r => {
+            if (!belongsToLoginStation(r, station)) return false;
             const tp = toTaipeiStr(r.created_at);
             return tp && tp >= startStr && tp <= endStr;
         });
@@ -530,7 +552,7 @@
         const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `覆核管制藥_${getTodayDateStr()}.csv`;
+        a.download = `覆核管制藥_${getCurrentStationName() || '全部'}_${getTodayDateStr()}.csv`;
         a.click();
     }
 
