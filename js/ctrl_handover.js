@@ -1413,6 +1413,35 @@ function renderHandoverHistory() {
     }).join('');
 }
 
+function resolveOpeningBalanceAtMidnight(invUpper, targetDate, recSnapMap, allHandovers) {
+    const dayStartBoundary = `${targetDate} 00:00:00`;
+
+    // 尋找當日 00:00:00 以前最新一筆「已完成」交接單的結存
+    const priorCompleted = (allHandovers || [])
+        .filter(h => {
+            if (!h || String(h.check_status || '').trim() !== '已完成') return false;
+            const eff = toTaipeiTimeStr(h.locked_end || h.completed_at || h.created_at || '');
+            return eff && eff < dayStartBoundary;
+        })
+        .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
+
+    if (priorCompleted.length > 0 && Array.isArray(priorCompleted[0].snapshot)) {
+        const found = priorCompleted[0].snapshot.find(
+            s => String(s.inv_code || '').trim().toUpperCase() === invUpper
+        );
+        if (found) {
+            return Number(found.actual_qty ?? found.theoretical_qty ?? found.prev_balance ?? 0);
+        }
+    }
+
+    // 若無更早的已完成交接單，退回該筆紀錄快照中的前班結存（或 0）
+    const recSnap = recSnapMap.get(invUpper);
+    if (recSnap && recSnap.prev_balance !== undefined && recSnap.prev_balance !== null && recSnap.prev_balance !== '') {
+        return Number(recSnap.prev_balance);
+    }
+    return 0;
+}
+
 window.printCloseHandoverPdfReport = async function(handoverId) {
     const rec = (window.handoverList || []).find(r => String(r.id) === String(handoverId));
     if (!rec) {
@@ -1421,16 +1450,16 @@ window.printCloseHandoverPdfReport = async function(handoverId) {
     }
 
     const station = String(rec.station || getCurrentStationName() || '').trim();
-    const startStr = toTaipeiTimeStr(rec.period_start || rec.created_at);
-    const endStr = toTaipeiTimeStr(rec.locked_end || rec.created_at);
-    const startDate = startStr.substring(0, 10);
-    const endDate = endStr.substring(0, 10);
+    const refTimeStr = toTaipeiTimeStr(rec.locked_end || rec.period_start || rec.created_at) || nowTaipeiStr();
+    const targetDate = refTimeStr.substring(0, 10);
+    const dayStartStr = `${targetDate} 00:00:00`;
+    const dayEndStr = `${targetDate} 23:59:59`;
 
     let txRows = [];
     try {
         const res = await API.get('getTransactions', {
-            startDate,
-            endDate,
+            startDate: targetDate,
+            endDate: targetDate,
             category: '全部',
             isCtrl: '1'
         });
@@ -1438,7 +1467,7 @@ window.printCloseHandoverPdfReport = async function(handoverId) {
             .filter(t => {
                 if (t.record_status === '已作廢') return false;
                 const ts = toTaipeiTimeStr(t.created_at);
-                if (!ts || ts < startStr || ts > endStr) return false;
+                if (!ts || ts < dayStartStr || ts > dayEndStr) return false;
                 if (t.record_category === '調劑') return (t.station || '').trim() === station;
                 if (t.record_category === '調撥') {
                     return (t.out_dept || '').trim() === station || (t.in_dept || '').trim() === station;
@@ -1450,16 +1479,16 @@ window.printCloseHandoverPdfReport = async function(handoverId) {
         txRows = [];
     }
 
-    const snapMap = new Map();
+    const recSnapMap = new Map();
     if (Array.isArray(rec.snapshot)) {
         rec.snapshot.forEach(s => {
-            snapMap.set(String(s.inv_code || '').trim().toUpperCase(), s);
+            recSnapMap.set(String(s.inv_code || '').trim().toUpperCase(), s);
         });
     }
 
     const drugList = (window.ctrlDrugDB || []).length
         ? window.ctrlDrugDB
-        : Array.from(snapMap.values());
+        : Array.from(recSnapMap.values());
 
     const esc = (v) => String(v ?? '')
         .replace(/&/g, '&amp;')
@@ -1467,26 +1496,44 @@ window.printCloseHandoverPdfReport = async function(handoverId) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
 
-    const drugRowsHtml = drugList.map((d, idx) => {
+    const summaryRowsHtml = drugList.map((d, idx) => {
         const inv = String(d.inv_code || '').trim();
-        const s = snapMap.get(inv.toUpperCase()) || {};
-        const prevQty = Number(s.prev_balance ?? 0);
-        const netQty = Number(s.period_net_change ?? 0);
-        const theoQty = Number(s.theoretical_qty ?? (prevQty + netQty));
-        const actQty = Number(s.actual_qty ?? theoQty);
+        const invUpper = inv.toUpperCase();
+        const s = recSnapMap.get(invUpper) || {};
 
-        const drugTx = txRows.filter(t => String(t.inv_code || '').trim().toUpperCase() === inv.toUpperCase());
-        const txText = drugTx.length
-            ? drugTx.map(t => {
-                const tp = toTaipeiTimeStr(t.created_at);
-                const flow = t.record_category === '調撥'
-                    ? `${t.out_dept || '-'}→${t.in_dept || '-'}`
-                    : (t.action_type || '調劑/退藥');
-                const qNum = Number(t.quantity || 0);
-                const qSign = qNum > 0 ? `+${qNum}` : `${qNum}`;
-                return `${tp} [${flow}] ${qSign}`;
-            }).join('；')
-            : '無異動';
+        const prevQty = resolveOpeningBalanceAtMidnight(invUpper, targetDate, recSnapMap, window.handoverList || []);
+        const drugTx = txRows.filter(t => String(t.inv_code || '').trim().toUpperCase() === invUpper);
+
+        let transferOutQty = 0; // 本日出庫(調撥)
+        let transferInQty = 0;  // 本日入庫(調撥)
+        let dispenseOutQty = 0; // 本日出庫(調劑)
+        let returnInQty = 0;    // 本日入庫(退藥)
+
+        drugTx.forEach(t => {
+            const absQ = Math.abs(Number(t.quantity || 0));
+            const cat = String(t.record_category || '').trim();
+            if (cat === '調撥') {
+                const outD = String(t.out_dept || '').trim();
+                const inD = String(t.in_dept || '').trim();
+                if (outD === station && inD !== station) {
+                    transferOutQty += absQ;
+                } else if (inD === station && outD !== station) {
+                    transferInQty += absQ;
+                }
+            } else if (cat === '調劑') {
+                const rawQ = Number(t.quantity || 0);
+                const isReturn = String(t.action_type || '').includes('退藥') || rawQ > 0;
+                if (isReturn) {
+                    returnInQty += absQ;
+                } else {
+                    dispenseOutQty += absQ;
+                }
+            }
+        });
+
+        const closingQty = prevQty + transferInQty + returnInQty - transferOutQty - dispenseOutQty;
+        const hasActual = s.actual_qty !== undefined && s.actual_qty !== null && s.actual_qty !== '';
+        const actualQty = hasActual ? Number(s.actual_qty) : closingQty;
 
         return `
             <tr>
@@ -1495,28 +1542,88 @@ window.printCloseHandoverPdfReport = async function(handoverId) {
                 <td class="mono">${esc(d.price_code || s.price_code || '-')}</td>
                 <td class="left bold">${esc(d.drug_name || s.drug_name || '')}</td>
                 <td class="right">${prevQty}</td>
-                <td class="right">${netQty > 0 ? `+${netQty}` : netQty}</td>
-                <td class="right bold">${theoQty}</td>
-                <td class="right bold">${actQty}</td>
-                <td class="left small-tx">${esc(txText)}</td>
+                <td class="right ${transferOutQty > 0 ? 'out-val' : ''}">${transferOutQty}</td>
+                <td class="right ${transferInQty > 0 ? 'in-val' : ''}">${transferInQty}</td>
+                <td class="right ${dispenseOutQty > 0 ? 'out-val' : ''}">${dispenseOutQty}</td>
+                <td class="right ${returnInQty > 0 ? 'in-val' : ''}">${returnInQty}</td>
+                <td class="right bold">${closingQty}</td>
+                <td class="right bold">${actualQty}</td>
             </tr>
         `;
     }).join('');
+
+    const detailRowsHtml = txRows.length
+        ? txRows.map((t, idx) => {
+            const tpTime = toTaipeiTimeStr(t.created_at);
+            const cat = String(t.record_category || '').trim();
+            const rawQ = Number(t.quantity || 0);
+            const absQ = Math.abs(rawQ);
+            const isReturn = cat === '調劑' && (String(t.action_type || '').includes('退藥') || rawQ > 0);
+            const isTransferOut = cat === '調撥' && String(t.out_dept || '').trim() === station;
+            const isTransferIn = cat === '調撥' && String(t.in_dept || '').trim() === station;
+
+            let outDisp = '';
+            let inDisp = '';
+            if (cat === '調劑') {
+                if (isReturn) inDisp = absQ;
+                else outDisp = absQ;
+            } else if (cat === '調撥') {
+                if (isTransferOut) outDisp = absQ;
+                if (isTransferIn) inDisp = absQ;
+            }
+
+            const workLabel = cat === '調撥'
+                ? (t.action_type || '調撥')
+                : (t.action_type || (isReturn ? '退藥' : '調劑'));
+
+            const dispenseNo = isReturn ? '' : (t.prescribe_no || '');
+            const returnNo = isReturn ? (t.return_no || t.prescribe_no || '') : (t.return_no || '');
+            const balVal = (t.balance_after !== null && t.balance_after !== undefined && t.balance_after !== '')
+                ? String(t.balance_after)
+                : '-';
+            const revStatus = (t.sap_status || '').trim() || '待處理';
+            const noteVal = (t.sap_reason || t.remark || '').trim() || '-';
+
+            return `
+                <tr>
+                    <td>${idx + 1}</td>
+                    <td class="mono">${esc(tpTime)}</td>
+                    <td>${esc(workLabel)}</td>
+                    <td>${esc(t.operator_name || '-')}</td>
+                    <td class="mono">${esc(t.inv_code || '')}</td>
+                    <td class="left">${esc(t.drug_name || '')}</td>
+                    <td class="mono">${esc(dispenseNo || '-')}</td>
+                    <td class="mono">${esc(returnNo || '-')}</td>
+                    <td class="mono">${esc(t.patient_no || '-')}</td>
+                    <td>${esc(t.out_dept || '-')}</td>
+                    <td>${esc(t.in_dept || '-')}</td>
+                    <td class="right ${outDisp !== '' ? 'out-val' : ''}">${outDisp !== '' ? outDisp : '-'}</td>
+                    <td class="right ${inDisp !== '' ? 'in-val' : ''}">${inDisp !== '' ? inDisp : '-'}</td>
+                    <td class="right bold">${esc(balVal)}</td>
+                    <td>${esc(revStatus)}</td>
+                    <td class="left small-tx">${esc(noteVal)}</td>
+                </tr>
+            `;
+        }).join('')
+        : '<tr><td colspan="16" style="text-align:center;padding:12px;color:#555;">當日無正常調劑／退藥／調撥異動明細</td></tr>';
 
     const htmlDoc = `<!DOCTYPE html>
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
-<title>關門班管制藥結存報表 - ${esc(station)}</title>
+<title>${esc(station)} 管制藥品結存報表 - ${esc(targetDate)}</title>
 <style>
-  @page { size: A4 landscape; margin: 10mm; }
+  @page { size: A4 landscape; margin: 9mm; }
   * { box-sizing: border-box; }
-  body { font-family: "Microsoft JhengHei", "PingFang TC", sans-serif; color: #111; margin: 0; padding: 0; font-size: 10pt; }
-  .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #222; padding-bottom: 6px; margin-bottom: 10px; }
-  .title { font-size: 15pt; font-weight: 700; margin: 0; }
-  .meta { font-size: 9pt; color: #333; line-height: 1.5; }
+  body { font-family: "Microsoft JhengHei", "PingFang TC", sans-serif; color: #111; margin: 0; padding: 0; font-size: 9.5pt; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #222; padding-bottom: 6px; margin-bottom: 10px; gap: 12px; }
+  .title { font-size: 14.5pt; font-weight: 700; margin: 0 0 4px 0; }
+  .meta { font-size: 8.8pt; color: #222; line-height: 1.5; }
+  .sign-box { border: 1.5px solid #222; padding: 4px 12px; min-width: 128px; height: 54px; display: flex; flex-direction: column; justify-content: space-between; font-size: 8.5pt; }
+  .sign-title { font-weight: 700; text-align: center; border-bottom: 1px dashed #888; padding-bottom: 2px; }
+  .section-title { font-size: 10.5pt; font-weight: 700; margin: 8px 0 5px 0; padding-left: 6px; border-left: 4px solid #333; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; word-break: break-word; }
-  th, td { border: 1px solid #444; padding: 4px 5px; font-size: 8.5pt; line-height: 1.3; vertical-align: top; }
+  th, td { border: 1px solid #444; padding: 3px 4px; font-size: 8pt; line-height: 1.25; vertical-align: middle; }
   th { background: #f2f2f2; font-weight: 700; text-align: center; }
   thead { display: table-header-group; }
   tr { page-break-inside: avoid; break-inside: avoid; }
@@ -1524,7 +1631,10 @@ window.printCloseHandoverPdfReport = async function(handoverId) {
   .left { text-align: left; }
   .right { text-align: right; }
   .bold { font-weight: 700; }
-  .small-tx { font-size: 7.8pt; color: #222; }
+  .out-val { color: #b91c1c; font-weight: 700; }
+  .in-val { color: #15803d; font-weight: 700; }
+  .small-tx { font-size: 7.5pt; color: #222; }
+  .page-break { page-break-before: always; break-before: page; margin-top: 12px; }
   @media print {
     .no-print { display: none !important; }
   }
@@ -1534,39 +1644,87 @@ window.printCloseHandoverPdfReport = async function(handoverId) {
   <div class="no-print" style="margin-bottom:8px;text-align:right;">
     <button onclick="window.print()" style="padding:6px 14px;font-size:10pt;cursor:pointer;">列印 / 另存 PDF</button>
   </div>
+
+  <!-- 第一頁／頁籤：結存總表 -->
   <div class="header">
     <div>
-      <h1 class="title">亞東紀念醫院 藥學部｜關門班管制藥品結存報表</h1>
+      <h1 class="title">亞東紀念醫院 藥學部｜${esc(station)} 管制藥品結存報表</h1>
       <div class="meta">
-        單號：<span class="mono">${esc(rec.id)}</span> ｜ 
-        登入單位：<strong>${esc(station)}</strong> ｜ 
-        班別：<strong>關門班</strong> ｜ 
-        狀態：${esc(rec.check_status || '')}
+        <div>統計區間：<strong>${esc(dayStartStr)}</strong> ～ <strong>${esc(dayEndStr)}</strong></div>
+        <div>交班藥師：<strong>${esc(rec.handover_name || '-')}</strong> ｜ 接班藥師：<strong>${esc(rec.receiver_name || '-')}</strong></div>
       </div>
     </div>
-    <div class="meta" style="text-align:right;">
-      <div>統計區間（時間由小至大）：<strong>${esc(startStr)}</strong> ～ <strong>${esc(endStr)}</strong></div>
-      <div>交班藥師：${esc(rec.handover_name || '-')} ｜ 接班藥師：${esc(rec.receiver_name || '-')}</div>
+    <div class="sign-box">
+      <div class="sign-title">接班藥師蓋章</div>
+      <div></div>
     </div>
   </div>
+
+  <div class="section-title">一、管制藥品結存彙總（前班結存基準：${esc(dayStartStr)}）</div>
   <table>
     <thead>
       <tr>
         <th style="width:4%;">序</th>
         <th style="width:9%;">藥品代碼</th>
         <th style="width:9%;">批價代碼</th>
-        <th style="width:20%;">管制藥品名稱</th>
+        <th style="width:24%;">管制藥品名稱</th>
         <th style="width:7%;">前班結存</th>
-        <th style="width:7%;">當班異動</th>
-        <th style="width:7%;">當班結存</th>
+        <th style="width:8%;">本日出庫<br>(調撥)</th>
+        <th style="width:8%;">本日入庫<br>(調撥)</th>
+        <th style="width:8%;">本日出庫<br>(調劑)</th>
+        <th style="width:8%;">本日入庫<br>(退藥)</th>
+        <th style="width:8%;">當班結存</th>
         <th style="width:7%;">實體點交</th>
-        <th style="width:32%;">區間異動明細（時間由小至大）</th>
       </tr>
     </thead>
     <tbody>
-      ${drugRowsHtml || '<tr><td colspan="9" style="text-align:center;">無管制藥品資料</td></tr>'}
+      ${summaryRowsHtml || '<tr><td colspan="11" style="text-align:center;">無管制藥品資料</td></tr>'}
     </tbody>
   </table>
+
+  <!-- 第二頁／頁籤：調劑明細 -->
+  <div class="page-break">
+    <div class="header">
+      <div>
+        <h1 class="title">亞東紀念醫院 藥學部｜${esc(station)} 管制藥品調劑／異動明細</h1>
+        <div class="meta">
+          <div>統計區間：<strong>${esc(dayStartStr)}</strong> ～ <strong>${esc(dayEndStr)}</strong>（不含已作廢紀錄，依時間由小至大）</div>
+          <div>交班藥師：<strong>${esc(rec.handover_name || '-')}</strong> ｜ 接班藥師：<strong>${esc(rec.receiver_name || '-')}</strong></div>
+        </div>
+      </div>
+      <div class="sign-box">
+        <div class="sign-title">接班藥師蓋章</div>
+        <div></div>
+      </div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width:3.5%;">序</th>
+          <th style="width:10.5%;">時間</th>
+          <th style="width:7.5%;">工作項目</th>
+          <th style="width:6.5%;">藥師姓名</th>
+          <th style="width:7.5%;">藥品代碼</th>
+          <th style="width:17.5%;">藥品名稱</th>
+          <th style="width:6.5%;">領藥號</th>
+          <th style="width:6.5%;">退藥號</th>
+          <th style="width:6.5%;">病歷號</th>
+          <th style="width:6.5%;">撥出單位</th>
+          <th style="width:6.5%;">撥入單位</th>
+          <th style="width:4.5%;">支出<br>數量</th>
+          <th style="width:4.5%;">收入<br>數量</th>
+          <th style="width:5%;">結存量</th>
+          <th style="width:5.5%;">覆核<br>狀態</th>
+          <th style="width:7.5%;">備註</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${detailRowsHtml}
+      </tbody>
+    </table>
+  </div>
+
   <script>
     window.addEventListener('load', () => {
       setTimeout(() => { window.print(); }, 200);
