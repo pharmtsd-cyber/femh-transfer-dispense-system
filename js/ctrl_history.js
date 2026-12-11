@@ -4,6 +4,13 @@
     let ctrlHistRowsCache = [];
     let selectedCtrlHistIds = new Set();
     let overridePeriodBounds = null;
+    let isBatchReviewBusy = false;
+
+    function escapeJsSingleQuote(val) {
+        return String(val ?? '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'");
+    }
 
     function getTodayDateStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
@@ -191,15 +198,16 @@
         const orderNo = getOrderNoText(r);
         const patientNo = getPatientNoText(r);
         const nonTodayDate = getNonTodayPrescribeDateText(r);
+        const safeIdJs = escapeJsSingleQuote(r.id);
 
         const actionBtn = voided
-            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
-            : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1" onclick="markCtrlSingleAbnormal(${r.id})">異常</button>`;
+            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${escapeJsSingleQuote(r.void_name || '')}','${escapeJsSingleQuote(r.void_emp_id || '')}','${escapeJsSingleQuote(toTaipeiStr(r.updated_at || ''))}','${escapeJsSingleQuote(r.void_reason || '')}')">詳細</button>`
+            : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1" onclick="markCtrlSingleAbnormal('${safeIdJs}')">異常</button>`;
 
         return `
             <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td>
-                    ${!voided ? `<input type="checkbox" class="form-check-input ctrl-hist-chk" data-id="${r.id}" data-group="${API.escapeHtml(groupAttr)}" ${selectedCtrlHistIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}
+                    ${!voided ? `<input type="checkbox" class="form-check-input ctrl-hist-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(groupAttr)}" ${selectedCtrlHistIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}
                 </td>
                 <td class="font-monospace small">${API.escapeHtml(tpTime)}</td>
                 <td>
@@ -332,8 +340,8 @@
                                 <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${list.length} 筆）｜待覆核：${unreviewedCount} 筆｜正常數量加總：${sumQty}</span>
                             </div>
                             <div class="d-flex gap-1">
-                                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${grpToken}">全選此作業</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 ctrl-group-deselect-all" data-group="${grpToken}">全取</button>
+                                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此作業</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 ctrl-group-deselect-all" data-group="${API.escapeHtml(grpToken)}">全取</button>
                             </div>
                         </div>
                         <div class="table-responsive">
@@ -352,6 +360,7 @@
     }
 
     async function updateReviewStatus(ids, reviewStatus, reviewReason) {
+        if (isBatchReviewBusy) return;
         const validIds = (ids || []).filter(id => {
             const row = ctrlHistRowsCache.find(r => Number(r.id) === Number(id));
             return row && !isVoidRow(row);
@@ -361,20 +370,26 @@
             await Swal.fire('請先勾選紀錄', '已作廢紀錄免覆核，請勾選正常紀錄', 'warning');
             return;
         }
-        await API.post('updateCtrlReviewStatus', {
-            ids: validIds,
-            review_status: reviewStatus,
-            review_reason: reviewReason || '',
-            operator_id: window.currentUser?.empId || '',
-            operator_name: window.currentUser?.name || ''
-        });
-        selectedCtrlHistIds.clear();
-        await window.fetchCtrlHistoryFromDB();
-        await window.refreshHandoverReviewBanner?.();
+
+        isBatchReviewBusy = true;
+        try {
+            await API.post('updateCtrlReviewStatus', {
+                ids: validIds,
+                review_status: reviewStatus,
+                review_reason: reviewReason || '',
+                operator_id: window.currentUser?.empId || '',
+                operator_name: window.currentUser?.name || ''
+            });
+            selectedCtrlHistIds.clear();
+            await window.fetchCtrlHistoryFromDB();
+            await window.refreshHandoverReviewBanner?.();
+        } finally {
+            isBatchReviewBusy = false;
+        }
     }
 
     window.markCtrlSingleAbnormal = async function (txId) {
-        const row = ctrlHistRowsCache.find(r => Number(r.id) === Number(txId));
+        const row = ctrlHistRowsCache.find(r => String(r.id) === String(txId));
         if (!row || isVoidRow(row)) return;
 
         const defaultOp = window.currentUser?.empId
@@ -576,6 +591,12 @@
         renderCtrlHistoryView();
     };
 
+    window.initCtrlHistorySection = async function () {
+        overridePeriodBounds = null;
+        selectedCtrlHistIds.clear();
+        await window.fetchCtrlHistoryFromDB();
+    };
+
     window.jumpToCtrlHistoryUnreviewed = async function (opts = {}) {
         overridePeriodBounds = extractBoundsFromHandoverDom(opts);
 
@@ -641,8 +662,8 @@
         });
         document.getElementById('ctrlHistDownloadCsvBtn')?.addEventListener('click', exportCtrlHistoryCsv);
 
-        ['ctrlHistTypeFilter', 'ctrlHistKeyword', 'ctrlHistReviewStatus'].forEach(id => {
-            document.getElementById(id)?.addEventListener('input', renderCtrlHistoryView);
+        document.getElementById('ctrlHistKeyword')?.addEventListener('input', renderCtrlHistoryView);
+        ['ctrlHistTypeFilter', 'ctrlHistReviewStatus'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', renderCtrlHistoryView);
         });
 
