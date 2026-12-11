@@ -25,6 +25,59 @@
         return s.replace('T', ' ').substring(0, 19);
     }
 
+    function sanitizeBarcodeText(raw) {
+        let s = String(raw || '');
+        const fullToHalfMap = {
+            '；': ';', '：': ':', '－': '-', '＿': '_', '＊': '*', '＋': '+',
+            '／': '/', '．': '.', '，': ',', '（': '(', '）': ')', ' ': ' '
+        };
+        s = s.replace(/[；：－＿＊＋／．，（） ]/g, ch => fullToHalfMap[ch] || ch);
+        s = s.replace(/[Ａ-Ｚａ-ｚ０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+        // 移除注音符號與聲調，避免中文輸入法殘留注音字元
+        s = s.replace(/[\u3105-\u312F\u02CA\u02C7\u02CB\u02D9]/g, '');
+        return s.trim();
+    }
+
+    function parseBarcodeSegments(rawBarcode) {
+        const clean = sanitizeBarcodeText(rawBarcode);
+        const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
+        return {
+            clean,
+            parts,
+            patientNo: parts[0] || '',
+            codeCandidate: parts[1] || clean,
+            orderNo: parts[2] || '',
+            qtyCandidate: parts[3] || ''
+        };
+    }
+
+    function findDrugFromAllMaster(rawBarcode) {
+        const { clean, parts, codeCandidate } = parseBarcodeSegments(rawBarcode);
+        const candidates = Array.from(new Set([
+            codeCandidate,
+            clean,
+            ...parts
+        ].map(x => String(x || '').trim().toUpperCase()).filter(Boolean)));
+
+        const masterList = window.realDrugDB || [];
+
+        for (const cand of candidates) {
+            const exact = masterList.find(d =>
+                String(d.inv_code || '').trim().toUpperCase() === cand ||
+                String(d.price_code || '').trim().toUpperCase() === cand
+            );
+            if (exact) return exact;
+
+            const convertedInv = ('P' + cand.replace(/\*/g, '8').replace(/\+/g, '9')).toUpperCase();
+            const byConverted = masterList.find(d =>
+                String(d.inv_code || '').trim().toUpperCase() === convertedInv
+            );
+            if (byConverted) return byConverted;
+        }
+
+        return null;
+    }
+
     function getCurrentStation() {
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
     }
@@ -140,7 +193,7 @@
         );
     }
 
-    async function submitTransferRecord({ drug, qty, inputMode, rawBarcode = '' }) {
+    async function submitTransferRecord({ drug, qty, inputMode, rawBarcode = '', patientNo = '', prescribeNo = '' }) {
         const station = getCurrentStation();
         const outDept = (document.getElementById('outDept')?.value || '').trim();
         const inDept = (document.getElementById('inDept')?.value || '').trim();
@@ -173,6 +226,8 @@
             inv_code: drug.inv_code,
             drug_name: drug.drug_name || '',
             quantity: numQty,
+            patient_no: patientNo || '',
+            prescribe_no: prescribeNo || '',
             input_mode: inputMode,
             raw_barcode: rawBarcode,
             operator_id: selectedTransferOperator.empId,
@@ -416,22 +471,39 @@
             }
         });
 
-        document.getElementById('barcodeInput')?.addEventListener('keydown', async (e) => {
+        const barInp = document.getElementById('barcodeInput');
+        barInp?.addEventListener('input', () => {
+            const cleaned = sanitizeBarcodeText(barInp.value);
+            if (barInp.value !== cleaned) {
+                barInp.value = cleaned;
+            }
+        });
+
+        barInp?.addEventListener('keydown', async (e) => {
             if (e.key !== 'Enter') return;
             e.preventDefault();
-            const raw = e.target.value.trim();
+            const raw = sanitizeBarcodeText(e.target.value);
             if (!raw) return;
-            const codeUpper = raw.toUpperCase();
-            const found = (window.realDrugDB || []).find(d =>
-                (d.inv_code || '').toUpperCase() === codeUpper ||
-                (d.price_code || '').toUpperCase() === codeUpper
-            );
+
+            const found = findDrugFromAllMaster(raw);
             if (!found) {
                 await Swal.fire('查無藥品', `找不到條碼或代碼「${API.escapeHtml(raw)}」`, 'warning');
                 return;
             }
+
+            const parsed = parseBarcodeSegments(raw);
+            const parsedQty = parseInt(parsed.qtyCandidate, 10);
+            const qty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
+
             try {
-                await submitTransferRecord({ drug: found, qty: 1, inputMode: '條碼', rawBarcode: raw });
+                await submitTransferRecord({
+                    drug: found,
+                    qty,
+                    inputMode: '條碼',
+                    rawBarcode: raw,
+                    patientNo: parsed.patientNo,
+                    prescribeNo: parsed.orderNo
+                });
                 e.target.value = '';
             } catch (err) {
                 await Swal.fire('調撥失敗', err.message || '寫入失敗', 'error');
