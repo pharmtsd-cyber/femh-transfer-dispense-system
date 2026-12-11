@@ -897,7 +897,15 @@
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                             <div>
                                 <h5 class="text-danger fw-bold mb-1">📊 覆核管制藥</h5>
-                                <div class="small text-muted" id="ctrlHistPeriodBadge">交接統計區間：載入中...</div>
+                                <div class="d-flex flex-wrap align-items-center gap-2 mt-1 small">
+                                    <span class="text-muted fw-bold" id="ctrlHistStationText">單位：-</span>
+                                    <span class="text-muted">|</span>
+                                    <label for="ctrlHistStartDateTime" class="fw-bold text-dark mb-0">統計起：</label>
+                                    <input type="datetime-local" step="1" class="form-control form-control-sm font-monospace" id="ctrlHistStartDateTime" style="width: 215px;">
+                                    <label for="ctrlHistEndDateTime" class="fw-bold text-dark mb-0">統計迄：</label>
+                                    <input type="datetime-local" step="1" class="form-control form-control-sm font-monospace" id="ctrlHistEndDateTime" style="width: 215px;">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="ctrlHistResetPeriodBtn" title="重設為交接班統計區間">重設交接區間</button>
+                                </div>
                             </div>
                             <div class="d-flex align-items-center gap-2">
                                 <div class="btn-group btn-group-sm" role="group" aria-label="檢視模式">
