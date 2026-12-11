@@ -59,9 +59,10 @@
                     <a class="nav-link text-danger hidden" id="navCtrlStoreTransferTab" data-tab="ctrl-store-transfer" href="#">🚚 藥庫調撥管制藥</a>
                     <hr class="my-2">
                     <a class="nav-link text-danger" data-tab="ctrl-handover-history" href="#">🔄 管藥交接班作業</a>
+                    <a class="nav-link text-danger" data-tab="ctrl-history" href="#">✅ 覆核管制藥</a>
                     <a class="nav-link text-danger hidden" id="navKeyHandoverTab" data-tab="ctrl-key-handover" href="#">🔑 管藥鑰匙交接</a>
-                    <a class="nav-link text-danger" data-tab="ctrl-drug" href="#">💊 1-3級管藥/調劑(出庫)</a>
-                    <a class="nav-link text-danger" data-tab="ctrl-return" href="#">🔙 1-3級管藥/退藥(入庫)</a>
+                    <a class="nav-link text-danger" data-tab="ctrl-drug" href="#">💊 1-3級管藥/調劑</a>
+                    <a class="nav-link text-danger" data-tab="ctrl-return" href="#">🔙 1-3級管藥/退藥</a>
                     <a class="nav-link text-danger" data-tab="ctrl-query-only" href="#">🔎 管制藥紀錄查詢</a>
                     <hr class="my-2">
                     <a class="nav-link" id="navDrugMasterTab" data-tab="drug-master-add" href="#">➕ 藥品主檔臨時維護</a>
@@ -228,7 +229,11 @@
                                 <h5 class="text-primary fw-bold mb-0">📊 調撥明細</h5>
                                 <small class="text-muted" id="expPerspectiveLabel">目前視角：-</small>
                             </div>
-                            <div class="d-flex gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <div class="btn-group btn-group-sm" role="group" aria-label="調撥明細顯示模式">
+                                    <button type="button" class="btn btn-primary active fw-bold" id="expModeFlowBtn">🚚 流向模式</button>
+                                    <button type="button" class="btn btn-outline-primary fw-bold" id="expModeTimeBtn">🕒 時間模式</button>
+                                </div>
                                 <span class="badge bg-dark" id="expFlowCountBadge">0 個流向</span>
                                 <span class="badge bg-primary" id="expPageTotalBadge">共 0 筆</span>
                             </div>
@@ -522,14 +527,11 @@
                                         <option value="關門班">關門班</option>
                                     </select>
                                 </div>
-                                <div class="col-md-4">
+                                <div class="col-md-5">
                                     <div class="small text-muted" id="handoverNextShiftHint">依前次有效交接紀錄自動帶入預設班別</div>
                                 </div>
-                                <div class="col-md-4 text-md-end d-flex gap-2 justify-content-md-end">
-                                    <button type="button" class="btn btn-outline-danger btn-sm fw-bold flex-fill" id="goCtrlHistoryFromListBtn" onclick="switchTab('ctrl-history')">
-                                        🔍 覆核管制藥
-                                    </button>
-                                    <button type="button" class="btn btn-danger btn-sm fw-bold flex-fill" id="createHandoverFromListBtn">
+                                <div class="col-md-3 text-md-end">
+                                    <button type="button" class="btn btn-danger btn-sm w-100 fw-bold" id="createHandoverFromListBtn">
                                         ➕ 新增交接班並前往詳細
                                     </button>
                                 </div>
@@ -1291,7 +1293,6 @@
 <script src="js/sap_summary.js"></script>
 <script src="js/export_summary.js"></script>
 <script src="js/modules_extra.js"></script>
-<script src="js/print_reports.js"></script>
 <script src="js/ctrl_realtime_balance.js"></script>
 
 </body>
