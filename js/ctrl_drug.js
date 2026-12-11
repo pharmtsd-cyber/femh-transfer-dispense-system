@@ -143,8 +143,7 @@
             const sapSt = String(r.sap_status || '').trim();
             const sapReason = String(r.sap_reason || '').trim();
             return `
-                <div class="small text-muted fw-bold">已入SAP，不可作廢</div>
-                <div class="mt-1"><span class="badge bg-success">${API.escapeHtml(sapSt)}</span></div>
+                <div><span class="badge bg-success">${API.escapeHtml(sapSt)}</span></div>
                 ${sapReason ? `<div class="small text-secondary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">備註：${API.escapeHtml(sapReason)}</div>` : ''}
             `;
         }
