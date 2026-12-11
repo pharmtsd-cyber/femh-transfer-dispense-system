@@ -133,6 +133,12 @@
         return `<div class="mt-1"><span class="badge bg-info text-dark">處方：${API.escapeHtml(pDate)}</span></div>`;
     }
 
+    const DEFAULT_OUT_DEPT = '藥品管理組';
+
+    function getDefaultInDept(station) {
+        return (station || getCurrentStation() || '').trim();
+    }
+
     window.applyTransferDefaultDepts = function () {
         const station = getCurrentStation();
         const outEl = document.getElementById('outDept');
@@ -140,13 +146,21 @@
         const badge = document.getElementById('transferStationBadge');
         if (badge && station) badge.textContent = station;
 
-        if (outEl && station && Array.from(outEl.options).some(o => o.value === station)) {
-            outEl.value = station;
+        if (outEl) {
+            const hasStore = Array.from(outEl.options).some(o => o.value === DEFAULT_OUT_DEPT);
+            if (hasStore) {
+                outEl.value = DEFAULT_OUT_DEPT;
+            } else if (outEl.options.length > 0) {
+                const fallbackOut = Array.from(outEl.options).find(o => o.value !== station);
+                outEl.value = fallbackOut ? fallbackOut.value : outEl.options[0].value;
+            }
         }
-        if (inEl && station) {
-            const other = Array.from(inEl.options).find(o => o.value !== station);
-            if (other) inEl.value = other.value;
+
+        const expectedIn = getDefaultInDept(station);
+        if (inEl && expectedIn && Array.from(inEl.options).some(o => o.value === expectedIn)) {
+            inEl.value = expectedIn;
         }
+
         checkTransferDeptAlert();
     };
 
@@ -156,8 +170,25 @@
         const alertBox = document.getElementById('transferDeptAlertBox');
         if (!alertBox) return;
 
+        const station = getCurrentStation();
+        const expectedOut = Array.from(document.getElementById('outDept')?.options || []).some(o => o.value === DEFAULT_OUT_DEPT)
+            ? DEFAULT_OUT_DEPT
+            : (outVal || '');
+        const expectedIn = getDefaultInDept(station);
+
+        const warnings = [];
         if (outVal && inVal && outVal === inVal) {
-            alertBox.textContent = '⚠️ 撥出單位與撥入單位不可相同';
+            warnings.push('撥出單位與撥入單位不可相同');
+        }
+        if (expectedOut && outVal && outVal !== expectedOut) {
+            warnings.push(`撥出單位與預設值「${expectedOut}」不符（目前：${outVal}）`);
+        }
+        if (expectedIn && inVal && inVal !== expectedIn) {
+            warnings.push(`撥入單位與預設值「${expectedIn}」不符（目前：${inVal}）`);
+        }
+
+        if (warnings.length) {
+            alertBox.textContent = '⚠️ ' + warnings.join('；');
             alertBox.classList.remove('hidden');
         } else {
             alertBox.textContent = '';
