@@ -7,15 +7,22 @@ let currentPeriodTransactions = [];
 let actualQtyDraftMap = {};
 
 let activeViewingHandoverId = null;
-let verifiedHandoverUser = null; // { empId, name, password }
-let verifiedReceiverUser = null; // { empId, name, password, isDefaultFromLogin }
+let verifiedHandoverUser = null; // { empId, name, password, isVerified }
+let verifiedReceiverUser = null; // { empId, name, password, isDefaultFromLogin, isVerified }
 let handoverOpActiveIdx = -1;
 let receiverOpActiveIdx = -1;
 let lastVoidOperatorMap = {};
+let isHandoverActionBusy = false;
 
 document.addEventListener('DOMContentLoaded', () => {
     bindHandoverFormEvents();
 });
+
+function escapeJsSingleQuote(val) {
+    return String(val ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'");
+}
 
 function bindHandoverFormEvents() {
     const createBtn = document.getElementById('createHandoverFromListBtn');
@@ -55,7 +62,7 @@ function bindHandoverFormEvents() {
     if (shiftSel && shiftSel.dataset.bound !== '1') {
         shiftSel.dataset.bound = '1';
         shiftSel.addEventListener('change', (e) => {
-            applyDefaultHandoverAndReceiverForShift(e.target.value);
+            applyDefaultHandoverAndReceiverForShift(e.target.value, { forceReset: true });
         });
     }
 
@@ -68,7 +75,7 @@ function bindHandoverFormEvents() {
         getActiveIdx: () => handoverOpActiveIdx,
         setActiveIdx: (v) => { handoverOpActiveIdx = v; },
         onVerified: (u) => {
-            verifiedHandoverUser = u;
+            verifiedHandoverUser = { ...u, isVerified: true };
             window.selectedHandoverOperator = { empId: u.empId, name: u.name, isManual: true };
         },
         onCleared: () => {
@@ -86,7 +93,7 @@ function bindHandoverFormEvents() {
         getActiveIdx: () => receiverOpActiveIdx,
         setActiveIdx: (v) => { receiverOpActiveIdx = v; },
         onVerified: (u) => {
-            verifiedReceiverUser = { ...u, isDefaultFromLogin: false };
+            verifiedReceiverUser = { ...u, isDefaultFromLogin: false, isVerified: true };
         },
         onCleared: () => {
             verifiedReceiverUser = null;
@@ -431,7 +438,7 @@ window.fetchHandoverHistoryFromDB = async function() {
         updateHandoverListDefaultShift();
         updateHandoverLockAndOptions();
         renderPendingHandoverBox();
-        syncHandoverCardLockState();
+        syncHandoverCardLockState({ forceReset: true });
         window.syncKeyHandoverWithHandoverList?.(station, window.handoverList);
         await recalculateHandoverInventory(false);
         renderHandoverHistory();
@@ -596,6 +603,7 @@ function updateHandoverListDefaultShift() {
 }
 
 async function createHandoverAndOpenDetail() {
+    if (isHandoverActionBusy) return;
     const station = getCurrentStationName();
     const shiftType = normalizeShiftLabel(document.getElementById('handoverListShiftSelect')?.value || '開門班');
     const loginEmpId = (window.currentUser?.empId || '').trim();
@@ -605,7 +613,7 @@ async function createHandoverAndOpenDetail() {
     if (latestValid && String(latestValid.check_status || '').trim() === '待核對') {
         activeViewingHandoverId = latestValid.id;
         renderPendingHandoverBox();
-        syncHandoverCardLockState();
+        syncHandoverCardLockState({ forceReset: true });
         window.switchTab?.('ctrl-handover');
         return;
     }
@@ -630,6 +638,7 @@ async function createHandoverAndOpenDetail() {
         return;
     }
 
+    isHandoverActionBusy = true;
     Swal.fire({
         title: '建立交接班中...',
         text: '正在鎖定統計起迄時間與結存並建立交接紀錄，請稍候',
@@ -699,14 +708,14 @@ async function createHandoverAndOpenDetail() {
         verifiedHandoverUser = {
             empId: effectiveHandoverEmpId,
             name: effectiveHandoverName,
-            password: ''
+            password: '',
+            isVerified: false
         };
 
         updateHandoverListDefaultShift();
         updateHandoverLockAndOptions();
         renderPendingHandoverBox();
-        syncHandoverCardLockState();
-        applyDefaultHandoverAndReceiverForShift(shiftType);
+        syncHandoverCardLockState({ forceReset: true });
         renderHandoverHistory();
         await window.refreshHandoverReviewBanner?.();
 
@@ -717,6 +726,8 @@ async function createHandoverAndOpenDetail() {
         window.switchTab?.('ctrl-handover');
     } catch (err) {
         await Swal.fire('新增交接班失敗', err.message, 'error');
+    } finally {
+        isHandoverActionBusy = false;
     }
 }
 
@@ -918,6 +929,7 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
                 period_net_change: Number(savedSnap.period_net_change ?? 0),
                 current_balance: Number(savedSnap.theoretical_qty ?? 0),
                 actual_qty: Number(savedSnap.actual_qty ?? 0),
+                isArchivedSnapshot: true,
                 txList: []
             };
         }
@@ -970,6 +982,7 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
             period_net_change: periodNetChange,
             current_balance: currentBalance,
             actual_qty: actualQty,
+            isArchivedSnapshot: false,
             txList: enrichedTx
         };
     });
@@ -997,6 +1010,9 @@ function renderHandoverInventoryTable(editable = true) {
 
         const netCls = row.period_net_change < 0 ? 'text-danger' : (row.period_net_change > 0 ? 'text-success' : 'text-secondary');
         const netSign = row.period_net_change > 0 ? `+${row.period_net_change}` : `${row.period_net_change}`;
+        const subChangeHtml = row.isArchivedSnapshot
+            ? `<div class="text-muted" style="font-size:0.72rem;">已封存快照</div>`
+            : `<div class="text-muted" style="font-size:0.72rem;">調劑/退：${row.dispense_qty}｜調撥：${row.transfer_qty >= 0 ? '+' + row.transfer_qty : row.transfer_qty}</div>`;
 
         const diffText = hasDiff ? `差 ${diff > 0 ? '+' + diff : diff}` : '';
         const diffBadgeHtml = `<div id="${API.escapeHtml(diffId)}" class="mt-1 ${hasDiff ? '' : 'hidden'}"><span class="badge bg-warning text-dark">${API.escapeHtml(diffText)}</span></div>`;
@@ -1024,22 +1040,22 @@ function renderHandoverInventoryTable(editable = true) {
                 <td class="fw-bold text-secondary">${row.prev_balance}</td>
                 <td>
                     <div class="fw-bold ${netCls}">合計 ${netSign}</div>
-                    <div class="text-muted" style="font-size:0.72rem;">調劑/退：${row.dispense_qty}｜調撥：${row.transfer_qty >= 0 ? '+' + row.transfer_qty : row.transfer_qty}</div>
+                    ${subChangeHtml}
                 </td>
                 <td class="fw-bold text-primary fs-6">${theo}</td>
                 <td>
                     <input type="number" class="form-control form-control-sm text-center actual-qty-input ${hasDiff ? 'border-danger fw-bold' : ''}" style="width:76px;margin:0 auto;"
                         value="${act}" ${editable ? '' : 'disabled'}
-                        onchange="onActualHandoverQtyChange('${API.escapeHtml(row.inv_code)}', this.value)">
+                        onchange="onActualHandoverQtyChange('${escapeJsSingleQuote(row.inv_code)}', this.value)">
                     ${diffBadgeHtml}
                 </td>
                 <td>
-                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="toggleHandoverDetail('${detailId}')">
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="toggleHandoverDetail('${escapeJsSingleQuote(detailId)}')">
                         明細 (${row.txList.length})
                     </button>
                 </td>
             </tr>
-            <tr id="${detailId}" class="hidden bg-light">
+            <tr id="${API.escapeHtml(detailId)}" class="hidden bg-light">
                 <td colspan="7" class="p-2">
                     <div class="text-start small fw-bold text-secondary mb-1">
                         🕒 區間明細（${API.escapeHtml(currentPeriodStartStr)} ～ ${API.escapeHtml(currentLockedEndStr)}）
@@ -1102,12 +1118,12 @@ window.onActualHandoverQtyChange = function(invCode, val) {
     }
 };
 
-function validateHandoverForLock() {
+async function validateHandoverForLock() {
     const shiftType = document.getElementById('handoverShiftSelect')?.value || '';
     const remark = (document.getElementById('handoverRemark')?.value || '').trim();
 
     if (!verifiedHandoverUser || !verifiedHandoverUser.empId) {
-        Swal.fire('交班資料不完整', '交班作業為必填，請先選擇並驗證交班藥師', 'warning');
+        await Swal.fire('交班資料不完整', '交班作業為必填，請先選擇並驗證交班藥師', 'warning');
         document.getElementById('handoverOpSearchInput')?.focus();
         return null;
     }
@@ -1119,7 +1135,7 @@ function validateHandoverForLock() {
         verifiedReceiverUser.empId.toUpperCase() === verifiedHandoverUser.empId.toUpperCase() &&
         !remark
     ) {
-        Swal.fire('需填寫備註', '交班人與接班人為同一人時，必須填寫備註說明原因', 'warning');
+        await Swal.fire('需填寫備註', '交班人與接班人為同一人時，必須填寫備註說明原因', 'warning');
         document.getElementById('handoverRemark')?.focus();
         return null;
     }
@@ -1144,7 +1160,7 @@ function buildSnapshotPayload() {
     }));
 }
 
-function syncHandoverCardLockState() {
+function syncHandoverCardLockState({ forceReset = false } = {}) {
     const activeRec = getActiveDetailRecord();
     const isLatestValid = Boolean(activeRec && isViewingLatestValidRecord(activeRec));
     const isLatestEditable = Boolean(activeRec && isLatestValid && activeRec.check_status !== '已完成' && activeRec.check_status !== '已作廢');
@@ -1181,7 +1197,7 @@ function syncHandoverCardLockState() {
     });
 
     const currentShiftVal = shiftSel?.value || activeRec?.shift_type || '開門班';
-    applyDefaultHandoverAndReceiverForShift(currentShiftVal);
+    applyDefaultHandoverAndReceiverForShift(currentShiftVal, { forceReset });
 }
 
 async function promptReceiverPasswordForConfirm(receiverEmpId, receiverName) {
@@ -1221,6 +1237,7 @@ async function promptReceiverPasswordForConfirm(receiverEmpId, receiverName) {
 }
 
 async function unlockToRehandover() {
+    if (isHandoverActionBusy) return;
     const activeRec = getActiveDetailRecord();
     const latestValid = getLatestValidHandover();
     if (!activeRec || !latestValid || !isViewingLatestValidRecord(activeRec) || activeRec.check_status !== '已完成') {
@@ -1234,6 +1251,7 @@ async function unlockToRehandover() {
     );
     if (!auth) return;
 
+    isHandoverActionBusy = true;
     Swal.fire({
         title: '作廢並開放重新交班中...',
         text: '正在更新交接紀錄狀態，請稍候',
@@ -1267,6 +1285,8 @@ async function unlockToRehandover() {
         });
     } catch (err) {
         await Swal.fire('作廢失敗', err.message, 'error');
+    } finally {
+        isHandoverActionBusy = false;
     }
 }
 
@@ -1321,14 +1341,15 @@ function renderHandoverHistory() {
             ? 'bg-success'
             : (isVoid ? 'bg-secondary' : 'bg-warning text-dark');
 
-        let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="openHandoverDetailById('${API.escapeHtml(item.id)}')">詳細</button>`;
+        const safeIdJs = escapeJsSingleQuote(item.id);
+        let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="openHandoverDetailById('${safeIdJs}')">詳細</button>`;
 
         if (shiftLabel === '關門班' && !isVoid) {
-            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-dark me-1" onclick="printCloseHandoverPdfReport('${API.escapeHtml(item.id)}')">PDF</button>`;
+            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-dark me-1" onclick="printCloseHandoverPdfReport('${safeIdJs}')">PDF</button>`;
         }
 
         if (isLatestValidRow && !isVoid && !isCompleted) {
-            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${API.escapeHtml(item.id)}')">作廢</button>`;
+            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${safeIdJs}')">作廢</button>`;
         }
 
         return `
@@ -1523,19 +1544,21 @@ window.printCloseHandoverPdfReport = async function(handoverId) {
 };
 
 window.voidHandover = async function(id) {
+    if (isHandoverActionBusy) return;
     const latestValid = getLatestValidHandover();
     if (!latestValid || String(latestValid.id) !== String(id)) {
-        Swal.fire('無法作廢', '僅最新一筆未作廢的交接紀錄可執行作廢', 'warning');
+        await Swal.fire('無法作廢', '僅最新一筆未作廢的交接紀錄可執行作廢', 'warning');
         return;
     }
     if (latestValid.check_status === '已完成') {
-        Swal.fire('無法作廢', '已完成交班的紀錄不可直接作廢，請於詳細頁使用「作廢重新交班」', 'warning');
+        await Swal.fire('無法作廢', '已完成交班的紀錄不可直接作廢，請於詳細頁使用「作廢重新交班」', 'warning');
         return;
     }
 
     const auth = await promptVoidHandoverWithPharmacist('輸入錯誤', '作廢交接紀錄驗證');
     if (!auth) return;
 
+    isHandoverActionBusy = true;
     Swal.fire({
         title: '作廢處理中...',
         text: '正在寫入作廢紀錄，請稍候',
@@ -1567,6 +1590,8 @@ window.voidHandover = async function(id) {
         });
     } catch (err) {
         await Swal.fire('作廢失敗', err.message, 'error');
+    } finally {
+        isHandoverActionBusy = false;
     }
 };
 
@@ -1733,7 +1758,7 @@ function getHandoverDiscrepancyItems() {
         .filter(Boolean);
 }
 
-function ensureRemarkWhenBalanceDiffers(remarkText) {
+async function ensureRemarkWhenBalanceDiffers(remarkText) {
     const diffs = getHandoverDiscrepancyItems();
     if (!diffs.length) return true;
 
@@ -1745,7 +1770,7 @@ function ensureRemarkWhenBalanceDiffers(remarkText) {
         .map(d => `${d.inv_code}（結存 ${d.theo}／點交 ${d.act}，差 ${d.diff > 0 ? '+' + d.diff : d.diff}）`)
         .join('、');
 
-    Swal.fire({
+    await Swal.fire({
         icon: 'warning',
         title: '實體點交與當班結存不符',
         html: `<div class="text-start small">偵測到 ${diffs.length} 項品項有差異（${API.escapeHtml(sampleText)}），請先於「備註」填寫差異原因說明後再執行。</div>`
@@ -1755,6 +1780,7 @@ function ensureRemarkWhenBalanceDiffers(remarkText) {
 }
 
 async function updateHandoverToCurrentTime() {
+    if (isHandoverActionBusy) return;
     const targetRec = getActiveDetailRecord() || getPendingHandover() || getLatestValidHandover();
     const handoverId = String(targetRec?.id || '').trim();
 
@@ -1780,14 +1806,15 @@ async function updateHandoverToCurrentTime() {
             verifiedHandoverUser = {
                 empId: fallbackEmp,
                 name: fallbackName,
-                password: ''
+                password: '',
+                isVerified: false
             };
         }
     }
 
-    const form = validateHandoverForLock();
+    const form = await validateHandoverForLock();
     if (!form) return;
-    if (!ensureRemarkWhenBalanceDiffers(form.remark)) return;
+    if (!(await ensureRemarkWhenBalanceDiffers(form.remark))) return;
 
     const station = String(getCurrentStationName() || targetRec.station || '').trim();
     const shiftType = String(form.shiftType || targetRec.shift_type || '開門班').trim();
@@ -1802,6 +1829,7 @@ async function updateHandoverToCurrentTime() {
         return;
     }
 
+    isHandoverActionBusy = true;
     Swal.fire({
         title: '更新至目前時間中...',
         text: '正在依目前台灣時間重新計算結存與寫入交接單，請稍候',
@@ -1846,10 +1874,13 @@ async function updateHandoverToCurrentTime() {
     } catch (err) {
         const errMsg = err?.message || '未知錯誤';
         await Swal.fire('更新失敗', errMsg, 'error');
+    } finally {
+        isHandoverActionBusy = false;
     }
 }
 
 async function handleConfirmHandoverClick() {
+    if (isHandoverActionBusy) return;
     let activeRec = typeof getActiveDetailRecord === 'function' ? getActiveDetailRecord() : null;
 
     if ((!activeRec || activeRec.check_status !== '待核對') && typeof getPendingHandover === 'function') {
@@ -1866,7 +1897,7 @@ async function handleConfirmHandoverClick() {
     );
     const remark = (document.getElementById('handoverRemark')?.value || '').trim();
 
-    if (!ensureRemarkWhenBalanceDiffers(remark)) {
+    if (!(await ensureRemarkWhenBalanceDiffers(remark))) {
         return;
     }
 
@@ -1920,6 +1951,7 @@ async function handleConfirmHandoverClick() {
     const receiverPassword = await promptReceiverPasswordForConfirm(receiverEmpId, receiverName);
     if (!receiverPassword) return;
 
+    isHandoverActionBusy = true;
     Swal.fire({
         title: '接班確認封存中...',
         allowOutsideClick: false,
@@ -1982,6 +2014,8 @@ async function handleConfirmHandoverClick() {
         });
     } catch (err) {
         await Swal.fire('接班確認失敗', err.message || '密碼驗證失敗或封存錯誤', 'error');
+    } finally {
+        isHandoverActionBusy = false;
     }
 }
 
@@ -2044,10 +2078,10 @@ function resolveDefaultOperatorsForShift(shiftType) {
 function initDefaultHandoverOperatorFromLogin() {
     const loginEmpId = String(window.currentUser?.empId || '').trim();
     const loginName = String(window.currentUser?.name || '').trim();
-    setHandoverOperatorDisplay(loginEmpId, loginName, false);
+    setHandoverOperatorDisplay(loginEmpId, loginName, false, false);
 }
 
-function setHandoverOperatorDisplay(empId, name, isManual = false) {
+function setHandoverOperatorDisplay(empId, name, isManual = false, isVerified = false) {
     const cleanId = String(empId || '').trim();
     const cleanName = String(name || '').trim();
     const displayText = cleanName && cleanId
@@ -2066,9 +2100,11 @@ function setHandoverOperatorDisplay(empId, name, isManual = false) {
             hintEl.classList.remove('text-success');
             hintEl.classList.add('text-danger');
         } else {
-            hintEl.innerText = isManual
-                ? `已指定交班藥師：${displayText}（可修改或重置）`
-                : `預設交班藥師：${displayText}（可修改或重置）`;
+            hintEl.innerText = isVerified
+                ? `已驗證：${displayText}`
+                : (isManual
+                    ? `已指定交班藥師：${displayText}（可修改或重置）`
+                    : `預設交班藥師：${displayText}（可修改或重置）`);
             hintEl.classList.remove('text-danger');
             hintEl.classList.add('text-success');
         }
@@ -2089,7 +2125,8 @@ function setHandoverOperatorDisplay(empId, name, isManual = false) {
         verifiedHandoverUser = {
             empId: cleanId,
             name: cleanName,
-            password: verifiedHandoverUser?.empId === cleanId ? (verifiedHandoverUser?.password || '') : ''
+            password: verifiedHandoverUser?.empId === cleanId ? (verifiedHandoverUser?.password || '') : '',
+            isVerified: Boolean(isVerified)
         };
         window.selectedHandoverOperator = { empId: cleanId, name: cleanName, isManual };
     } else {
@@ -2098,7 +2135,7 @@ function setHandoverOperatorDisplay(empId, name, isManual = false) {
     }
 }
 
-function setReceiverOperatorDisplay(empId, name, isManual = false) {
+function setReceiverOperatorDisplay(empId, name, isManual = false, isVerified = false) {
     const cleanId = String(empId || '').trim();
     const cleanName = String(name || '').trim();
     const displayText = cleanName && cleanId
@@ -2115,9 +2152,11 @@ function setReceiverOperatorDisplay(empId, name, isManual = false) {
         if (!displayText) {
             hintEl.innerText = '尚未選擇（必填，確認時需驗證密碼）';
         } else {
-            hintEl.innerText = isManual
-                ? `已選接班藥師：${displayText}`
-                : `預設接班藥師：${displayText}（可修改或重置）`;
+            hintEl.innerText = isVerified
+                ? `已驗證：${displayText}`
+                : (isManual
+                    ? `已選接班藥師：${displayText}`
+                    : `預設接班藥師：${displayText}（可修改或重置）`);
         }
     }
 
@@ -2133,11 +2172,21 @@ function setReceiverOperatorDisplay(empId, name, isManual = false) {
     }
 
     verifiedReceiverUser = cleanId || cleanName
-        ? { empId: cleanId, name: cleanName, password: '', isDefaultFromLogin: !isManual }
+        ? {
+            empId: cleanId,
+            name: cleanName,
+            password: verifiedReceiverUser?.empId === cleanId ? (verifiedReceiverUser?.password || '') : '',
+            isDefaultFromLogin: !isManual,
+            isVerified: Boolean(isVerified)
+        }
         : null;
 }
 
-function applyDefaultHandoverAndReceiverForShift(shiftType) {
+function applyDefaultHandoverAndReceiverForShift(shiftType, { forceReset = false } = {}) {
+    if (!forceReset && (verifiedHandoverUser?.isVerified || verifiedReceiverUser?.isVerified)) {
+        return;
+    }
+
     const activeRec = getActiveDetailRecord();
     const normalizedShift = normalizeShiftLabel(
         shiftType ||
@@ -2152,9 +2201,9 @@ function applyDefaultHandoverAndReceiverForShift(shiftType) {
     const recHandoverName = String(activeRec?.handover_name || '').trim();
 
     if (recHandoverId || recHandoverName) {
-        setHandoverOperatorDisplay(recHandoverId, recHandoverName, false);
+        setHandoverOperatorDisplay(recHandoverId, recHandoverName, false, false);
     } else if (handoverOp && (handoverOp.empId || handoverOp.name)) {
-        setHandoverOperatorDisplay(handoverOp.empId, handoverOp.name, false);
+        setHandoverOperatorDisplay(handoverOp.empId, handoverOp.name, false, false);
     } else {
         initDefaultHandoverOperatorFromLogin();
     }
@@ -2163,8 +2212,8 @@ function applyDefaultHandoverAndReceiverForShift(shiftType) {
     const recReceiverName = String(activeRec?.receiver_name || '').trim();
 
     if (recReceiverId || recReceiverName) {
-        setReceiverOperatorDisplay(recReceiverId, recReceiverName, false);
+        setReceiverOperatorDisplay(recReceiverId, recReceiverName, true, false);
     } else if (receiverOp && (receiverOp.empId || receiverOp.name)) {
-        setReceiverOperatorDisplay(receiverOp.empId, receiverOp.name, false);
+        setReceiverOperatorDisplay(receiverOp.empId, receiverOp.name, false, false);
     }
 }
