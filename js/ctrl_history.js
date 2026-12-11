@@ -620,26 +620,7 @@
     };
 
     function exportCtrlHistoryCsv() {
-        const rows = filterRows(ctrlHistRowsCache);
-        if (!rows.length) {
-            Swal.fire('無資料可匯出', '目前篩選條件下沒有紀錄', 'info');
-            return;
-        }
-        const headers = ['時間（台灣）', '分類', '項目', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
-        const csvLines = [headers.join(',')].concat(rows.map(r => {
-            const voided = isVoidRow(r);
-            const balCsv = voided ? '-' : (r.balance_after ?? '-');
-            return [
-                toTaipeiStr(r.created_at), classifyCtrlCategory(r), r.action_type, getNonTodayPrescribeDateText(r), getOrderNoText(r), getPatientNoText(r),
-                r.inv_code, r.drug_name, r.quantity, balCsv, r.operator_name, r.record_status, getReviewStatusText(r), voided ? '' : r.sap_reason
-            ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
-        }));
-
-        const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `覆核管制藥_${getCurrentStationName() || '全部'}_${getTodayDateStr()}.csv`;
-        a.click();
+        window.exportCtrlHistoryCsv?.(filterRows(ctrlHistRowsCache));
     }
 
     document.addEventListener('DOMContentLoaded', () => {
