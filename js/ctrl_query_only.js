@@ -347,41 +347,7 @@
     };
 
     function downloadQueryCsv() {
-        const rows = getFilteredQueryRows();
-        if (!rows.length) {
-            Swal.fire('無資料', '目前沒有可匯出的紀錄', 'info');
-            return;
-        }
-        const headers = ['班別分段', '時間（台灣）', '單位', '撥出', '撥入', '作業類別', '工作項目', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態'];
-        const lines = [headers.join(',')].concat(rows.map(r => {
-            const voided = r.record_status === '已作廢';
-            const balCsv = voided ? '-' : (r.balance_after ?? '-');
-            return [
-                resolveShiftSegmentForRow(r, stationHandoversCache),
-                toTaipeiTimeStr(r.created_at),
-                r.station || '',
-                r.out_dept || '',
-                r.in_dept || '',
-                classifyCategory(r),
-                r.action_type || '',
-                formatNonTodayPrescribeDate(r),
-                formatOrderNo(r),
-                formatPatientNo(r),
-                r.inv_code || '',
-                r.drug_name || '',
-                r.quantity ?? '',
-                balCsv,
-                r.operator_name || '',
-                r.record_status || '正常',
-                getReviewStatus(r)
-            ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
-        }));
-
-        const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `管制藥紀錄查詢_${getTaipeiTodayStr()}.csv`;
-        a.click();
+        window.exportCtrlQueryCsv?.(getFilteredQueryRows(), (row) => resolveShiftSegmentForRow(row, stationHandoversCache));
     }
 
     document.addEventListener('DOMContentLoaded', () => {
