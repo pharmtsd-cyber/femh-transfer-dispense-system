@@ -25,6 +25,19 @@ function escapeJsSingleQuote(val) {
         .replace(/'/g, "\\'");
 }
 
+function setHandoverButtonsDisabled(disabled) {
+    ['createHandoverFromListBtn', 'updateToNowHandoverBtn', 'confirmHandoverBtn', 'unlockRehandoverBtn'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && disabled) {
+            el.disabled = true;
+        }
+    });
+    if (!disabled) {
+        syncHandoverCardLockState();
+        updateHandoverListDefaultShift();
+    }
+}
+
 function syncHandoverRemarkField(value = '') {
     const remarkEl = document.getElementById('handoverRemark');
     if (remarkEl) {
@@ -595,7 +608,7 @@ function updateHandoverListDefaultShift() {
 
     select.value = state.recommendedShift;
 
-    const shouldDisable = !state.canCreate || Boolean(state.todayShiftSet.has(normalizeShiftLabel(select.value)));
+    const shouldDisable = isHandoverActionBusy || !state.canCreate || Boolean(state.todayShiftSet.has(normalizeShiftLabel(select.value)));
     if (createBtn) {
         createBtn.disabled = shouldDisable;
         createBtn.classList.toggle('disabled', shouldDisable);
@@ -649,6 +662,7 @@ async function createHandoverAndOpenDetail() {
     }
 
     isHandoverActionBusy = true;
+    setHandoverButtonsDisabled(true);
     Swal.fire({
         title: '建立交接班中...',
         text: '正在鎖定統計起迄時間與結存並建立交接紀錄，請稍候',
@@ -742,6 +756,7 @@ async function createHandoverAndOpenDetail() {
         await Swal.fire('新增交接班失敗', err.message, 'error');
     } finally {
         isHandoverActionBusy = false;
+        setHandoverButtonsDisabled(false);
     }
 }
 
@@ -1201,19 +1216,22 @@ function syncHandoverCardLockState({ forceReset = false } = {}) {
     const hoInput = document.getElementById('handoverOpSearchInput');
     const hoReset = document.getElementById('handoverResetOpBtn');
 
-    if (shiftSel) shiftSel.disabled = !isLatestEditable || isVoid;
-    if (hoInput) hoInput.disabled = !isLatestEditable || isVoid;
-    if (hoReset) hoReset.disabled = !isLatestEditable || isVoid;
-    if (remarkEl) remarkEl.disabled = !isLatestEditable || isVoid;
+    if (shiftSel) shiftSel.disabled = isHandoverActionBusy || !isLatestEditable || isVoid;
+    if (hoInput) hoInput.disabled = isHandoverActionBusy || !isLatestEditable || isVoid;
+    if (hoReset) hoReset.disabled = isHandoverActionBusy || !isLatestEditable || isVoid;
+    if (remarkEl) remarkEl.disabled = isHandoverActionBusy || !isLatestEditable || isVoid;
     if (updateNowBtn) {
         updateNowBtn.classList.toggle('hidden', !isLatestEditable || isVoid);
-        updateNowBtn.disabled = !isLatestEditable || isVoid;
+        updateNowBtn.disabled = isHandoverActionBusy || !isLatestEditable || isVoid;
     }
-    if (rehandoverBtn) rehandoverBtn.classList.toggle('hidden', !canRehandover);
-    if (confirmBtn) confirmBtn.disabled = !isLatestEditable || isVoid;
+    if (rehandoverBtn) {
+        rehandoverBtn.classList.toggle('hidden', !canRehandover);
+        rehandoverBtn.disabled = isHandoverActionBusy || !canRehandover;
+    }
+    if (confirmBtn) confirmBtn.disabled = isHandoverActionBusy || !isLatestEditable || isVoid;
 
     document.querySelectorAll('.actual-qty-input').forEach(inp => {
-        inp.disabled = !isLatestEditable || isVoid;
+        inp.disabled = isHandoverActionBusy || !isLatestEditable || isVoid;
     });
 
     const currentShiftVal = shiftSel?.value || activeRec?.shift_type || '開門班';
@@ -1272,6 +1290,7 @@ async function unlockToRehandover() {
     if (!auth) return;
 
     isHandoverActionBusy = true;
+    setHandoverButtonsDisabled(true);
     Swal.fire({
         title: '作廢並開放重新交班中...',
         text: '正在更新交接紀錄狀態，請稍候',
@@ -1309,6 +1328,7 @@ async function unlockToRehandover() {
         await Swal.fire('作廢失敗', err.message, 'error');
     } finally {
         isHandoverActionBusy = false;
+        setHandoverButtonsDisabled(false);
     }
 }
 
@@ -1581,6 +1601,7 @@ window.voidHandover = async function(id) {
     if (!auth) return;
 
     isHandoverActionBusy = true;
+    setHandoverButtonsDisabled(true);
     Swal.fire({
         title: '作廢處理中...',
         text: '正在寫入作廢紀錄，請稍候',
@@ -1616,6 +1637,7 @@ window.voidHandover = async function(id) {
         await Swal.fire('作廢失敗', err.message, 'error');
     } finally {
         isHandoverActionBusy = false;
+        setHandoverButtonsDisabled(false);
     }
 };
 
@@ -1854,6 +1876,7 @@ async function updateHandoverToCurrentTime() {
     }
 
     isHandoverActionBusy = true;
+    setHandoverButtonsDisabled(true);
     Swal.fire({
         title: '更新至目前時間中...',
         text: '正在依目前台灣時間重新計算結存與寫入交接單，請稍候',
@@ -1901,6 +1924,7 @@ async function updateHandoverToCurrentTime() {
         await Swal.fire('更新失敗', errMsg, 'error');
     } finally {
         isHandoverActionBusy = false;
+        setHandoverButtonsDisabled(false);
     }
 }
 
@@ -1977,6 +2001,7 @@ async function handleConfirmHandoverClick() {
     if (!receiverPassword) return;
 
     isHandoverActionBusy = true;
+    setHandoverButtonsDisabled(true);
     Swal.fire({
         title: '接班確認封存中...',
         allowOutsideClick: false,
@@ -2042,6 +2067,7 @@ async function handleConfirmHandoverClick() {
         await Swal.fire('接班確認失敗', err.message || '密碼驗證失敗或封存錯誤', 'error');
     } finally {
         isHandoverActionBusy = false;
+        setHandoverButtonsDisabled(false);
     }
 }
 
