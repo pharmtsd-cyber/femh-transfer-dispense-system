@@ -237,30 +237,7 @@
     }
 
     function downloadSapCsv() {
-        const rows = getFilteredSapRows();
-        if (!rows.length) {
-            Swal.fire('無資料', '目前沒有可匯出的紀錄', 'info');
-            return;
-        }
-        const headers = ['時間（台灣）', '撥出單位', '撥入單位', '藥品代碼', '批價代碼', '藥品名稱', '數量', '藥師', 'SAP狀態', '備註'];
-        const lines = [headers.join(',')].concat(rows.map(r => [
-            toTaipeiTimeStr(r.created_at),
-            r.out_dept || '',
-            r.in_dept || '',
-            r.inv_code || '',
-            r.price_code || '',
-            r.drug_name || '',
-            r.quantity ?? '',
-            r.operator_name || '',
-            getSapStatusNormalized(r),
-            r.sap_reason || r.remark || ''
-        ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')));
-
-        const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `藥庫SAP登帳匯總_${getTaipeiTodayStr()}.csv`;
-        a.click();
+        window.exportSapSummaryCsv?.(getFilteredSapRows());
     }
 
     window.initSapSummaryView = async function () {
