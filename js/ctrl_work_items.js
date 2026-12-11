@@ -57,6 +57,11 @@
             sel.value = items[0];
             sel.selectedIndex = 0;
         }
+
+        // 新增這段：重設為預設值後，觸發 change 事件讓調劑/退藥頁面同步清除或更新警示文字
+        if (selectId === 'ctrlActionType' || selectId === 'ctrlRetActionType') {
+            sel.dispatchEvent(new Event('change'));
+        }
     }
 
     function focusTargetInput(el) {
