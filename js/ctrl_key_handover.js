@@ -442,15 +442,3 @@ window.initCtrlKeyHandoverSection = async function() {
 
     await window.syncKeyHandoverWithHandoverList?.(getCurrentKeyStation(), null);
 };
-```[cite: 3, 16]
-
-### 測試驗證方式
-1. **日期防呆與查詢防連點**：設定結束日期早於開始日期並按「查詢」確認跳出提醒；快速連按「查詢」或「今日」確認不會送出重複請求[cite: 3, 16]。
-2. **交接鑰匙與更新保管人防連點**：於急診藥局登入並針對已關門班紀錄快速連按「交接鑰匙」或「更新保管藥師與時間」，確認不會重複寫入且台灣時間與狀態徽章皆正確更新[cite: 3, 16]。
-
-<ElicitationsGroup message="管藥鑰匙交接分頁已完成，下一步要排查哪一個分頁？">
-  <Elicitation label="排查管制藥清單建置分頁" query="請針對管制藥清單建置分頁（ctrl_list_setup.js 與對應 HTML 區塊）列出潛在問題清單。"/>
-  <Elicitation label="排查調撥單位維護分頁" query="請針對調撥單位維護分頁（unit_setup.js 與對應 HTML 區塊）列出潛在問題清單。"/>
-  <Elicitation label="排查藥品主檔維護分頁" query="請針對藥品主檔維護分頁（drug_master_setup.js 與對應 HTML 區塊）列出潛在問題清單。"/>
-</ElicitationsGroup>
-<FollowUp label="管藥鑰匙交接分頁確認無誤了嗎？要接續下一個分頁嗎？" query="管藥鑰匙交接分頁已確認完成，請依照逐步分頁排查原則接續下一個分頁並先列出問題清單。"/>
