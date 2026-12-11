@@ -1,5 +1,14 @@
 // js/ctrl_work_items.js
 (function () {
+    let maintenanceItemsCache = [];
+    let isWorkItemBusy = false;
+
+    function escapeJsSingleQuote(val) {
+        return String(val ?? '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'");
+    }
+
     function isPublicKioskMode() {
         const sw = document.getElementById('workModeSwitch');
         if (sw) return Boolean(sw.checked);
@@ -19,6 +28,16 @@
             document.getElementById('workItemStationSelect')?.value ||
             getLoginStation()
         ).trim();
+    }
+
+    function syncMaintStationDefault() {
+        const stSel = document.getElementById('workItemStationSelect');
+        if (!stSel || !window.currentUser?.station) return;
+        if (stSel.dataset.initStation !== '1') {
+            stSel.dataset.initStation = '1';
+            const matched = Array.from(stSel.options).some(o => o.value === window.currentUser.station);
+            if (matched) stSel.value = window.currentUser.station;
+        }
     }
 
     function getFallbackItems(tabType) {
@@ -58,7 +77,7 @@
             sel.selectedIndex = 0;
         }
 
-        // 新增這段：重設為預設值後，觸發 change 事件讓調劑/退藥頁面同步清除或更新警示文字
+        // 重設為預設值後，觸發 change 事件讓調劑/退藥頁面同步清除或更新警示文字
         if (selectId === 'ctrlActionType' || selectId === 'ctrlRetActionType') {
             sel.dispatchEvent(new Event('change'));
         }
@@ -252,27 +271,29 @@
         return [];
     }
 
-    let maintenanceItemsCache = [];
-
     function renderMaintenanceRowsHtml(rows) {
         return rows.map((r, idx) => {
             const isActive = Number(r.is_active) === 1;
             const prevId = idx > 0 ? rows[idx - 1].id : 0;
             const nextId = idx < rows.length - 1 ? rows[idx + 1].id : 0;
+            const safeIdJs = escapeJsSingleQuote(r.id);
+            const safePrevJs = escapeJsSingleQuote(prevId);
+            const safeNextJs = escapeJsSingleQuote(nextId);
+            const nextActive = isActive ? 0 : 1;
             return `
                 <tr class="${isActive ? '' : 'table-light text-muted'}">
                     <td class="fw-bold">
                         <span class="me-1">${API.escapeHtml(String(r.sort_order ?? idx + 1))}</span>
-                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" ${!prevId ? 'disabled' : ''} onclick="moveCtrlWorkItemOrder(${r.id}, ${prevId})">↑</button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" ${!nextId ? 'disabled' : ''} onclick="moveCtrlWorkItemOrder(${r.id}, ${nextId})">↓</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" ${!prevId ? 'disabled' : ''} onclick="moveCtrlWorkItemOrder('${safeIdJs}', '${safePrevJs}')">↑</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" ${!nextId ? 'disabled' : ''} onclick="moveCtrlWorkItemOrder('${safeIdJs}', '${safeNextJs}')">↓</button>
                     </td>
                     <td>${API.escapeHtml(r.station || '')}</td>
                     <td><span class="badge ${r.tab_type === '調劑' ? 'bg-danger' : 'bg-warning text-dark'}">${API.escapeHtml(r.tab_type || '')}</span></td>
                     <td class="text-start fw-bold">${API.escapeHtml(r.item_name || '')}</td>
                     <td><span class="badge ${isActive ? 'bg-success' : 'bg-secondary'}">${isActive ? '啟用中' : '已停用'}</span></td>
                     <td>
-                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 me-1" onclick="editCtrlWorkItemModal(${r.id})">編輯</button>
-                        <button type="button" class="btn btn-sm ${isActive ? 'btn-outline-danger' : 'btn-outline-success'} py-0 px-2" onclick="toggleCtrlWorkItemStatus(${r.id}, ${isActive ? 0 : 1})">${isActive ? '停用' : '啟用'}</button>
+                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 me-1" onclick="editCtrlWorkItemModal('${safeIdJs}')">編輯</button>
+                        <button type="button" class="btn btn-sm ${isActive ? 'btn-outline-danger' : 'btn-outline-success'} py-0 px-2" onclick="toggleCtrlWorkItemStatus('${safeIdJs}', ${nextActive})">${isActive ? '停用' : '啟用'}</button>
                     </td>
                 </tr>
             `;
@@ -284,6 +305,7 @@
         const badge = document.getElementById('ctrlWorkItemCountBadge');
         if (!tbody) return;
 
+        syncMaintStationDefault();
         const station = getMaintStation();
         const tabType = document.getElementById('workItemTabSelect')?.value || '全部';
         const items = await loadMaintenanceWorkItems(station, tabType);
@@ -314,32 +336,48 @@
     }
 
     window.moveCtrlWorkItemOrder = async function (idA, idB) {
-        if (!idA || !idB) return;
-        const itemA = maintenanceItemsCache.find(x => Number(x.id) === Number(idA));
-        const itemB = maintenanceItemsCache.find(x => Number(x.id) === Number(idB));
+        if (!idA || !idB || isWorkItemBusy) return;
+        const itemA = maintenanceItemsCache.find(x => String(x.id) === String(idA));
+        const itemB = maintenanceItemsCache.find(x => String(x.id) === String(idB));
         if (!itemA || !itemB) return;
 
-        await API.post('reorderCtrlWorkItems', {
-            items: [
-                { id: itemA.id, sort_order: Number(itemB.sort_order) },
-                { id: itemB.id, sort_order: Number(itemA.sort_order) }
-            ],
-            operator_name: window.currentUser?.name || ''
-        });
-        await window.refreshCtrlWorkItems();
+        isWorkItemBusy = true;
+        try {
+            await API.post('reorderCtrlWorkItems', {
+                items: [
+                    { id: itemA.id, sort_order: Number(itemB.sort_order) },
+                    { id: itemB.id, sort_order: Number(itemA.sort_order) }
+                ],
+                operator_name: window.currentUser?.name || ''
+            });
+            await window.refreshCtrlWorkItems();
+        } catch (err) {
+            await Swal.fire('調整排序失敗', err.message || '無法更新排序', 'error');
+        } finally {
+            isWorkItemBusy = false;
+        }
     };
 
     window.toggleCtrlWorkItemStatus = async function (id, nextActive) {
-        await API.post('saveCtrlWorkItem', {
-            id,
-            is_active: nextActive,
-            operator_name: window.currentUser?.name || ''
-        });
-        await window.refreshCtrlWorkItems();
+        if (!id || isWorkItemBusy) return;
+        isWorkItemBusy = true;
+        try {
+            await API.post('saveCtrlWorkItem', {
+                id,
+                is_active: nextActive,
+                operator_name: window.currentUser?.name || ''
+            });
+            await window.refreshCtrlWorkItems();
+        } catch (err) {
+            await Swal.fire('狀態更新失敗', err.message || '無法更新工作項目狀態', 'error');
+        } finally {
+            isWorkItemBusy = false;
+        }
     };
 
     window.editCtrlWorkItemModal = async function (id) {
-        const item = maintenanceItemsCache.find(x => Number(x.id) === Number(id));
+        if (isWorkItemBusy) return;
+        const item = maintenanceItemsCache.find(x => String(x.id) === String(id));
         if (!item) return;
 
         const res = await Swal.fire({
@@ -380,15 +418,22 @@
         });
 
         if (!res.isConfirmed) return;
-        await API.post('saveCtrlWorkItem', {
-            id: item.id,
-            item_name: res.value.itemName,
-            sort_order: res.value.sortOrder,
-            is_active: res.value.isActive,
-            operator_name: window.currentUser?.name || ''
-        });
-        await window.refreshCtrlWorkItems();
-        await Swal.fire({ icon: 'success', title: '已更新工作項目', timer: 1100, showConfirmButton: false });
+        isWorkItemBusy = true;
+        try {
+            await API.post('saveCtrlWorkItem', {
+                id: item.id,
+                item_name: res.value.itemName,
+                sort_order: res.value.sortOrder,
+                is_active: res.value.isActive,
+                operator_name: window.currentUser?.name || ''
+            });
+            await window.refreshCtrlWorkItems();
+            await Swal.fire({ icon: 'success', title: '已更新工作項目', timer: 1100, showConfirmButton: false });
+        } catch (err) {
+            await Swal.fire('更新失敗', err.message || '無法更新工作項目', 'error');
+        } finally {
+            isWorkItemBusy = false;
+        }
     };
 
     function bindMaintenanceEvents() {
@@ -397,11 +442,7 @@
         const addBtn = document.getElementById('addCtrlWorkItemBtn');
         const nameInput = document.getElementById('newCtrlWorkItemInput');
 
-        if (stSel && window.currentUser?.station && stSel.dataset.initStation !== '1') {
-            stSel.dataset.initStation = '1';
-            const matched = Array.from(stSel.options).some(o => o.value === window.currentUser.station);
-            if (matched) stSel.value = window.currentUser.station;
-        }
+        syncMaintStationDefault();
 
         if (stSel && stSel.dataset.bound !== '1') {
             stSel.dataset.bound = '1';
@@ -414,6 +455,7 @@
         if (addBtn && addBtn.dataset.bound !== '1') {
             addBtn.dataset.bound = '1';
             addBtn.addEventListener('click', async () => {
+                if (isWorkItemBusy || addBtn.disabled) return;
                 const station = (stSel?.value || getLoginStation()).trim();
                 if (station === '全部') {
                     await Swal.fire('請選擇單一單位', '新增工作項目時請先選擇具體的作業單位（不可為全部）', 'warning');
@@ -431,6 +473,9 @@
                     nameInput?.focus();
                     return;
                 }
+
+                isWorkItemBusy = true;
+                addBtn.disabled = true;
                 try {
                     if (typeof API !== 'undefined' && typeof API.post === 'function') {
                         await API.post('saveCtrlWorkItem', {
@@ -450,6 +495,9 @@
                     });
                 } catch (err) {
                     await Swal.fire('新增失敗', err.message || '寫入工作項目失敗', 'error');
+                } finally {
+                    isWorkItemBusy = false;
+                    addBtn.disabled = false;
                 }
             });
         }
@@ -492,3 +540,12 @@
         applyCursorFlowForSection(mode);
     };
 })();
+```[cite: 15]
+
+---
+
+### 測試驗證方式
+1. **新增與防連點**：於 `#content-work-item-setup` 選擇單一單位與「調劑」或「退藥」後輸入項目名稱並連按新增，確認不會重複寫入且成功後清空輸入框並同步更新調劑／退藥下拉選單[cite: 15]。
+2. **上下移排序、編輯與啟用／停用**：測試 `↑` / `↓` 調整順序、編輯項目名稱／排序／狀態與啟用／停用切換，確認 6 欄表格顯示正確且異常時會跳出提示並還原操作狀態[cite: 15]。
+
+工作項目維護分頁已完成，您希望接著排查哪一個分頁或模組？
