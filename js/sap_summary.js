@@ -116,45 +116,116 @@
             groups.get(k).push(r);
         });
 
+        let grpIdx = 0;
         let html = '';
+
         groups.forEach((list, flowTitle) => {
-            const sumQty = list.reduce((acc, x) => acc + Number(x.quantity || 0), 0);
+            grpIdx += 1;
+            const grpToken = `sap_grp_${grpIdx}`;
+
+            // 依藥品代碼排序並收合每筆紀錄，點選展開後依時間近的在最上面
+            const drugMap = new Map();
+            list.forEach(r => {
+                const invKey = String(r.inv_code || '').trim().toUpperCase() || '(無藥品代碼)';
+                if (!drugMap.has(invKey)) {
+                    drugMap.set(invKey, {
+                        inv_code: String(r.inv_code || '').trim() || '-',
+                        price_code: String(r.price_code || '').trim() || '-',
+                        drug_name: String(r.drug_name || '').trim() || '',
+                        items: []
+                    });
+                }
+                drugMap.get(invKey).items.push(r);
+            });
+
+            const sortedDrugs = Array.from(drugMap.values()).sort((a, b) =>
+                a.inv_code.localeCompare(b.inv_code, undefined, { numeric: true, sensitivity: 'base' })
+            );
+
+            const drugRowsHtml = sortedDrugs.map((dg, dIdx) => {
+                const sortedItems = [...dg.items].sort((a, b) =>
+                    toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at))
+                );
+                const drugQtySum = sortedItems.reduce((acc, x) => acc + Number(x.quantity || 0), 0);
+                const collapseId = `sapDrugCollapse_${grpIdx}_${dIdx}`;
+
+                return `
+                    <tr class="bg-white">
+                        <td><span class="badge bg-light text-dark border">${sortedItems.length} 筆</span></td>
+                        <td class="font-monospace fw-bold">${API.escapeHtml(dg.inv_code)}</td>
+                        <td class="font-monospace small">${API.escapeHtml(dg.price_code)}</td>
+                        <td class="text-start fw-bold">${API.escapeHtml(dg.drug_name)}</td>
+                        <td class="fw-bold text-primary">${drugQtySum}</td>
+                        <td>
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" data-bs-toggle="collapse" data-bs-target="#${API.escapeHtml(collapseId)}" aria-expanded="false">
+                                展開明細 (${sortedItems.length})
+                            </button>
+                        </td>
+                    </tr>
+                    <tr class="collapse bg-light" id="${API.escapeHtml(collapseId)}">
+                        <td colspan="6" class="p-2">
+                            <div class="table-responsive">
+                                <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 bg-white">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th style="width:36px;">選</th>
+                                            <th>時間（台灣）</th>
+                                            <th>藥品代碼</th>
+                                            <th>批價代碼</th>
+                                            <th class="text-start">藥品名稱</th>
+                                            <th>數量</th>
+                                            <th>藥師</th>
+                                            <th>SAP 狀態</th>
+                                            <th>備註／原因</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${sortedItems.map(r => `
+                                            <tr>
+                                                <td><input type="checkbox" class="form-check-input sap-row-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(grpToken)}" ${selectedSapIds.has(Number(r.id)) ? 'checked' : ''}></td>
+                                                <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
+                                                <td class="font-monospace fw-bold">${API.escapeHtml(r.inv_code || '')}</td>
+                                                <td class="font-monospace small">${API.escapeHtml(r.price_code || '-')}</td>
+                                                <td class="text-start">${API.escapeHtml(r.drug_name || '')}</td>
+                                                <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                                                <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
+                                                <td>${renderSapBadgeHtml(r)}</td>
+                                                <td class="text-start small">${API.escapeHtml(r.sap_reason || r.remark || '-')}</td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
             html += `
                 <div class="card mb-3 border-primary">
-                    <div class="card-header bg-primary bg-opacity-10 d-flex justify-content-between align-items-center py-2">
-                        <strong class="text-primary">${API.escapeHtml(flowTitle)}</strong>
-                        <span class="small fw-bold">共 ${list.length} 筆｜數量加總：${sumQty}</span>
+                    <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                        <div>
+                            <strong class="text-primary me-2">${API.escapeHtml(flowTitle)}</strong>
+                            <span class="small fw-bold">共 ${list.length} 筆（${sortedDrugs.length} 種藥品）</span>
+                        </div>
+                        <div class="d-flex gap-1">
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 sap-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此段</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 sap-group-deselect-all" data-group="${API.escapeHtml(grpToken)}">全取此段</button>
+                        </div>
                     </div>
                     <div class="table-responsive">
                         <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
                             <thead class="table-light">
                                 <tr>
-                                    <th style="width:36px;">選</th>
-                                    <th>時間（台灣）</th>
-                                    <th>藥品代碼</th>
-                                    <th>批價代碼</th>
+                                    <th style="width:9%;">筆數</th>
+                                    <th style="width:14%;">藥品代碼</th>
+                                    <th style="width:14%;">批價代碼</th>
                                     <th class="text-start">藥品名稱</th>
-                                    <th>數量</th>
-                                    <th>藥師</th>
-                                    <th>SAP 狀態</th>
-                                    <th>備註／原因</th>
+                                    <th style="width:14%;">數量加總</th>
+                                    <th style="width:16%;">明細展開</th>
                                 </tr>
                             </thead>
-                            <tbody>
-                                ${list.map(r => `
-                                    <tr>
-                                        <td><input type="checkbox" class="form-check-input sap-row-chk" data-id="${API.escapeHtml(String(r.id))}" ${selectedSapIds.has(Number(r.id)) ? 'checked' : ''}></td>
-                                        <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
-                                        <td class="font-monospace fw-bold">${API.escapeHtml(r.inv_code || '')}</td>
-                                        <td class="font-monospace small">${API.escapeHtml(r.price_code || '-')}</td>
-                                        <td class="text-start">${API.escapeHtml(r.drug_name || '')}</td>
-                                        <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
-                                        <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
-                                        <td>${renderSapBadgeHtml(r)}</td>
-                                        <td class="text-start small">${API.escapeHtml(r.sap_reason || r.remark || '-')}</td>
-                                    </tr>
-                                `).join('')}
-                            </tbody>
+                            <tbody>${drugRowsHtml}</tbody>
                         </table>
                     </div>
                 </div>
@@ -170,6 +241,29 @@
                 updateSapSelectedLabel();
             });
         });
+
+        container.querySelectorAll('.sap-group-select-all').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const grp = btn.getAttribute('data-group') || '';
+                container.querySelectorAll(`.sap-row-chk[data-group="${CSS.escape(grp)}"]`).forEach(chk => {
+                    chk.checked = true;
+                    selectedSapIds.add(Number(chk.getAttribute('data-id')));
+                });
+                updateSapSelectedLabel();
+            });
+        });
+
+        container.querySelectorAll('.sap-group-deselect-all').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const grp = btn.getAttribute('data-group') || '';
+                container.querySelectorAll(`.sap-row-chk[data-group="${CSS.escape(grp)}"]`).forEach(chk => {
+                    chk.checked = false;
+                    selectedSapIds.delete(Number(chk.getAttribute('data-id')));
+                });
+                updateSapSelectedLabel();
+            });
+        });
+
         updateSapSelectedLabel();
     }
 
@@ -237,7 +331,30 @@
     }
 
     function downloadSapCsv() {
-        window.exportSapSummaryCsv?.(getFilteredSapRows());
+        const rows = getFilteredSapRows();
+        if (!rows.length) {
+            Swal.fire('無資料', '目前沒有可匯出的紀錄', 'info');
+            return;
+        }
+        const headers = ['時間（台灣）', '撥出單位', '撥入單位', '藥品代碼', '批價代碼', '藥品名稱', '數量', '藥師', 'SAP狀態', '備註'];
+        const lines = [headers.join(',')].concat(rows.map(r => [
+            toTaipeiTimeStr(r.created_at),
+            r.out_dept || '',
+            r.in_dept || '',
+            r.inv_code || '',
+            r.price_code || '',
+            r.drug_name || '',
+            r.quantity ?? '',
+            r.operator_name || '',
+            getSapStatusNormalized(r),
+            r.sap_reason || r.remark || ''
+        ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')));
+
+        const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `藥庫SAP登帳匯總_${getTaipeiTodayStr()}.csv`;
+        a.click();
     }
 
     window.initSapSummaryView = async function () {
