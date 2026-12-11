@@ -5,6 +5,7 @@
     let selectedTransferDrug = null;
     let selectedTransferOperator = null;
     let isTransferSubmitting = false;
+    let isTransferVoiding = false;
     let opActiveIdx = -1;
     let drugActiveIdx = -1;
 
@@ -42,7 +43,6 @@
         };
         s = s.replace(/[；：－＿＊＋／．，（） ]/g, ch => fullToHalfMap[ch] || ch);
         s = s.replace(/[Ａ-Ｚａ-ｚ０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
-        // 移除注音符號與聲調，避免中文輸入法殘留注音字元
         s = s.replace(/[\u3105-\u312F\u02CA\u02C7\u02CB\u02D9]/g, '');
         return s.trim();
     }
@@ -267,7 +267,11 @@
             return;
         }
 
+        const qtyInp = document.getElementById('manualQtyInput');
+        const barInp = document.getElementById('barcodeInput');
         isTransferSubmitting = true;
+        if (qtyInp) qtyInp.disabled = true;
+        if (barInp) barInp.disabled = true;
         try {
             const isCtrl = isCtrlDrugItem(drug.inv_code, drug.price_code) ? 1 : 0;
 
@@ -295,6 +299,8 @@
             await window.loadRecentTwoDaysTransfers();
         } finally {
             isTransferSubmitting = false;
+            if (qtyInp) qtyInp.disabled = false;
+            if (barInp) barInp.disabled = false;
         }
     }
 
@@ -378,32 +384,34 @@
     };
 
     window.voidRecentTransferRecord = async function (id) {
+        if (isTransferVoiding) return;
         const target = allTwoDaysTransfers.find(r => String(r.id) === String(id));
         if (target && isEnteredSapRecord(target)) {
             await Swal.fire('無法作廢', '此筆紀錄已入 SAP，不可作廢', 'warning');
             return;
         }
 
-        if (typeof window.voidTransactionWithAuth === 'function') {
-            await window.voidTransactionWithAuth(id, async () => {
-                await window.loadRecentTwoDaysTransfers();
-            });
-            return;
-        }
-
-        const ask = await Swal.fire({
-            title: '作廢調撥紀錄',
-            input: 'text',
-            inputLabel: '作廢理由',
-            inputValue: '輸入錯誤',
-            showCancelButton: true,
-            confirmButtonText: '確認作廢',
-            cancelButtonText: '取消',
-            confirmButtonColor: '#dc3545'
-        });
-        if (!ask.isConfirmed) return;
-
+        isTransferVoiding = true;
         try {
+            if (typeof window.voidTransactionWithAuth === 'function') {
+                await window.voidTransactionWithAuth(id, async () => {
+                    await window.loadRecentTwoDaysTransfers();
+                });
+                return;
+            }
+
+            const ask = await Swal.fire({
+                title: '作廢調撥紀錄',
+                input: 'text',
+                inputLabel: '作廢理由',
+                inputValue: '輸入錯誤',
+                showCancelButton: true,
+                confirmButtonText: '確認作廢',
+                cancelButtonText: '取消',
+                confirmButtonColor: '#dc3545'
+            });
+            if (!ask.isConfirmed) return;
+
             await API.post('updateTransactionStatus', {
                 id,
                 mode: 'void',
@@ -415,6 +423,8 @@
             await Swal.fire({ icon: 'success', title: '已作廢', timer: 1100, showConfirmButton: false });
         } catch (err) {
             await Swal.fire('作廢失敗', err.message || '無法作廢', 'error');
+        } finally {
+            isTransferVoiding = false;
         }
     };
 
