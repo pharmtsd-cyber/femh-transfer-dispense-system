@@ -48,6 +48,21 @@
         if (el) el.textContent = `已選 ${selectedSapIds.size} 筆明細`;
     }
 
+    function syncSapDrugSummaryCheckboxes(container) {
+        container.querySelectorAll('.sap-drug-chk').forEach(dChk => {
+            const drugKey = dChk.getAttribute('data-drug-key') || '';
+            const rowChks = Array.from(container.querySelectorAll(`.sap-row-chk[data-drug-key="${CSS.escape(drugKey)}"]`));
+            if (!rowChks.length) {
+                dChk.checked = false;
+                dChk.indeterminate = false;
+                return;
+            }
+            const checkedCount = rowChks.filter(c => c.checked).length;
+            dChk.checked = checkedCount === rowChks.length;
+            dChk.indeterminate = checkedCount > 0 && checkedCount < rowChks.length;
+        });
+    }
+
     function rebuildSapFlowOptions(rows) {
         const sel = document.getElementById('sapFlowFilter');
         const badge = document.getElementById('sapFlowCountBadge');
@@ -123,14 +138,12 @@
             grpIdx += 1;
             const grpToken = `sap_grp_${grpIdx}`;
 
-            // 依藥品代碼排序並收合每筆紀錄，點選展開後依時間近的在最上面
             const drugMap = new Map();
             list.forEach(r => {
                 const invKey = String(r.inv_code || '').trim().toUpperCase() || '(無藥品代碼)';
                 if (!drugMap.has(invKey)) {
                     drugMap.set(invKey, {
                         inv_code: String(r.inv_code || '').trim() || '-',
-                        price_code: String(r.price_code || '').trim() || '-',
                         drug_name: String(r.drug_name || '').trim() || '',
                         items: []
                     });
@@ -147,22 +160,23 @@
                     toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at))
                 );
                 const drugQtySum = sortedItems.reduce((acc, x) => acc + Number(x.quantity || 0), 0);
-                const collapseId = `sapDrugCollapse_${grpIdx}_${dIdx}`;
+                const detailRowId = `sapDrugDetailRow_${grpIdx}_${dIdx}`;
+                const drugKey = `${grpToken}__${dg.inv_code}`;
 
                 return `
                     <tr class="bg-white">
+                        <td><input type="checkbox" class="form-check-input sap-drug-chk" data-drug-key="${API.escapeHtml(drugKey)}"></td>
                         <td><span class="badge bg-light text-dark border">${sortedItems.length} 筆</span></td>
                         <td class="font-monospace fw-bold">${API.escapeHtml(dg.inv_code)}</td>
-                        <td class="font-monospace small">${API.escapeHtml(dg.price_code)}</td>
                         <td class="text-start fw-bold">${API.escapeHtml(dg.drug_name)}</td>
                         <td class="fw-bold text-primary">${drugQtySum}</td>
                         <td>
-                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" data-bs-toggle="collapse" data-bs-target="#${API.escapeHtml(collapseId)}" aria-expanded="false">
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 sap-toggle-detail-btn" data-target-id="${API.escapeHtml(detailRowId)}" data-count="${sortedItems.length}">
                                 展開明細 (${sortedItems.length})
                             </button>
                         </td>
                     </tr>
-                    <tr class="collapse bg-light" id="${API.escapeHtml(collapseId)}">
+                    <tr class="hidden bg-light" id="${API.escapeHtml(detailRowId)}">
                         <td colspan="6" class="p-2">
                             <div class="table-responsive">
                                 <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 bg-white">
@@ -171,7 +185,6 @@
                                             <th style="width:36px;">選</th>
                                             <th>時間（台灣）</th>
                                             <th>藥品代碼</th>
-                                            <th>批價代碼</th>
                                             <th class="text-start">藥品名稱</th>
                                             <th>數量</th>
                                             <th>藥師</th>
@@ -182,10 +195,9 @@
                                     <tbody>
                                         ${sortedItems.map(r => `
                                             <tr>
-                                                <td><input type="checkbox" class="form-check-input sap-row-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(grpToken)}" ${selectedSapIds.has(Number(r.id)) ? 'checked' : ''}></td>
+                                                <td><input type="checkbox" class="form-check-input sap-row-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(grpToken)}" data-drug-key="${API.escapeHtml(drugKey)}" ${selectedSapIds.has(Number(r.id)) ? 'checked' : ''}></td>
                                                 <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
                                                 <td class="font-monospace fw-bold">${API.escapeHtml(r.inv_code || '')}</td>
-                                                <td class="font-monospace small">${API.escapeHtml(r.price_code || '-')}</td>
                                                 <td class="text-start">${API.escapeHtml(r.drug_name || '')}</td>
                                                 <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                                                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
@@ -217,9 +229,9 @@
                         <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
                             <thead class="table-light">
                                 <tr>
+                                    <th style="width:36px;">選</th>
                                     <th style="width:9%;">筆數</th>
-                                    <th style="width:14%;">藥品代碼</th>
-                                    <th style="width:14%;">批價代碼</th>
+                                    <th style="width:15%;">藥品代碼</th>
                                     <th class="text-start">藥品名稱</th>
                                     <th style="width:14%;">數量加總</th>
                                     <th style="width:16%;">明細展開</th>
@@ -233,11 +245,41 @@
         });
 
         container.innerHTML = html;
+
+        container.querySelectorAll('.sap-toggle-detail-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const targetId = btn.getAttribute('data-target-id');
+                if (!targetId) return;
+                const detailTr = document.getElementById(targetId);
+                if (!detailTr) return;
+                const isHidden = detailTr.classList.contains('hidden');
+                detailTr.classList.toggle('hidden', !isHidden);
+                const cnt = btn.getAttribute('data-count') || '0';
+                btn.textContent = isHidden ? `收合明細 (${cnt})` : `展開明細 (${cnt})`;
+            });
+        });
+
+        container.querySelectorAll('.sap-drug-chk').forEach(dChk => {
+            dChk.addEventListener('change', () => {
+                const drugKey = dChk.getAttribute('data-drug-key') || '';
+                const rowChks = Array.from(container.querySelectorAll(`.sap-row-chk[data-drug-key="${CSS.escape(drugKey)}"]`));
+                rowChks.forEach(rChk => {
+                    rChk.checked = dChk.checked;
+                    const id = Number(rChk.getAttribute('data-id'));
+                    if (dChk.checked) selectedSapIds.add(id);
+                    else selectedSapIds.delete(id);
+                });
+                syncSapDrugSummaryCheckboxes(container);
+                updateSapSelectedLabel();
+            });
+        });
+
         container.querySelectorAll('.sap-row-chk').forEach(chk => {
             chk.addEventListener('change', () => {
                 const id = Number(chk.getAttribute('data-id'));
                 if (chk.checked) selectedSapIds.add(id);
                 else selectedSapIds.delete(id);
+                syncSapDrugSummaryCheckboxes(container);
                 updateSapSelectedLabel();
             });
         });
@@ -249,6 +291,7 @@
                     chk.checked = true;
                     selectedSapIds.add(Number(chk.getAttribute('data-id')));
                 });
+                syncSapDrugSummaryCheckboxes(container);
                 updateSapSelectedLabel();
             });
         });
@@ -260,10 +303,12 @@
                     chk.checked = false;
                     selectedSapIds.delete(Number(chk.getAttribute('data-id')));
                 });
+                syncSapDrugSummaryCheckboxes(container);
                 updateSapSelectedLabel();
             });
         });
 
+        syncSapDrugSummaryCheckboxes(container);
         updateSapSelectedLabel();
     }
 
@@ -383,11 +428,15 @@
                 c.checked = true;
                 selectedSapIds.add(Number(c.getAttribute('data-id')));
             });
+            const container = document.getElementById('sapGroupedContainer');
+            if (container) syncSapDrugSummaryCheckboxes(container);
             updateSapSelectedLabel();
         });
         document.getElementById('sapDeselectAllBtn')?.addEventListener('click', () => {
             document.querySelectorAll('.sap-row-chk').forEach(c => { c.checked = false; });
             selectedSapIds.clear();
+            const container = document.getElementById('sapGroupedContainer');
+            if (container) syncSapDrugSummaryCheckboxes(container);
             updateSapSelectedLabel();
         });
 
@@ -395,4 +444,3 @@
         document.getElementById('sapBatchMarkSkipBtn')?.addEventListener('click', () => batchUpdateSapStatus('不輸入SAP'));
         document.getElementById('sapBatchClearBtn')?.addEventListener('click', () => batchUpdateSapStatus(''));
     });
-})();
