@@ -2,6 +2,8 @@
 (function () {
     let sapRowsCache = [];
     let selectedSapIds = new Set();
+    let isSapLoading = false;
+    let isSapBatchUpdating = false;
 
     function getTaipeiTodayStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
@@ -141,7 +143,7 @@
                             <tbody>
                                 ${list.map(r => `
                                     <tr>
-                                        <td><input type="checkbox" class="form-check-input sap-row-chk" data-id="${r.id}" ${selectedSapIds.has(Number(r.id)) ? 'checked' : ''}></td>
+                                        <td><input type="checkbox" class="form-check-input sap-row-chk" data-id="${API.escapeHtml(String(r.id))}" ${selectedSapIds.has(Number(r.id)) ? 'checked' : ''}></td>
                                         <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
                                         <td class="font-monospace fw-bold">${API.escapeHtml(r.inv_code || '')}</td>
                                         <td class="font-monospace small">${API.escapeHtml(r.price_code || '-')}</td>
@@ -172,10 +174,17 @@
     }
 
     async function fetchSapSummary() {
+        if (isSapLoading) return;
         const startDate = document.getElementById('sapStartDate')?.value || '';
         const endDate = document.getElementById('sapEndDate')?.value || '';
+        if (startDate && endDate && endDate < startDate) {
+            await Swal.fire('日期區間錯誤', '結束日期不可早於開始日期', 'warning');
+            return;
+        }
+
         const isCtrl = document.getElementById('sapIsCtrl')?.value || '全部';
 
+        isSapLoading = true;
         try {
             const rows = await API.get('getTransactions', {
                 startDate,
@@ -184,20 +193,31 @@
                 isCtrl
             });
             sapRowsCache = Array.isArray(rows) ? rows : [];
+            const validIds = new Set(
+                sapRowsCache
+                    .filter(r => r.record_status !== '已作廢')
+                    .map(r => Number(r.id))
+            );
+            selectedSapIds = new Set(Array.from(selectedSapIds).filter(id => validIds.has(id)));
             rebuildSapFlowOptions(sapRowsCache);
             renderSapGroupedView();
         } catch (err) {
             console.warn('查詢藥庫SAP登帳匯總失敗:', err);
+        } finally {
+            isSapLoading = false;
         }
     }
 
     async function batchUpdateSapStatus(sapStatus) {
+        if (isSapBatchUpdating) return;
         const ids = Array.from(selectedSapIds);
         if (!ids.length) {
             await Swal.fire('請先勾選', '請先勾選要更新 SAP 狀態的明細', 'warning');
             return;
         }
         const reason = (document.getElementById('sapBatchReasonInput')?.value || '').trim();
+
+        isSapBatchUpdating = true;
         try {
             await API.post('updateSapStatus', {
                 ids,
@@ -211,6 +231,8 @@
             await Swal.fire({ icon: 'success', title: '已更新 SAP 狀態', timer: 1200, showConfirmButton: false });
         } catch (err) {
             await Swal.fire('更新失敗', err.message || '無法更新 SAP 狀態', 'error');
+        } finally {
+            isSapBatchUpdating = false;
         }
     }
 
@@ -257,8 +279,8 @@
         });
         document.getElementById('sapDownloadCsvBtn')?.addEventListener('click', downloadSapCsv);
 
-        ['sapFlowFilter', 'sapDrugKeyword', 'sapIsCtrl', 'sapStatusFilter'].forEach(id => {
-            document.getElementById(id)?.addEventListener('input', renderSapGroupedView);
+        document.getElementById('sapDrugKeyword')?.addEventListener('input', renderSapGroupedView);
+        ['sapFlowFilter', 'sapIsCtrl', 'sapStatusFilter'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', renderSapGroupedView);
         });
 
