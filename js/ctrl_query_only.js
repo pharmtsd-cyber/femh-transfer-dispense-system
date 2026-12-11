@@ -2,6 +2,13 @@
 (function () {
     let ctrlQueryRowsCache = [];
     let stationHandoversCache = [];
+    let isQueryLoading = false;
+
+    function escapeJsSingleQuote(val) {
+        return String(val ?? '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'");
+    }
 
     function getTaipeiTodayStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
@@ -87,7 +94,7 @@
     }
 
     window.openCtrlQueryDetailModal = async function (txId) {
-        const r = ctrlQueryRowsCache.find(item => Number(item.id) === Number(txId));
+        const r = ctrlQueryRowsCache.find(item => String(item.id) === String(txId));
         if (!r) return;
 
         const createdTp = toTaipeiTimeStr(r.created_at);
@@ -187,7 +194,7 @@
             : '-';
 
         const detailBtnHtml = hasModifiedOrVoidRecord(r)
-            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" onclick="openCtrlQueryDetailModal(${r.id})">詳細</button>`
+            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" onclick="openCtrlQueryDetailModal('${escapeJsSingleQuote(r.id)}')">詳細</button>`
             : '';
 
         return `
@@ -290,22 +297,31 @@
     }
 
     window.fetchCtrlQueryOnlyFromDB = async function () {
+        if (isQueryLoading) return;
         const today = getTaipeiTodayStr();
         const sEl = document.getElementById('ctrlQueryStartDate');
         const eEl = document.getElementById('ctrlQueryEndDate');
         if (sEl && !sEl.value) sEl.value = today;
         if (eEl && !eEl.value) eEl.value = today;
 
+        const startDate = sEl?.value || today;
+        const endDate = eEl?.value || today;
+        if (startDate && endDate && endDate < startDate) {
+            await Swal.fire('日期區間錯誤', '結束日期不可早於開始日期', 'warning');
+            return;
+        }
+
         const stationFilter = document.getElementById('ctrlQueryStationFilter')?.value || '全部';
         const hoStation = stationFilter !== '全部'
             ? stationFilter
             : (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
 
+        isQueryLoading = true;
         try {
             const [rows, hoList] = await Promise.all([
                 API.get('getTransactions', {
-                    startDate: sEl?.value || today,
-                    endDate: eEl?.value || today,
+                    startDate,
+                    endDate,
                     category: '全部',
                     isCtrl: '1'
                 }),
@@ -316,7 +332,18 @@
             renderQueryView();
         } catch (err) {
             console.warn('查詢管制藥紀錄失敗:', err);
+        } finally {
+            isQueryLoading = false;
         }
+    };
+
+    window.initCtrlQueryOnlySection = async function () {
+        const today = getTaipeiTodayStr();
+        const sEl = document.getElementById('ctrlQueryStartDate');
+        const eEl = document.getElementById('ctrlQueryEndDate');
+        if (sEl && !sEl.value) sEl.value = today;
+        if (eEl && !eEl.value) eEl.value = today;
+        await window.fetchCtrlQueryOnlyFromDB();
     };
 
     function downloadQueryCsv() {
@@ -360,8 +387,8 @@
     document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('ctrlQuerySearchBtn')?.addEventListener('click', window.fetchCtrlQueryOnlyFromDB);
         document.getElementById('ctrlQueryDownloadCsvBtn')?.addEventListener('click', downloadQueryCsv);
-        ['ctrlQueryStationFilter', 'ctrlQueryTypeFilter', 'ctrlQueryKeyword', 'ctrlQueryReviewStatus'].forEach(id => {
-            document.getElementById(id)?.addEventListener('input', renderQueryView);
+        document.getElementById('ctrlQueryKeyword')?.addEventListener('input', renderQueryView);
+        ['ctrlQueryStationFilter', 'ctrlQueryTypeFilter', 'ctrlQueryReviewStatus'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', renderQueryView);
         });
     });
