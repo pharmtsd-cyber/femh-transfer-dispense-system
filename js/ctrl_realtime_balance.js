@@ -1,5 +1,12 @@
 // js/ctrl_realtime_balance.js
 (function () {
+    let isFetchingRealtimeBalance = false;
+
+    function toSafeNumber(val, fallback = 0) {
+        const n = Number(val);
+        return Number.isFinite(n) ? n : fallback;
+    }
+
     function getCurrentStation() {
         return (
             window.currentUser?.station ||
@@ -13,7 +20,7 @@
         if (!rawObj || typeof rawObj !== 'object') return out;
         Object.entries(rawObj).forEach(([k, v]) => {
             const key = String(k || '').trim().toUpperCase();
-            if (key) out[key] = Number(v ?? 0);
+            if (key) out[key] = toSafeNumber(v, 0);
         });
         return out;
     }
@@ -26,12 +33,15 @@
     }
 
     window.openCtrlRealtimeBalanceModal = async function (mode = 'dispense') {
+        if (isFetchingRealtimeBalance) return;
+
         const station = getCurrentStation();
         if (!station) {
             await Swal.fire('缺少單位資訊', '無法取得目前登入單位', 'warning');
             return;
         }
 
+        isFetchingRealtimeBalance = true;
         if (typeof Swal !== 'undefined') {
             Swal.fire({
                 title: '查詢即時結存中...',
@@ -46,8 +56,10 @@
         try {
             payload = await API.get('getCtrlRealtimeBalances', { station });
         } catch (err) {
-            await Swal.fire('查詢失敗', err.message || '無法取得即時結存量', 'error');
+            await Swal.fire('查詢失敗', err?.message || '無法取得即時結存量', 'error');
             return;
+        } finally {
+            isFetchingRealtimeBalance = false;
         }
 
         const balMap = normalizeUpperKeyMap(payload?.balances);
@@ -75,9 +87,12 @@
             return rows.map(d => {
                 const inv = String(d.inv_code || '').trim();
                 const invUpper = inv.toUpperCase();
-                const bal = Number(balMap[invUpper] ?? 0);
+                const bal = toSafeNumber(balMap[invUpper], 0);
                 const st = statsMap[invUpper] || { transfer_qty: 0, dispense_qty: 0, return_qty: 0 };
-                const netShift = Number(st.transfer_qty || 0) - Number(st.dispense_qty || 0) + Number(st.return_qty || 0);
+                const netShift =
+                    toSafeNumber(st.transfer_qty, 0) -
+                    toSafeNumber(st.dispense_qty, 0) +
+                    toSafeNumber(st.return_qty, 0);
                 const netText = netShift > 0 ? `+${netShift}` : `${netShift}`;
                 const balCls = bal < 0 ? 'text-danger' : (bal > 0 ? 'text-primary' : 'text-secondary');
 
@@ -87,7 +102,7 @@
                         <td class="font-monospace small">${API.escapeHtml(d.price_code || '-')}</td>
                         <td class="text-start fw-bold">${API.escapeHtml(d.drug_name || '')}</td>
                         <td class="small text-muted">${API.escapeHtml(netText)}</td>
-                        <td class="fw-bold fs-6 ${balCls}">${bal}</td>
+                        <td class="fw-bold fs-6 ${balCls}">${API.escapeHtml(String(bal))}</td>
                     </tr>
                 `;
             }).join('');
