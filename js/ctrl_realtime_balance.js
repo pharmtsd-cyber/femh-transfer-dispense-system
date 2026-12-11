@@ -133,18 +133,3 @@
         });
     };
 })();
-```[cite: 10, 11, 13]
-
----
-
-### 2. `index.html` 引入方式
-
-在 `index.html` 最下方的 `<script>` 區塊中（建議放在 `js/ctrl_drug.js` 與 `js/ctrl_return.js` 之後），加上這一行即可啟用：
-
-```html
-<script src="js/ctrl_realtime_balance.js"></script>
-```[cite: 11]
-
-*Verification:* 新增 `js/ctrl_realtime_balance.js` 並在 `index.html` 引入後按 `Ctrl + F5` 重新整理，點選調劑或退藥分頁的「📊 查看目前即時結存量」即可查詢並顯示即時結存彈窗[cite: 11, 13]。
-
-<FollowUp label="這一步完成後，接下來你想進行哪一個階段或模組的確認？" query="即時結存彈窗已完成，接下來我想確認其他模組或測試項目。"/>
