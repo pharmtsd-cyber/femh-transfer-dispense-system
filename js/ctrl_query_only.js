@@ -293,7 +293,6 @@
         container.innerHTML = activeSegments.map(seg => {
             const list = [...buckets[seg]].sort((a, b) => toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at)));
             const normalList = list.filter(x => x.record_status !== '已作廢');
-            const sumQty = normalList.reduce((acc, x) => acc + Number(x.quantity || 0), 0);
             const hdrCls = seg === '開門班'
                 ? 'bg-success bg-opacity-10 text-success'
                 : (seg === '交接班'
@@ -312,7 +311,7 @@
                             <strong>${API.escapeHtml(seg)}</strong>
                             ${jumpBtnHtml}
                         </div>
-                        <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${list.length} 筆）｜正常數量加總：${sumQty}</span>
+                        <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${list.length} 筆）</span>
                     </div>
                     <div class="table-responsive">
                         <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
