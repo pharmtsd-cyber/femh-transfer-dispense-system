@@ -358,7 +358,7 @@
 
         if (ctrlHistMode === 'list') {
             const sorted = [...rows].sort((a, b) => toTaipeiStr(b.created_at).localeCompare(toTaipeiStr(a.created_at)));
-            if (groupBadge) groupBadge.textContent = '清單模式';
+            if (groupBadge) groupBadge.textContent = '時間模式';
             container.innerHTML = `
                 <div class="table-responsive">
                     <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
@@ -369,8 +369,8 @@
             `;
         } else {
             const sectionOrder = [
-                '調撥管制藥（一般調撥）',
                 '調撥管制藥（藥庫批次調撥）',
+                '調撥管制藥（一般調撥）',
                 '退藥',
                 '調劑'
             ];
@@ -386,7 +386,6 @@
             container.innerHTML = orderedKeys.map((k, idx) => {
                 const list = groups[k];
                 const normalList = list.filter(x => !isVoidRow(x));
-                const sumQty = normalList.reduce((acc, x) => acc + Number(x.quantity || 0), 0);
                 const unreviewedCount = normalList.filter(x => (x.sap_status || '').trim() !== '已覆核').length;
                 const grpToken = `grp_${idx}`;
                 return `
@@ -394,7 +393,7 @@
                         <div class="card-header bg-danger bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
                             <div>
                                 <strong class="text-danger me-2">${API.escapeHtml(k)}</strong>
-                                <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${list.length} 筆）｜待覆核：${unreviewedCount} 筆｜正常數量加總：${sumQty}</span>
+                                <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${list.length} 筆）｜待覆核：${unreviewedCount} 筆</span>
                             </div>
                             <div class="d-flex gap-1">
                                 <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此作業</button>
