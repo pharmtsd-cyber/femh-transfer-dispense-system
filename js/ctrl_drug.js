@@ -4,6 +4,15 @@
     let selectedCtrlDayOffset = 0; // 0: 今日, 1: 昨日
     let selectedCtrlOperator = null;
     let selectedCtrlDrug = null;
+    let isDispenseSubmitting = false;
+    let opActiveIdx = -1;
+    let drugActiveIdx = -1;
+
+    function escapeJsSingleQuote(val) {
+        return String(val ?? '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'");
+    }
 
     function getTaipeiDateStr(offsetDays = 0) {
         const ms = Date.now() + 8 * 3600 * 1000 - offsetDays * 86400 * 1000;
@@ -126,7 +135,7 @@
     function renderActionCellWithSapGuard(r, voidFnName) {
         if (r.record_status === '已作廢') {
             const voidDt = toTaipeiTimeStr(r.updated_at || '');
-            return `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(voidDt)}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`;
+            return `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${escapeJsSingleQuote(r.void_name || '')}','${escapeJsSingleQuote(r.void_emp_id || '')}','${escapeJsSingleQuote(voidDt)}','${escapeJsSingleQuote(r.void_reason || '')}')">詳細</button>`;
         }
 
         if (isEnteredSapRecord(r)) {
@@ -139,7 +148,7 @@
             `;
         }
 
-        return `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="${voidFnName}(${r.id})">作廢</button>`;
+        return `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="${voidFnName}('${escapeJsSingleQuote(r.id)}')">作廢</button>`;
     }
 
     function formatWorkItemCell(r) {
@@ -333,9 +342,16 @@
     };
 
     window.voidCtrlDispenseRecord = async function (id) {
-        const target = ctrlRowsCache.find(r => Number(r.id) === Number(id));
+        const target = ctrlRowsCache.find(r => String(r.id) === String(id));
         if (target && isEnteredSapRecord(target)) {
             await Swal.fire('無法作廢', '此筆紀錄已入 SAP，不可作廢', 'warning');
+            return;
+        }
+
+        if (typeof window.voidTransactionWithAuth === 'function') {
+            await window.voidTransactionWithAuth(id, async () => {
+                await window.loadTodayCtrlList();
+            });
             return;
         }
 
@@ -366,7 +382,26 @@
         }
     };
 
+    function resetManualDispenseFields() {
+        selectedCtrlDrug = null;
+        drugActiveIdx = -1;
+        const drugInp = document.getElementById('ctrlDrugSearchInput');
+        const drugList = document.getElementById('ctrl-autocomplete-list');
+        const qtyInp = document.getElementById('ctrlManualQtyInput');
+        const patInp = document.getElementById('ctrlManualPatientNo');
+        const preInp = document.getElementById('ctrlManualPrescribeNo');
+        const dateInp = document.getElementById('ctrlManualPrescribeDate');
+        if (drugInp) drugInp.value = '';
+        if (drugList) drugList.innerHTML = '';
+        if (qtyInp) qtyInp.value = '';
+        if (patInp) patInp.value = '';
+        if (preInp) preInp.value = '';
+        if (dateInp) dateInp.value = getTaipeiDateStr(0);
+        document.getElementById('ctrlManualQtySection')?.classList.add('hidden');
+    }
+
     async function submitCtrlDispense({ drug, qty, inputMode, rawBarcode = '', prescribeDate = '', patientNo = '', prescribeNo = '' }) {
+        if (isDispenseSubmitting) return;
         const unlocked = await window.ensureCtrlOperationUnlocked?.('1-3級管藥調劑');
         if (unlocked === false) return;
 
@@ -377,6 +412,7 @@
 
         if (!selectedCtrlOperator?.empId) {
             await Swal.fire('缺少操作藥師', '請先選擇操作藥師', 'warning');
+            document.getElementById('ctrlOperatorSearchInput')?.focus();
             return;
         }
         if (!drug?.inv_code || isNaN(absQty) || absQty <= 0) {
@@ -384,27 +420,56 @@
             return;
         }
 
-        await API.post('createTransaction', {
-            record_category: '調劑',
-            station,
-            action_type: actionType,
-            is_ctrl: 1,
-            price_code: drug.price_code || '',
-            inv_code: drug.inv_code,
-            drug_name: drug.drug_name || '',
-            quantity: -absQty,
-            input_mode: inputMode,
-            raw_barcode: rawBarcode,
-            prescribe_date: prescribeDate || getTaipeiDateStr(0),
-            patient_no: patientNo || '',
-            prescribe_no: prescribeNo || '',
-            operator_id: selectedCtrlOperator.empId,
-            operator_name: selectedCtrlOperator.name,
-            remark
+        isDispenseSubmitting = true;
+        try {
+            await API.post('createTransaction', {
+                record_category: '調劑',
+                station,
+                action_type: actionType,
+                is_ctrl: 1,
+                price_code: drug.price_code || '',
+                inv_code: drug.inv_code,
+                drug_name: drug.drug_name || '',
+                quantity: -absQty,
+                input_mode: inputMode,
+                raw_barcode: rawBarcode,
+                prescribe_date: prescribeDate || getTaipeiDateStr(0),
+                patient_no: patientNo || '',
+                prescribe_no: prescribeNo || '',
+                operator_id: selectedCtrlOperator.empId,
+                operator_name: selectedCtrlOperator.name,
+                remark
+            });
+
+            checkCtrlWorkItemAlert();
+            await window.loadTodayCtrlList();
+        } finally {
+            isDispenseSubmitting = false;
+        }
+    }
+
+    function highlightAutocomplete(listEl, activeIdx) {
+        if (!listEl) return;
+        const items = Array.from(listEl.querySelectorAll('.autocomplete-item'));
+        items.forEach((el, idx) => {
+            const active = idx === activeIdx;
+            el.classList.toggle('active', active);
+            el.style.backgroundColor = active ? '#e7f1ff' : '';
+            if (active) el.scrollIntoView({ block: 'nearest' });
         });
-        
-        checkCtrlWorkItemAlert();
-        await window.loadTodayCtrlList();
+    }
+
+    function selectCtrlDrugItem(d, drugInp, drugList) {
+        selectedCtrlDrug = d;
+        drugActiveIdx = -1;
+        if (drugInp) drugInp.value = `${d.inv_code} - ${d.drug_name}`;
+        if (drugList) drugList.innerHTML = '';
+        const sel = document.getElementById('ctrlManualSelectedDrug');
+        if (sel) sel.textContent = `${d.inv_code} - ${d.drug_name}`;
+        const pDateEl = document.getElementById('ctrlManualPrescribeDate');
+        if (pDateEl && !pDateEl.value) pDateEl.value = getTaipeiDateStr(0);
+        document.getElementById('ctrlManualQtySection')?.classList.remove('hidden');
+        document.getElementById('ctrlManualPatientNo')?.focus();
     }
 
     window.initCtrlDrugSection = function () {
@@ -452,9 +517,12 @@
 
         document.getElementById('ctrlResetOperatorBtn')?.addEventListener('click', () => {
             selectedCtrlOperator = null;
+            opActiveIdx = -1;
             const inp = document.getElementById('ctrlOperatorSearchInput');
+            const list = document.getElementById('ctrl-operator-autocomplete-list');
             const disp = document.getElementById('ctrlOperatorDisplay');
             if (inp) inp.value = '';
+            if (list) list.innerHTML = '';
             if (disp) disp.textContent = '已重置，請輸入員編或姓名';
             inp?.focus();
         });
@@ -463,12 +531,15 @@
         const opList = document.getElementById('ctrl-operator-autocomplete-list');
         opInp?.addEventListener('input', () => {
             const q = opInp.value.trim().toUpperCase();
+            opActiveIdx = -1;
             if (!opList) return;
             opList.innerHTML = '';
             if (!q) return;
-            (window.realUserDB || []).filter(u =>
+            const matches = (window.realUserDB || []).filter(u =>
                 (u.user_id || '').toUpperCase().includes(q) || (u.name || '').toUpperCase().includes(q)
-            ).slice(0, 12).forEach(u => {
+            ).slice(0, 12);
+
+            matches.forEach((u, idx) => {
                 const div = document.createElement('div');
                 div.className = 'autocomplete-item p-2 border-bottom';
                 div.style.cursor = 'pointer';
@@ -479,9 +550,37 @@
                     const disp = document.getElementById('ctrlOperatorDisplay');
                     if (disp) disp.textContent = `已選藥師：${u.name} (${u.user_id})`;
                     opList.innerHTML = '';
+                    opActiveIdx = -1;
+                });
+                div.addEventListener('mouseenter', () => {
+                    opActiveIdx = idx;
+                    highlightAutocomplete(opList, opActiveIdx);
                 });
                 opList.appendChild(div);
             });
+
+            if (matches.length) {
+                opActiveIdx = 0;
+                highlightAutocomplete(opList, 0);
+            }
+        });
+
+        opInp?.addEventListener('keydown', (e) => {
+            if (!opList) return;
+            const items = Array.from(opList.querySelectorAll('.autocomplete-item'));
+            if (!items.length) return;
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                opActiveIdx = opActiveIdx < 0 ? 0 : (opActiveIdx + 1) % items.length;
+                highlightAutocomplete(opList, opActiveIdx);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                opActiveIdx = opActiveIdx <= 0 ? items.length - 1 : opActiveIdx - 1;
+                highlightAutocomplete(opList, opActiveIdx);
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                items[opActiveIdx >= 0 ? opActiveIdx : 0]?.click();
+            }
         });
 
         // 1-3級管藥調劑：僅搜尋可用管制藥品項
@@ -489,31 +588,62 @@
         const drugList = document.getElementById('ctrl-autocomplete-list');
         drugInp?.addEventListener('input', () => {
             const q = drugInp.value.trim().toUpperCase();
+            drugActiveIdx = -1;
             if (!drugList) return;
             drugList.innerHTML = '';
             if (!q) return;
-            getActiveCtrlDrugsOnly().filter(d =>
+            const matches = getActiveCtrlDrugsOnly().filter(d =>
                 (d.price_code || '').toUpperCase().includes(q) ||
                 (d.inv_code || '').toUpperCase().includes(q) ||
                 (d.drug_name || '').toUpperCase().includes(q)
-            ).slice(0, 15).forEach(d => {
+            ).slice(0, 15);
+
+            matches.forEach((d, idx) => {
                 const div = document.createElement('div');
                 div.className = 'autocomplete-item p-2 border-bottom';
                 div.style.cursor = 'pointer';
                 div.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong>｜${API.escapeHtml(d.drug_name)}`;
-                div.addEventListener('click', () => {
-                    selectedCtrlDrug = d;
-                    drugInp.value = `${d.inv_code} - ${d.drug_name}`;
-                    drugList.innerHTML = '';
-                    const sel = document.getElementById('ctrlManualSelectedDrug');
-                    if (sel) sel.textContent = `${d.inv_code} - ${d.drug_name}`;
-                    const pDateEl = document.getElementById('ctrlManualPrescribeDate');
-                    if (pDateEl && !pDateEl.value) pDateEl.value = getTaipeiDateStr(0);
-                    document.getElementById('ctrlManualQtySection')?.classList.remove('hidden');
-                    document.getElementById('ctrlManualPatientNo')?.focus();
+                div.addEventListener('click', () => selectCtrlDrugItem(d, drugInp, drugList));
+                div.addEventListener('mouseenter', () => {
+                    drugActiveIdx = idx;
+                    highlightAutocomplete(drugList, drugActiveIdx);
                 });
                 drugList.appendChild(div);
             });
+
+            if (matches.length) {
+                drugActiveIdx = 0;
+                highlightAutocomplete(drugList, 0);
+            }
+        });
+
+        drugInp?.addEventListener('keydown', (e) => {
+            if (!drugList) return;
+            const items = Array.from(drugList.querySelectorAll('.autocomplete-item'));
+            if (!items.length) return;
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                drugActiveIdx = drugActiveIdx < 0 ? 0 : (drugActiveIdx + 1) % items.length;
+                highlightAutocomplete(drugList, drugActiveIdx);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                drugActiveIdx = drugActiveIdx <= 0 ? items.length - 1 : drugActiveIdx - 1;
+                highlightAutocomplete(drugList, drugActiveIdx);
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                items[drugActiveIdx >= 0 ? drugActiveIdx : 0]?.click();
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            if (opInp && opList && e.target !== opInp && !opList.contains(e.target)) {
+                opList.innerHTML = '';
+                opActiveIdx = -1;
+            }
+            if (drugInp && drugList && e.target !== drugInp && !drugList.contains(e.target)) {
+                drugList.innerHTML = '';
+                drugActiveIdx = -1;
+            }
         });
 
         const barInp = document.getElementById('ctrlBarcodeInput');
@@ -527,6 +657,7 @@
         barInp?.addEventListener('keydown', async (e) => {
             if (e.key !== 'Enter') return;
             e.preventDefault();
+            if (isDispenseSubmitting) return;
             const raw = sanitizeBarcodeText(e.target.value);
             if (!raw) return;
 
@@ -563,6 +694,7 @@
         document.getElementById('ctrlManualQtyInput')?.addEventListener('keydown', async (e) => {
             if (e.key !== 'Enter') return;
             e.preventDefault();
+            if (isDispenseSubmitting) return;
             const qty = parseInt(e.target.value, 10);
             if (!selectedCtrlDrug || isNaN(qty) || qty <= 0) return;
             try {
@@ -574,12 +706,7 @@
                     patientNo: (document.getElementById('ctrlManualPatientNo')?.value || '').trim(),
                     prescribeNo: (document.getElementById('ctrlManualPrescribeNo')?.value || '').trim()
                 });
-                e.target.value = '';
-                selectedCtrlDrug = null;
-                if (drugInp) drugInp.value = '';
-                if (document.getElementById('ctrlManualPatientNo')) document.getElementById('ctrlManualPatientNo').value = '';
-                if (document.getElementById('ctrlManualPrescribeNo')) document.getElementById('ctrlManualPrescribeNo').value = '';
-                document.getElementById('ctrlManualQtySection')?.classList.add('hidden');
+                resetManualDispenseFields();
                 drugInp?.focus();
             } catch (err) {
                 await Swal.fire('調劑失敗', err.message || '寫入失敗', 'error');
