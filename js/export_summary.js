@@ -70,6 +70,10 @@
         return sapSt === '已輸入SAP' || sapSt === '已覆核';
     }
 
+    function isSelectableRow(r) {
+        return Boolean(r && r.record_status !== '已作廢' && !isLockedBySap(r));
+    }
+
     function renderSapBadgeHtml(r) {
         if (r.record_status === '已作廢') {
             return '<span class="badge bg-secondary">已作廢</span>';
@@ -122,6 +126,21 @@
     function updateSelectedLabel() {
         const el = document.getElementById('expSelectedCountLabel');
         if (el) el.textContent = `已選 ${selectedExportIds.size} 筆明細`;
+    }
+
+    function syncDrugSummaryCheckboxes(container) {
+        container.querySelectorAll('.exp-drug-chk').forEach(dChk => {
+            const drugKey = dChk.getAttribute('data-drug-key') || '';
+            const rowChks = Array.from(container.querySelectorAll(`.exp-row-chk[data-drug-key="${CSS.escape(drugKey)}"]`));
+            if (!rowChks.length) {
+                dChk.checked = false;
+                dChk.indeterminate = false;
+                return;
+            }
+            const checkedCount = rowChks.filter(c => c.checked).length;
+            dChk.checked = checkedCount === rowChks.length;
+            dChk.indeterminate = checkedCount > 0 && checkedCount < rowChks.length;
+        });
     }
 
     function rebuildFlowCheckboxes(rows) {
@@ -186,10 +205,9 @@
         });
     }
 
-    function renderDetailRowHtml(r, groupAttr = '') {
+    function renderDetailRowHtml(r, groupAttr = '', drugKeyAttr = '') {
         const voided = r.record_status === '已作廢';
-        const lockedSap = isLockedBySap(r);
-        const canCheck = !voided && !lockedSap;
+        const canCheck = isSelectableRow(r);
         const orderNo = formatOrderNo(r);
         const patientNo = formatPatientNo(r);
         const nonTodayDate = formatNonTodayPrescribeDate(r);
@@ -202,7 +220,7 @@
 
         return `
             <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
-                <td>${canCheck ? `<input type="checkbox" class="form-check-input exp-row-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(groupAttr)}" ${selectedExportIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}</td>
+                <td>${canCheck ? `<input type="checkbox" class="form-check-input exp-row-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(groupAttr)}" data-drug-key="${API.escapeHtml(drugKeyAttr)}" ${selectedExportIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}</td>
                 <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
                 <td class="font-monospace small">${API.escapeHtml(orderNo)}</td>
                 <td class="font-monospace small">${API.escapeHtml(patientNo)}</td>
@@ -242,11 +260,40 @@
     }
 
     function bindGroupSelectionEvents(container) {
+        container.querySelectorAll('.exp-toggle-detail-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const targetId = btn.getAttribute('data-target-id');
+                if (!targetId) return;
+                const detailTr = document.getElementById(targetId);
+                if (!detailTr) return;
+                const isHidden = detailTr.classList.contains('hidden');
+                detailTr.classList.toggle('hidden', !isHidden);
+                const cnt = btn.getAttribute('data-count') || '0';
+                btn.textContent = isHidden ? `收合明細 (${cnt})` : `展開明細 (${cnt})`;
+            });
+        });
+
+        container.querySelectorAll('.exp-drug-chk').forEach(dChk => {
+            dChk.addEventListener('change', () => {
+                const drugKey = dChk.getAttribute('data-drug-key') || '';
+                const rowChks = Array.from(container.querySelectorAll(`.exp-row-chk[data-drug-key="${CSS.escape(drugKey)}"]`));
+                rowChks.forEach(rChk => {
+                    rChk.checked = dChk.checked;
+                    const id = Number(rChk.getAttribute('data-id'));
+                    if (dChk.checked) selectedExportIds.add(id);
+                    else selectedExportIds.delete(id);
+                });
+                syncDrugSummaryCheckboxes(container);
+                updateSelectedLabel();
+            });
+        });
+
         container.querySelectorAll('.exp-row-chk').forEach(chk => {
             chk.addEventListener('change', () => {
                 const id = Number(chk.getAttribute('data-id'));
                 if (chk.checked) selectedExportIds.add(id);
                 else selectedExportIds.delete(id);
+                syncDrugSummaryCheckboxes(container);
                 updateSelectedLabel();
             });
         });
@@ -258,6 +305,7 @@
                     chk.checked = true;
                     selectedExportIds.add(Number(chk.getAttribute('data-id')));
                 });
+                syncDrugSummaryCheckboxes(container);
                 updateSelectedLabel();
             });
         });
@@ -269,9 +317,12 @@
                     chk.checked = false;
                     selectedExportIds.delete(Number(chk.getAttribute('data-id')));
                 });
+                syncDrugSummaryCheckboxes(container);
                 updateSelectedLabel();
             });
         });
+
+        syncDrugSummaryCheckboxes(container);
     }
 
     function renderFlowModeHtml(rows) {
@@ -288,11 +339,7 @@
         groups.forEach((list, flowTitle) => {
             groupIdx += 1;
             const grpToken = `flow_${groupIdx}`;
-            const sumQty = list
-                .filter(x => x.record_status !== '已作廢')
-                .reduce((acc, x) => acc + Number(x.quantity || 0), 0);
 
-            // 依藥品代碼排序並收合每筆紀錄，點選展開後依時間近的在最上面
             const drugMap = new Map();
             list.forEach(r => {
                 const invKey = String(r.inv_code || '').trim().toUpperCase() || '(無藥品代碼)';
@@ -315,31 +362,34 @@
                 const sortedItems = [...dg.items].sort((a, b) =>
                     toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at))
                 );
-                const drugSumQty = sortedItems
+                const drugQtySum = sortedItems
                     .filter(x => x.record_status !== '已作廢')
                     .reduce((acc, x) => acc + Number(x.quantity || 0), 0);
-                const collapseId = `expDrugCollapse_${groupIdx}_${dIdx}`;
+                const detailRowId = `expDrugDetailRow_${groupIdx}_${dIdx}`;
+                const drugKey = `${grpToken}__${dg.inv_code}`;
+                const hasSelectable = sortedItems.some(isSelectableRow);
 
                 return `
-                    <tr class="table-white">
+                    <tr class="bg-white">
+                        <td>${hasSelectable ? `<input type="checkbox" class="form-check-input exp-drug-chk" data-drug-key="${API.escapeHtml(drugKey)}">` : '-'}</td>
                         <td><span class="badge bg-light text-dark border">${sortedItems.length} 筆</span></td>
                         <td class="font-monospace fw-bold">${API.escapeHtml(dg.inv_code)}</td>
                         <td class="font-monospace small">${API.escapeHtml(dg.price_code)}</td>
                         <td class="text-start fw-bold">${API.escapeHtml(dg.drug_name)}</td>
-                        <td class="fw-bold text-primary">${drugSumQty}</td>
+                        <td class="fw-bold text-primary">${drugQtySum}</td>
                         <td>
-                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" data-bs-toggle="collapse" data-bs-target="#${API.escapeHtml(collapseId)}" aria-expanded="false">
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 exp-toggle-detail-btn" data-target-id="${API.escapeHtml(detailRowId)}" data-count="${sortedItems.length}">
                                 展開明細 (${sortedItems.length})
                             </button>
                         </td>
                     </tr>
-                    <tr class="collapse bg-light" id="${API.escapeHtml(collapseId)}">
-                        <td colspan="6" class="p-2">
+                    <tr class="hidden bg-light" id="${API.escapeHtml(detailRowId)}">
+                        <td colspan="7" class="p-2">
                             <div class="table-responsive">
                                 <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 bg-white">
                                     ${renderDetailTableHeader()}
                                     <tbody>
-                                        ${sortedItems.map(r => renderDetailRowHtml(r, grpToken)).join('')}
+                                        ${sortedItems.map(r => renderDetailRowHtml(r, grpToken, drugKey)).join('')}
                                     </tbody>
                                 </table>
                             </div>
@@ -353,7 +403,7 @@
                     <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
                         <div>
                             <strong class="text-primary me-2">${API.escapeHtml(flowTitle)}</strong>
-                            <span class="small fw-bold">共 ${list.length} 筆（${sortedDrugs.length} 種藥品）｜正常數量加總：${sumQty}</span>
+                            <span class="small fw-bold">共 ${list.length} 筆（${sortedDrugs.length} 種藥品）</span>
                         </div>
                         <div class="d-flex gap-1">
                             <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 exp-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此段</button>
@@ -364,12 +414,13 @@
                         <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
                             <thead class="table-light">
                                 <tr>
+                                    <th style="width:36px;">選</th>
                                     <th style="width:9%;">筆數</th>
                                     <th style="width:14%;">藥品代碼</th>
                                     <th style="width:14%;">批價代碼</th>
                                     <th class="text-start">藥品名稱</th>
-                                    <th style="width:14%;">數量加總</th>
-                                    <th style="width:16%;">明細展開</th>
+                                    <th style="width:13%;">數量加總</th>
+                                    <th style="width:15%;">明細展開</th>
                                 </tr>
                             </thead>
                             <tbody>${collapsedDrugRowsHtml}</tbody>
@@ -415,7 +466,7 @@
                         <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
                             ${renderDetailTableHeader()}
                             <tbody>
-                                ${list.map(r => renderDetailRowHtml(r, grpToken)).join('')}
+                                ${list.map(r => renderDetailRowHtml(r, grpToken, '')).join('')}
                             </tbody>
                         </table>
                     </div>
@@ -474,7 +525,7 @@
             exportRowsCache = Array.isArray(rows) ? rows : [];
             const validIdSet = new Set(
                 exportRowsCache
-                    .filter(r => r.record_status !== '已作廢' && !isLockedBySap(r))
+                    .filter(isSelectableRow)
                     .map(r => Number(r.id))
             );
             selectedExportIds = new Set(Array.from(selectedExportIds).filter(id => validIdSet.has(id)));
@@ -589,7 +640,7 @@
             if (isBatchVoiding) return;
             const ids = Array.from(selectedExportIds).filter(id => {
                 const r = exportRowsCache.find(item => Number(item.id) === Number(id));
-                return r && r.record_status !== '已作廢' && !isLockedBySap(r);
+                return isSelectableRow(r);
             });
             if (!ids.length) {
                 await Swal.fire('請先勾選', '請勾選可作廢的調撥明細（已作廢或已入 SAP 不可作廢）', 'warning');
