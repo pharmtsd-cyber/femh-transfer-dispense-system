@@ -219,7 +219,7 @@
 
         isSapBatchUpdating = true;
         try {
-            await API.post('updateSapStatus', {
+            await API.post('updateTransactionSapStatus', {
                 ids,
                 sap_status: sapStatus,
                 sap_reason: reason,
