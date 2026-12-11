@@ -444,3 +444,4 @@
         document.getElementById('sapBatchMarkSkipBtn')?.addEventListener('click', () => batchUpdateSapStatus('不輸入SAP'));
         document.getElementById('sapBatchClearBtn')?.addEventListener('click', () => batchUpdateSapStatus(''));
     });
+})();
