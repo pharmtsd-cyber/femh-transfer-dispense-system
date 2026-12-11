@@ -158,6 +158,16 @@
         return '調劑';
     }
 
+    function classifyReviewSegment(r) {
+        const catLabel = classifyCtrlCategory(r);
+        if (catLabel !== '調撥管制藥') return catLabel;
+        const act = String(r.action_type || '').trim();
+        if (act.includes('藥庫批次調撥') || act.includes('批次調撥')) {
+            return '調撥管制藥（藥庫批次調撥）';
+        }
+        return '調撥管制藥（一般調撥）';
+    }
+
     function belongsToLoginStation(r, station) {
         if (!station) return true;
         const st = String(r.station || '').trim();
@@ -358,10 +368,15 @@
                 </div>
             `;
         } else {
-            const sectionOrder = ['調撥管制藥', '退藥', '調劑'];
+            const sectionOrder = [
+                '調撥管制藥（一般調撥）',
+                '調撥管制藥（藥庫批次調撥）',
+                '退藥',
+                '調劑'
+            ];
             const groups = {};
             rows.forEach(r => {
-                const key = classifyCtrlCategory(r);
+                const key = classifyReviewSegment(r);
                 if (!groups[key]) groups[key] = [];
                 groups[key].push(r);
             });
