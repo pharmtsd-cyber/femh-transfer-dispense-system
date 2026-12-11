@@ -1639,15 +1639,10 @@ async function ensureRemarkWhenBalanceDiffers(remarkText) {
     const cleanRemark = String(remarkText || '').trim();
     if (cleanRemark) return true;
 
-    const sampleText = diffs
-        .slice(0, 5)
-        .map(d => `${d.inv_code}（結存 ${d.theo}／點交 ${d.act}，差 ${d.diff > 0 ? '+' + d.diff : d.diff}）`)
-        .join('、');
-
     await Swal.fire({
         icon: 'warning',
         title: '實體點交與當班結存不符',
-        html: `<div class="text-start small">偵測到 ${diffs.length} 項品項有差異（${API.escapeHtml(sampleText)}），請先於「備註」填寫差異原因說明後再執行。</div>`
+        text: `偵測到 ${diffs.length} 項品項的實體點交與當班結存不符，請先於「備註」填寫差異原因說明後再執行封存。`
     });
     document.getElementById('handoverRemark')?.focus();
     return false;
@@ -1688,7 +1683,6 @@ async function updateHandoverToCurrentTime() {
 
     const form = await validateHandoverForLock();
     if (!form) return;
-    if (!(await ensureRemarkWhenBalanceDiffers(form.remark))) return;
 
     const station = String(getCurrentStationName() || targetRec.station || '').trim();
     const shiftType = String(form.shiftType || targetRec.shift_type || '開門班').trim();
