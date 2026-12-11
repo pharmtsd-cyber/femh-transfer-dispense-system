@@ -52,7 +52,27 @@
         }
         const m = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/);
         if (m) return `${m[1]} ${m[2]}`;
-        return s;
+        return s.replace('T', ' ').substring(0, 19);
+    }
+
+    function formatToDateTimeLocal(tpStr) {
+        const clean = toTaipeiStr(tpStr);
+        if (!clean) return '';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return `${clean}T00:00:00`;
+        return clean.replace(' ', 'T').substring(0, 19);
+    }
+
+    function parseFromDateTimeLocal(val, isEnd = false) {
+        const raw = String(val || '').trim();
+        if (!raw) return '';
+        const normalized = raw.replace('T', ' ');
+        if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
+            return isEnd ? `${normalized} 23:59:59` : `${normalized} 00:00:00`;
+        }
+        if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(normalized)) {
+            return isEnd ? `${normalized}:59` : `${normalized}:00`;
+        }
+        return normalized.substring(0, 19);
     }
 
     function extractBoundsFromHandoverDom(opts = {}) {
@@ -87,7 +107,29 @@
         return null;
     }
 
+    function syncPeriodInputsFromBounds(bounds) {
+        if (!bounds) return;
+        const sInp = document.getElementById('ctrlHistStartDateTime');
+        const eInp = document.getElementById('ctrlHistEndDateTime');
+        if (sInp) sInp.value = formatToDateTimeLocal(bounds.startStr);
+        if (eInp) eInp.value = formatToDateTimeLocal(bounds.endStr);
+    }
+
     function getHandoverPeriodBounds() {
+        const sInp = document.getElementById('ctrlHistStartDateTime');
+        const eInp = document.getElementById('ctrlHistEndDateTime');
+        const customStart = parseFromDateTimeLocal(sInp?.value, false);
+        const customEnd = parseFromDateTimeLocal(eInp?.value, true);
+
+        if (customStart && customEnd) {
+            return {
+                startStr: customStart,
+                endStr: customEnd,
+                startDate: customStart.substring(0, 10),
+                endDate: customEnd.substring(0, 10)
+            };
+        }
+
         if (overridePeriodBounds && overridePeriodBounds.startStr && overridePeriodBounds.endStr) {
             return { ...overridePeriodBounds };
         }
@@ -576,10 +618,25 @@
 
     window.fetchCtrlHistoryFromDB = async function () {
         const station = getCurrentStationName();
+        const stTextEl = document.getElementById('ctrlHistStationText');
+        if (stTextEl) {
+            stTextEl.textContent = `單位：${station || '全部'}`;
+        }
+
+        const sInp = document.getElementById('ctrlHistStartDateTime');
+        const eInp = document.getElementById('ctrlHistEndDateTime');
+        if (sInp && eInp && (!sInp.value || !eInp.value)) {
+            const baseBounds = overridePeriodBounds || extractBoundsFromHandoverDom() || {
+                startStr: `${getTodayDateStr()} 00:00:00`,
+                endStr: `${getTodayDateStr()} 23:59:59`
+            };
+            syncPeriodInputsFromBounds(baseBounds);
+        }
+
         const { startStr, endStr, startDate, endDate } = getHandoverPeriodBounds();
-        const badge = document.getElementById('ctrlHistPeriodBadge');
-        if (badge) {
-            badge.textContent = `單位：${station || '全部'}｜交接統計區間（台灣時間）：${startStr} ～ ${endStr}`;
+        if (startStr && endStr && endStr < startStr) {
+            await Swal.fire('時間區間錯誤', '統計迄時間不可早於統計起時間', 'warning');
+            return;
         }
 
         const rows = await API.get('getTransactions', { startDate, endDate, isCtrl: '1' });
@@ -594,11 +651,17 @@
     window.initCtrlHistorySection = async function () {
         overridePeriodBounds = null;
         selectedCtrlHistIds.clear();
+        const defaultBounds = extractBoundsFromHandoverDom() || {
+            startStr: `${getTodayDateStr()} 00:00:00`,
+            endStr: `${getTodayDateStr()} 23:59:59`
+        };
+        syncPeriodInputsFromBounds(defaultBounds);
         await window.fetchCtrlHistoryFromDB();
     };
 
     window.jumpToCtrlHistoryUnreviewed = async function (opts = {}) {
         overridePeriodBounds = extractBoundsFromHandoverDom(opts);
+        syncPeriodInputsFromBounds(overridePeriodBounds);
 
         ctrlHistMode = 'review';
         const revBtn = document.getElementById('ctrlHistModeReviewBtn');
@@ -620,7 +683,26 @@
     };
 
     function exportCtrlHistoryCsv() {
-        window.exportCtrlHistoryCsv?.(filterRows(ctrlHistRowsCache));
+        const rows = filterRows(ctrlHistRowsCache);
+        if (!rows.length) {
+            Swal.fire('無資料可匯出', '目前篩選條件下沒有紀錄', 'info');
+            return;
+        }
+        const headers = ['時間（台灣）', '分類', '項目', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
+        const csvLines = [headers.join(',')].concat(rows.map(r => {
+            const voided = isVoidRow(r);
+            const balCsv = voided ? '-' : (r.balance_after ?? '-');
+            return [
+                toTaipeiStr(r.created_at), classifyCtrlCategory(r), r.action_type, getNonTodayPrescribeDateText(r), getOrderNoText(r), getPatientNoText(r),
+                r.inv_code, r.drug_name, r.quantity, balCsv, r.operator_name, r.record_status, getReviewStatusText(r), voided ? '' : r.sap_reason
+            ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+        }));
+
+        const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `覆核管制藥_${getCurrentStationName() || '全部'}_${getTodayDateStr()}.csv`;
+        a.click();
     }
 
     document.addEventListener('DOMContentLoaded', () => {
@@ -637,8 +719,23 @@
             renderCtrlHistoryView();
         });
 
-        document.getElementById('ctrlHistSearchBtn')?.addEventListener('click', async () => {
+        document.getElementById('ctrlHistResetPeriodBtn')?.addEventListener('click', async () => {
             overridePeriodBounds = null;
+            const defaultBounds = extractBoundsFromHandoverDom() || {
+                startStr: `${getTodayDateStr()} 00:00:00`,
+                endStr: `${getTodayDateStr()} 23:59:59`
+            };
+            syncPeriodInputsFromBounds(defaultBounds);
+            await window.fetchCtrlHistoryFromDB();
+        });
+
+        ['ctrlHistStartDateTime', 'ctrlHistEndDateTime'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', async () => {
+                await window.fetchCtrlHistoryFromDB();
+            });
+        });
+
+        document.getElementById('ctrlHistSearchBtn')?.addEventListener('click', async () => {
             await window.fetchCtrlHistoryFromDB();
         });
         document.getElementById('ctrlHistDownloadCsvBtn')?.addEventListener('click', exportCtrlHistoryCsv);
