@@ -4,6 +4,7 @@
     let selectedRetDayOffset = 0; // 0: 今日, 1: 昨日
     let selectedRetOperator = null;
     let selectedRetDrug = null;
+    let parsedRetBarcodeData = null;
 
     function getTaipeiDateStr(offsetDays = 0) {
         const ms = Date.now() + 8 * 3600 * 1000 - offsetDays * 86400 * 1000;
@@ -23,6 +24,71 @@
             }
         }
         return s.replace('T', ' ').substring(0, 19);
+    }
+
+    function sanitizeBarcodeText(raw) {
+        let s = String(raw || '');
+        const fullToHalfMap = {
+            '；': ';', '：': ':', '－': '-', '＿': '_', '＊': '*', '＋': '+',
+            '／': '/', '．': '.', '，': ',', '（': '(', '）': ')', ' ': ' '
+        };
+        s = s.replace(/[；：－＿＊＋／．，（） ]/g, ch => fullToHalfMap[ch] || ch);
+        s = s.replace(/[Ａ-Ｚａ-ｚ０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+        s = s.replace(/[\u3105-\u312F\u02CA\u02C7\u02CB\u02D9]/g, '');
+        return s.trim();
+    }
+
+    function getActiveCtrlDrugsOnly() {
+        return (window.ctrlDrugDB || []).filter(d => d && (d.status === '可用' || d.status === '啟用'));
+    }
+
+    function findActiveCtrlDrugByCodeOrBarcode(rawBarcode) {
+        const clean = sanitizeBarcodeText(rawBarcode);
+        const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
+        const candidates = Array.from(new Set([
+            parts[1] || clean,
+            clean,
+            ...parts
+        ].map(x => String(x || '').trim().toUpperCase()).filter(Boolean)));
+
+        const activeCtrlList = getActiveCtrlDrugsOnly();
+
+        for (const cand of candidates) {
+            const byBarcode = activeCtrlList.find(d =>
+                Array.isArray(d.barcodes) && d.barcodes.some(b => String(b.barcode || '').trim().toUpperCase() === cand)
+            );
+            if (byBarcode) return byBarcode;
+
+            const exact = activeCtrlList.find(d =>
+                String(d.inv_code || '').trim().toUpperCase() === cand ||
+                String(d.price_code || '').trim().toUpperCase() === cand
+            );
+            if (exact) return exact;
+
+            const convertedInv = ('P' + cand.replace(/\*/g, '8').replace(/\+/g, '9')).toUpperCase();
+            const byConverted = activeCtrlList.find(d =>
+                String(d.inv_code || '').trim().toUpperCase() === convertedInv
+            );
+            if (byConverted) return byConverted;
+        }
+
+        return null;
+    }
+
+    function isInAllMasterNonCtrl(rawBarcode) {
+        const clean = sanitizeBarcodeText(rawBarcode);
+        const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
+        const candidates = Array.from(new Set([
+            parts[1] || clean,
+            clean,
+            ...parts
+        ].map(x => String(x || '').trim().toUpperCase()).filter(Boolean)));
+
+        return (window.realDrugDB || []).some(d => {
+            const inv = String(d.inv_code || '').trim().toUpperCase();
+            const pc = String(d.price_code || '').trim().toUpperCase();
+            return candidates.some(c => c === inv || (pc && c === pc));
+        });
     }
 
     function getCurrentStation() {
@@ -301,6 +367,15 @@
         await window.loadTodayCtrlRetList();
     }
 
+    function resetRetBarcodeConfirm() {
+        parsedRetBarcodeData = null;
+        document.getElementById('ctrlRetBarcodeConfirmSection')?.classList.add('hidden');
+        const qtyEl = document.getElementById('ctrlRetBarcodeQty');
+        const retNoEl = document.getElementById('ctrlRetBarcodeReturnNo');
+        if (qtyEl) qtyEl.value = '';
+        if (retNoEl) retNoEl.value = '';
+    }
+
     window.initCtrlReturnSection = function () {
         const station = getCurrentStation();
         const stBadge = document.getElementById('ctrlRetStationDisplay');
@@ -335,8 +410,16 @@
         document.getElementById('ctrlRetModeManual')?.addEventListener('change', () => {
             document.getElementById('ctrlRetBarcodeSection')?.classList.add('hidden');
             document.getElementById('ctrlRetManualSection')?.classList.remove('hidden');
+            resetRetBarcodeConfirm();
             const pDateEl = document.getElementById('ctrlRetManualPrescribeDate');
             if (pDateEl && !pDateEl.value) pDateEl.value = getTaipeiDateStr(0);
+        });
+
+        document.getElementById('ctrlRetCancelBarcodeBtn')?.addEventListener('click', () => {
+            resetRetBarcodeConfirm();
+            const barInp = document.getElementById('ctrlRetBarcodeInput');
+            if (barInp) barInp.value = '';
+            barInp?.focus();
         });
 
         document.getElementById('ctrlRetResetOperatorBtn')?.addEventListener('click', () => {
@@ -373,6 +456,87 @@
             });
         });
 
+        const barInp = document.getElementById('ctrlRetBarcodeInput');
+        barInp?.addEventListener('input', () => {
+            const cleaned = sanitizeBarcodeText(barInp.value);
+            if (barInp.value !== cleaned) {
+                barInp.value = cleaned;
+            }
+        });
+
+        barInp?.addEventListener('keydown', async (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            const raw = sanitizeBarcodeText(e.target.value);
+            if (!raw) return;
+
+            const found = findActiveCtrlDrugByCodeOrBarcode(raw);
+            if (!found) {
+                const msg = isInAllMasterNonCtrl(raw)
+                    ? `此品項非管制藥（「${API.escapeHtml(raw)}」），1-3 級管藥退藥僅限管制藥品項。`
+                    : `找不到管制藥條碼或代碼「${API.escapeHtml(raw)}」`;
+                await Swal.fire('非管制藥或查無品項', msg, 'warning');
+                return;
+            }
+
+            const parts = raw.split(';').map(p => p.trim()).filter(Boolean);
+            const patientNo = parts[0] || '';
+            const prescribeNo = parts[2] || '';
+            const parsedQty = parseInt(parts[3] || '', 10);
+            const defaultQty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
+
+            parsedRetBarcodeData = {
+                drug: found,
+                rawBarcode: raw,
+                patientNo,
+                prescribeNo,
+                prescribeDate: getTaipeiDateStr(0)
+            };
+
+            const drugLbl = document.getElementById('ctrlRetParsedDrug');
+            const patLbl = document.getElementById('ctrlRetParsedPatient');
+            const preLbl = document.getElementById('ctrlRetParsedPrescribe');
+            const dateLbl = document.getElementById('ctrlRetParsedDate');
+            const qtyInp = document.getElementById('ctrlRetBarcodeQty');
+
+            if (drugLbl) drugLbl.textContent = `${found.inv_code} - ${found.drug_name}`;
+            if (patLbl) patLbl.textContent = patientNo || '-';
+            if (preLbl) preLbl.textContent = prescribeNo || '-';
+            if (dateLbl) dateLbl.textContent = parsedRetBarcodeData.prescribeDate;
+            if (qtyInp) qtyInp.value = String(defaultQty);
+
+            document.getElementById('ctrlRetBarcodeConfirmSection')?.classList.remove('hidden');
+            qtyInp?.focus();
+            qtyInp?.select?.();
+        });
+
+        document.getElementById('ctrlRetBarcodeQty')?.addEventListener('keydown', async (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            if (!parsedRetBarcodeData?.drug) return;
+            const qty = parseInt(e.target.value, 10);
+            if (isNaN(qty) || qty <= 0) return;
+
+            try {
+                await submitCtrlReturn({
+                    drug: parsedRetBarcodeData.drug,
+                    qty,
+                    inputMode: '條碼',
+                    rawBarcode: parsedRetBarcodeData.rawBarcode,
+                    prescribeDate: parsedRetBarcodeData.prescribeDate,
+                    patientNo: parsedRetBarcodeData.patientNo,
+                    prescribeNo: parsedRetBarcodeData.prescribeNo,
+                    returnNo: (document.getElementById('ctrlRetBarcodeReturnNo')?.value || '').trim()
+                });
+                resetRetBarcodeConfirm();
+                if (barInp) barInp.value = '';
+                barInp?.focus();
+            } catch (err) {
+                await Swal.fire('退藥失敗', err.message || '寫入失敗', 'error');
+            }
+        });
+
+        // 1-3級管藥退藥：僅搜尋可用管制藥品項
         const drugInp = document.getElementById('ctrlRetDrugSearchInput');
         const drugList = document.getElementById('ctrl-ret-autocomplete-list');
         drugInp?.addEventListener('input', () => {
@@ -380,7 +544,7 @@
             if (!drugList) return;
             drugList.innerHTML = '';
             if (!q) return;
-            (window.ctrlDrugDB || []).filter(d =>
+            getActiveCtrlDrugsOnly().filter(d =>
                 (d.price_code || '').toUpperCase().includes(q) ||
                 (d.inv_code || '').toUpperCase().includes(q) ||
                 (d.drug_name || '').toUpperCase().includes(q)
