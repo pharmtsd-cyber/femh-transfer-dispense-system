@@ -5,6 +5,7 @@
     let selectedCtrlOperator = null;
     let selectedCtrlDrug = null;
     let isDispenseSubmitting = false;
+    let isDispenseVoiding = false;
     let opActiveIdx = -1;
     let drugActiveIdx = -1;
 
@@ -342,32 +343,34 @@
     };
 
     window.voidCtrlDispenseRecord = async function (id) {
+        if (isDispenseVoiding) return;
         const target = ctrlRowsCache.find(r => String(r.id) === String(id));
         if (target && isEnteredSapRecord(target)) {
             await Swal.fire('無法作廢', '此筆紀錄已入 SAP，不可作廢', 'warning');
             return;
         }
 
-        if (typeof window.voidTransactionWithAuth === 'function') {
-            await window.voidTransactionWithAuth(id, async () => {
-                await window.loadTodayCtrlList();
-            });
-            return;
-        }
-
-        const ask = await Swal.fire({
-            title: '作廢管藥紀錄',
-            input: 'text',
-            inputLabel: '作廢理由',
-            inputValue: '輸入錯誤',
-            showCancelButton: true,
-            confirmButtonText: '確認作廢',
-            cancelButtonText: '取消',
-            confirmButtonColor: '#dc3545'
-        });
-        if (!ask.isConfirmed) return;
-
+        isDispenseVoiding = true;
         try {
+            if (typeof window.voidTransactionWithAuth === 'function') {
+                await window.voidTransactionWithAuth(id, async () => {
+                    await window.loadTodayCtrlList();
+                });
+                return;
+            }
+
+            const ask = await Swal.fire({
+                title: '作廢管藥紀錄',
+                input: 'text',
+                inputLabel: '作廢理由',
+                inputValue: '輸入錯誤',
+                showCancelButton: true,
+                confirmButtonText: '確認作廢',
+                cancelButtonText: '取消',
+                confirmButtonColor: '#dc3545'
+            });
+            if (!ask.isConfirmed) return;
+
             await API.post('updateTransactionStatus', {
                 id,
                 mode: 'void',
@@ -379,6 +382,8 @@
             await Swal.fire({ icon: 'success', title: '已作廢', timer: 1100, showConfirmButton: false });
         } catch (err) {
             await Swal.fire('作廢失敗', err.message || '無法作廢', 'error');
+        } finally {
+            isDispenseVoiding = false;
         }
     };
 
@@ -420,7 +425,11 @@
             return;
         }
 
+        const qtyInp = document.getElementById('ctrlManualQtyInput');
+        const barInp = document.getElementById('ctrlBarcodeInput');
         isDispenseSubmitting = true;
+        if (qtyInp) qtyInp.disabled = true;
+        if (barInp) barInp.disabled = true;
         try {
             await API.post('createTransaction', {
                 record_category: '調劑',
@@ -445,6 +454,8 @@
             await window.loadTodayCtrlList();
         } finally {
             isDispenseSubmitting = false;
+            if (qtyInp) qtyInp.disabled = false;
+            if (barInp) barInp.disabled = false;
         }
     }
 
@@ -583,7 +594,6 @@
             }
         });
 
-        // 1-3級管藥調劑：僅搜尋可用管制藥品項
         const drugInp = document.getElementById('ctrlDrugSearchInput');
         const drugList = document.getElementById('ctrl-autocomplete-list');
         drugInp?.addEventListener('input', () => {
