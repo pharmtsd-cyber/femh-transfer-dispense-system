@@ -328,32 +328,7 @@
     }
 
     function downloadExportCsv() {
-        const rows = getFilteredExportRows();
-        if (!rows.length) {
-            Swal.fire('無資料', '目前沒有可匯出的明細', 'info');
-            return;
-        }
-        const headers = ['時間（台灣）', '撥出單位', '撥入單位', '領藥號/退藥號', '病歷號', '處方日期', '藥品代碼', '藥品名稱', '數量', '藥師', 'SAP狀態', '紀錄狀態'];
-        const lines = [headers.join(',')].concat(rows.map(r => [
-            toTaipeiTimeStr(r.created_at),
-            r.out_dept || '',
-            r.in_dept || '',
-            formatOrderNo(r),
-            formatPatientNo(r),
-            formatNonTodayPrescribeDate(r),
-            r.inv_code || '',
-            r.drug_name || '',
-            r.quantity ?? '',
-            r.operator_name || '',
-            getSapLabel(r),
-            r.record_status || '正常'
-        ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')));
-
-        const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `調撥明細_${getTaipeiTodayStr()}.csv`;
-        a.click();
+        window.exportTransferSummaryCsv?.(getFilteredExportRows());
     }
 
     window.initExportSummaryView = function () {
