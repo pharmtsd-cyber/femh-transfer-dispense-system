@@ -3,6 +3,14 @@ window.keyHandoverOpdList = [];
 window.keyHandoverIpdList = [];
 
 const KEY_TARGET_STATIONS = ['門診藥局', '住院藥局'];
+let isKeyCustodySubmitting = false;
+let isKeySyncing = false;
+
+function escapeJsSingleQuote(val) {
+    return String(val ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'");
+}
 
 function isEmergencyStation(stationName) {
     return (stationName || '').trim() === '急診藥局';
@@ -167,43 +175,54 @@ async function persistShiftsToDB(station, row) {
 }
 
 window.syncKeyHandoverWithHandoverList = async function(stationOverride, handoverListOverride) {
+    if (isKeySyncing) return;
     const currentStation = getCurrentKeyStation();
     const sourceStation = (stationOverride || currentStation || '').trim();
     const list = Array.isArray(handoverListOverride) ? handoverListOverride : null;
 
     const startDate = document.getElementById('keyHandoverStartDate')?.value || "";
     const endDate = document.getElementById('keyHandoverEndDate')?.value || "";
-    const dbAll = await fetchDbKeyHandovers(startDate, endDate);
-    const dbOpd = dbAll.filter(r => r.station === '門診藥局');
-    const dbIpd = dbAll.filter(r => r.station === '住院藥局');
+    if (startDate && endDate && endDate < startDate) {
+        await Swal.fire('日期區間錯誤', '結束日期不可早於開始日期', 'warning');
+        return;
+    }
 
-    if (KEY_TARGET_STATIONS.includes(sourceStation)) {
-        const targetList = list || window.handoverList || [];
-        const dbRows = sourceStation === '門診藥局' ? dbOpd : dbIpd;
-        const merged = buildStationKeyRowsFromHandovers(sourceStation, targetList, dbRows);
-        if (sourceStation === '門診藥局') window.keyHandoverOpdList = merged;
-        if (sourceStation === '住院藥局') window.keyHandoverIpdList = merged;
-        if (merged[0]) await persistShiftsToDB(sourceStation, merged[0]);
-    } else if (isEmergencyStation(currentStation) && typeof API !== 'undefined') {
-        try {
-            const [opdHandovers, ipdHandovers] = await Promise.all([
-                API.get("getHandovers", { station: "門診藥局" }).catch(() => []),
-                API.get("getHandovers", { station: "住院藥局" }).catch(() => [])
-            ]);
+    isKeySyncing = true;
+    try {
+        const dbAll = await fetchDbKeyHandovers(startDate, endDate);
+        const dbOpd = dbAll.filter(r => r.station === '門診藥局');
+        const dbIpd = dbAll.filter(r => r.station === '住院藥局');
 
-            window.keyHandoverOpdList = buildStationKeyRowsFromHandovers('門診藥局', opdHandovers || [], dbOpd);
-            window.keyHandoverIpdList = buildStationKeyRowsFromHandovers('住院藥局', ipdHandovers || [], dbIpd);
-        } catch (_) {
+        if (KEY_TARGET_STATIONS.includes(sourceStation)) {
+            const targetList = list || window.handoverList || [];
+            const dbRows = sourceStation === '門診藥局' ? dbOpd : dbIpd;
+            const merged = buildStationKeyRowsFromHandovers(sourceStation, targetList, dbRows);
+            if (sourceStation === '門診藥局') window.keyHandoverOpdList = merged;
+            if (sourceStation === '住院藥局') window.keyHandoverIpdList = merged;
+            if (merged[0]) await persistShiftsToDB(sourceStation, merged[0]);
+        } else if (isEmergencyStation(currentStation) && typeof API !== 'undefined') {
+            try {
+                const [opdHandovers, ipdHandovers] = await Promise.all([
+                    API.get("getHandovers", { station: "門診藥局" }).catch(() => []),
+                    API.get("getHandovers", { station: "住院藥局" }).catch(() => [])
+                ]);
+
+                window.keyHandoverOpdList = buildStationKeyRowsFromHandovers('門診藥局', opdHandovers || [], dbOpd);
+                window.keyHandoverIpdList = buildStationKeyRowsFromHandovers('住院藥局', ipdHandovers || [], dbIpd);
+            } catch (_) {
+                window.keyHandoverOpdList = buildStationKeyRowsFromHandovers('門診藥局', [], dbOpd);
+                window.keyHandoverIpdList = buildStationKeyRowsFromHandovers('住院藥局', [], dbIpd);
+            }
+        } else {
             window.keyHandoverOpdList = buildStationKeyRowsFromHandovers('門診藥局', [], dbOpd);
             window.keyHandoverIpdList = buildStationKeyRowsFromHandovers('住院藥局', [], dbIpd);
         }
-    } else {
-        window.keyHandoverOpdList = buildStationKeyRowsFromHandovers('門診藥局', [], dbOpd);
-        window.keyHandoverIpdList = buildStationKeyRowsFromHandovers('住院藥局', [], dbIpd);
-    }
 
-    window.evaluateKeyLockForStation?.(currentStation);
-    renderKeyHandoverSections();
+        window.evaluateKeyLockForStation?.(currentStation);
+        renderKeyHandoverSections();
+    } finally {
+        isKeySyncing = false;
+    }
 };
 
 window.evaluateKeyLockForStation = function(stationOverride) {
@@ -241,6 +260,7 @@ function getLoggedInPharmacistForKey() {
 }
 
 window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate = false) {
+    if (isKeyCustodySubmitting) return;
     if (!isEmergencyStation(getCurrentKeyStation())) {
         await Swal.fire('權限不足', '僅急診藥局可執行管藥鑰匙交接', 'warning');
         return;
@@ -273,6 +293,7 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
 
     const nowTp = getTaipeiNowStr();
 
+    isKeyCustodySubmitting = true;
     Swal.fire({
         title: isUpdate ? '更新保管鑰匙中...' : '交接鑰匙寫入中...',
         allowOutsideClick: false,
@@ -306,6 +327,8 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
         });
     } catch (err) {
         await Swal.fire('寫入失敗', err.message || '無法寫入保管鑰匙紀錄', 'error');
+    } finally {
+        isKeyCustodySubmitting = false;
     }
 };
 
@@ -320,6 +343,8 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
     if (!filtered.length) {
         return '<tr><td colspan="9" class="text-muted py-3">查無交接鑰匙紀錄</td></tr>';
     }
+
+    const safeStationJs = escapeJsSingleQuote(stationName);
 
     return filtered.map((row) => {
         const isLatestOverall = Boolean(rows[0] && String(rows[0].id) === String(row.id));
@@ -336,15 +361,16 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
             statusBadge = '<span class="badge bg-success">已開門啟用</span>';
         }
 
+        const safeIdJs = escapeJsSingleQuote(row.id);
         let actionBtn = '';
         if (!row.custodian_done) {
             if (row.close_time) {
-                actionBtn = `<button type="button" class="btn btn-sm btn-danger fw-bold" onclick="handleKeyCustodyAction('${API.escapeHtml(stationName)}', '${API.escapeHtml(row.id)}', false)">交接鑰匙</button>`;
+                actionBtn = `<button type="button" class="btn btn-sm btn-danger fw-bold" onclick="handleKeyCustodyAction('${safeStationJs}', '${safeIdJs}', false)">交接鑰匙</button>`;
             } else {
                 actionBtn = `<button type="button" class="btn btn-sm btn-secondary fw-bold" disabled title="需先有關門班時間">待關門班</button>`;
             }
         } else if (isLatestOverall) {
-            actionBtn = `<button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="handleKeyCustodyAction('${API.escapeHtml(stationName)}', '${API.escapeHtml(row.id)}', true)">更新保管藥師與時間</button>`;
+            actionBtn = `<button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="handleKeyCustodyAction('${safeStationJs}', '${safeIdJs}', true)">更新保管藥師與時間</button>`;
         } else {
             actionBtn = '<span class="text-muted small">-</span>';
         }
@@ -416,3 +442,15 @@ window.initCtrlKeyHandoverSection = async function() {
 
     await window.syncKeyHandoverWithHandoverList?.(getCurrentKeyStation(), null);
 };
+```[cite: 3, 16]
+
+### 測試驗證方式
+1. **日期防呆與查詢防連點**：設定結束日期早於開始日期並按「查詢」確認跳出提醒；快速連按「查詢」或「今日」確認不會送出重複請求[cite: 3, 16]。
+2. **交接鑰匙與更新保管人防連點**：於急診藥局登入並針對已關門班紀錄快速連按「交接鑰匙」或「更新保管藥師與時間」，確認不會重複寫入且台灣時間與狀態徽章皆正確更新[cite: 3, 16]。
+
+<ElicitationsGroup message="管藥鑰匙交接分頁已完成，下一步要排查哪一個分頁？">
+  <Elicitation label="排查管制藥清單建置分頁" query="請針對管制藥清單建置分頁（ctrl_list_setup.js 與對應 HTML 區塊）列出潛在問題清單。"/>
+  <Elicitation label="排查調撥單位維護分頁" query="請針對調撥單位維護分頁（unit_setup.js 與對應 HTML 區塊）列出潛在問題清單。"/>
+  <Elicitation label="排查藥品主檔維護分頁" query="請針對藥品主檔維護分頁（drug_master_setup.js 與對應 HTML 區塊）列出潛在問題清單。"/>
+</ElicitationsGroup>
+<FollowUp label="管藥鑰匙交接分頁確認無誤了嗎？要接續下一個分頁嗎？" query="管藥鑰匙交接分頁已確認完成，請依照逐步分頁排查原則接續下一個分頁並先列出問題清單。"/>
