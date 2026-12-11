@@ -106,7 +106,7 @@
 
     function renderActionCellWithSapGuard(r, voidFnName) {
         if (r.record_status === '已作廢') {
-            const voidDt = toTaipeiDateTimeStr(r.updated_at || '');
+            const voidDt = toTaipeiTimeStr(r.updated_at || '');
             return `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${escapeJsSingleQuote(r.void_name || '')}','${escapeJsSingleQuote(r.void_emp_id || '')}','${escapeJsSingleQuote(voidDt)}','${escapeJsSingleQuote(r.void_reason || '')}')">詳細</button>`;
         }
 
@@ -114,8 +114,7 @@
             const sapSt = String(r.sap_status || '').trim();
             const sapReason = String(r.sap_reason || '').trim();
             return `
-                <div class="small text-muted fw-bold">已入SAP，不可作廢</div>
-                <div class="mt-1"><span class="badge bg-success">${API.escapeHtml(sapSt)}</span></div>
+                <div><span class="badge bg-success">${API.escapeHtml(sapSt)}</span></div>
                 ${sapReason ? `<div class="small text-secondary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">備註：${API.escapeHtml(sapReason)}</div>` : ''}
             `;
         }
@@ -344,6 +343,7 @@
     function renderRecentTwoDaysTable() {
         const tbody = document.getElementById('recentTwoDaysTransferBody');
         const badge = document.getElementById('transDayDateBadge');
+        const countBadge = document.getElementById('transQueueCount');
         if (!tbody) return;
 
         const station = getCurrentStation();
@@ -361,6 +361,8 @@
             const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.operator_name || ''} ${r.record_status || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.patient_no || ''}`.toUpperCase();
             return hay.includes(kw);
         });
+
+        if (countBadge) countBadge.textContent = `${dayRows.length} 筆`;
 
         tbody.innerHTML = dayRows.map(r => renderTransferRowHtml(r)).join('')
             || `<tr><td colspan="10" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無與「${API.escapeHtml(station || '本單位')}」相關的調撥紀錄</td></tr>`;
