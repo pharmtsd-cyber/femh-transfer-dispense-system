@@ -12,6 +12,7 @@ window.ctrlSystemStatus = 'LOCKED_PRE';
 window.keyCustodyLocked = false;
 
 let isLoggingIn = false;
+let isFetchingSystemData = false;
 
 document.addEventListener('DOMContentLoaded', async () => {
     bindBaseUIEvents();
@@ -108,15 +109,19 @@ function bindBaseUIEvents() {
 }
 
 function applyTheme(station) {
+    const st = String(station || '');
     document.body.className = window.workMode === 'public' ? 'mode-public' : '';
-    if (station.includes('門診')) document.body.classList.add('theme-opd');
-    else if (station.includes('急診')) document.body.classList.add('theme-er');
-    else if (station.includes('住院')) document.body.classList.add('theme-ipd');
-    else if (station.includes('調配')) document.body.classList.add('theme-prep');
+    if (st.includes('門診')) document.body.classList.add('theme-opd');
+    else if (st.includes('急診')) document.body.classList.add('theme-er');
+    else if (st.includes('住院')) document.body.classList.add('theme-ipd');
+    else if (st.includes('調配')) document.body.classList.add('theme-prep');
     else document.body.classList.add('theme-store');
 }
 
 async function fetchSystemData() {
+    if (isFetchingSystemData) return;
+    isFetchingSystemData = true;
+
     const loginBtn = document.getElementById('loginBtn');
     if (loginBtn) {
         loginBtn.disabled = true;
@@ -136,28 +141,25 @@ async function fetchSystemData() {
             ? { drugs: ctrlDrugs, allBarcodes: [] }
             : (ctrlDrugs || {});
 
-        window.realUserDB = (users || []).map(u => ({
+        window.realUserDB = (Array.isArray(users) ? users : []).map(u => ({
             ...u,
             empId: u.user_id,
             isSupervisor: u.mgmt_role === '單位主管' || u.is_admin === '是',
             isSmartMgmt: (u.department || '').includes('管理') || (u.department || '').includes('藥庫')
         }));
-        window.realDrugDB = drugs || [];
-        window.allCtrlDrugsDB = ctrlPayload.drugs || [];
-        window.allCtrlBarcodesDB = ctrlPayload.allBarcodes || [];
+        window.realDrugDB = Array.isArray(drugs) ? drugs : [];
+        window.allCtrlDrugsDB = Array.isArray(ctrlPayload.drugs) ? ctrlPayload.drugs : [];
+        window.allCtrlBarcodesDB = Array.isArray(ctrlPayload.allBarcodes) ? ctrlPayload.allBarcodes : [];
         window.ctrlDrugDB = window.allCtrlDrugsDB.filter(d => d.status === '可用' || d.status === '啟用');
-        window.sysParamsDB = sysParams || [];
+        window.sysParamsDB = Array.isArray(sysParams) ? sysParams : [];
         window.transferUnitsDB = Array.isArray(units) ? units : [];
 
         populateStationAndTransferSelects();
-
-        if (loginBtn) {
-            loginBtn.disabled = false;
-            loginBtn.innerText = "登入驗證";
-        }
     } catch (err) {
         populateStationAndTransferSelects();
-        alert("系統資料載入失敗：" + err.message);
+        alert("系統資料載入失敗：" + (err?.message || '未知錯誤'));
+    } finally {
+        isFetchingSystemData = false;
         if (loginBtn) {
             loginBtn.disabled = false;
             loginBtn.innerText = "登入驗證";
@@ -387,7 +389,7 @@ async function handleLogin() {
         document.getElementById('mainSection').classList.remove('hidden');
         await switchTab('transfer');
     } catch (err) {
-        alert("❌ 登入失敗：" + err.message);
+        alert("❌ 登入失敗：" + (err?.message || '驗證失敗'));
         resetLoginInputsAndFocus();
     } finally {
         isLoggingIn = false;
@@ -399,74 +401,75 @@ async function handleLogin() {
 }
 
 window.switchTab = async function(tabName) {
+    let targetTab = String(tabName || 'transfer').trim() || 'transfer';
     const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
     const isAdmin = Boolean(window.currentUser?.isAdmin);
     const isDrugMgmtStation = station === '藥品管理組';
     const canManageSap = isAdmin || isDrugMgmtStation;
 
-    if (isDrugMgmtStation && !isAdmin && ['ctrl-handover-history', 'ctrl-handover', 'ctrl-drug', 'ctrl-return', 'ctrl-history'].includes(tabName)) {
-        tabName = 'transfer';
+    if (isDrugMgmtStation && !isAdmin && ['ctrl-handover-history', 'ctrl-handover', 'ctrl-drug', 'ctrl-return', 'ctrl-history'].includes(targetTab)) {
+        targetTab = 'transfer';
     }
-    if (tabName === 'ctrl-key-handover' && station !== '急診藥局') {
-        tabName = 'transfer';
+    if (targetTab === 'ctrl-key-handover' && station !== '急診藥局') {
+        targetTab = 'transfer';
     }
-    if ((tabName === 'sap-summary' || tabName === 'ctrl-store-transfer') && !canManageSap) {
-        tabName = 'transfer';
+    if ((targetTab === 'sap-summary' || targetTab === 'ctrl-store-transfer') && !canManageSap) {
+        targetTab = 'transfer';
     }
-    if ((tabName === 'ctrl-list-setup' || tabName === 'unit-setup' || tabName === 'work-item-setup') && !isAdmin) {
-        tabName = 'transfer';
+    if ((targetTab === 'ctrl-list-setup' || targetTab === 'unit-setup' || targetTab === 'work-item-setup') && !isAdmin) {
+        targetTab = 'transfer';
     }
 
     document.querySelectorAll('#mainTabs .nav-link').forEach(t => t.classList.remove('active'));
-    const activeLinkTab = tabName === 'ctrl-handover' ? 'ctrl-handover-history' : tabName;
+    const activeLinkTab = targetTab === 'ctrl-handover' ? 'ctrl-handover-history' : targetTab;
     document.querySelector(`#mainTabs .nav-link[data-tab="${activeLinkTab}"]`)?.classList.add('active');
 
     document.querySelectorAll('.content-area > div[id^="content-"]').forEach(div => div.classList.add('hidden'));
-    document.getElementById(`content-${tabName}`)?.classList.remove('hidden');
+    document.getElementById(`content-${targetTab}`)?.classList.remove('hidden');
 
-    if (tabName === 'ctrl-drug' || tabName === 'ctrl-return') {
+    if (targetTab === 'ctrl-drug' || targetTab === 'ctrl-return') {
         window.syncCtrlWorkLockUI?.();
-        if (tabName === 'ctrl-drug') {
+        if (targetTab === 'ctrl-drug') {
             await window.loadTodayCtrlList?.();
-        } else if (tabName === 'ctrl-return') {
+        } else if (targetTab === 'ctrl-return') {
             await window.loadTodayCtrlRetList?.();
         }
     }
 
-    if (tabName === 'ctrl-handover-history') {
+    if (targetTab === 'ctrl-handover-history') {
         await window.fetchHandoverHistoryFromDB?.();
     }
 
-    if (tabName === 'ctrl-handover') {
+    if (targetTab === 'ctrl-handover') {
         await window.fetchHandoverHistoryFromDB?.();
         await window.refreshHandoverReviewBanner?.();
     }
 
-    if (tabName === 'ctrl-key-handover') {
+    if (targetTab === 'ctrl-key-handover') {
         await window.initCtrlKeyHandoverSection?.();
     }
 
-    if (tabName === 'ctrl-history') {
+    if (targetTab === 'ctrl-history') {
         await window.fetchCtrlHistoryFromDB?.();
     }
 
-    if (tabName === 'work-item-setup') {
+    if (targetTab === 'work-item-setup') {
         await window.refreshCtrlWorkItems?.();
     }
 
-    if (tabName === 'sap-summary') {
+    if (targetTab === 'sap-summary') {
         await window.initSapSummaryView?.();
     }
 
-    if (tabName === 'ctrl-store-transfer') {
+    if (targetTab === 'ctrl-store-transfer') {
         await window.initCtrlStoreTransferView?.();
     }
 
-    if (tabName === 'export-summary') {
+    if (targetTab === 'export-summary') {
         await window.initExportSummaryView?.();
     }
 
-    if (tabName === 'ctrl-query-only') {
+    if (targetTab === 'ctrl-query-only') {
         await window.fetchCtrlQueryOnlyFromDB?.();
     }
 };
