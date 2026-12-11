@@ -1,5 +1,24 @@
 // js/ctrl_list_setup.js
 let draggedCtrlRow = null;
+let isAddingCtrlDrug = false;
+let isUpdatingCtrlMeta = false;
+let setupSearchActiveIdx = -1;
+
+function escapeJsSingleQuote(val) {
+    return String(val ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'");
+}
+
+function highlightSetupSearchItems(listDiv, activeIdx) {
+    const items = Array.from(listDiv.querySelectorAll('.autocomplete-item'));
+    items.forEach((el, idx) => {
+        const active = idx === activeIdx;
+        el.classList.toggle('active', active);
+        el.style.backgroundColor = active ? '#e7f1ff' : '';
+        if (active) el.scrollIntoView({ block: 'nearest' });
+    });
+}
 
 window.initCtrlListSetupModule = function() {
     removeExtraNewCtrlDrugBtn();
@@ -31,6 +50,7 @@ function bindCtrlListSetupToolbar() {
     if (saveOrderBtn && saveOrderBtn.dataset.bound !== '1') {
         saveOrderBtn.dataset.bound = '1';
         saveOrderBtn.addEventListener('click', async () => {
+            if (saveOrderBtn.disabled) return;
             const rows = Array.from(document.querySelectorAll('#ctrlSetupTableBody tr[data-inv-code]'));
             const items = rows.map((tr, idx) => ({
                 inv_code: tr.dataset.invCode,
@@ -65,6 +85,7 @@ function bindCtrlListSetupToolbar() {
         searchInput.addEventListener('input', (e) => {
             const val = e.target.value.toUpperCase().trim();
             listDiv.innerHTML = '';
+            setupSearchActiveIdx = -1;
             if (!val) return;
 
             const matches = (window.realDrugDB || []).filter(d =>
@@ -78,13 +99,14 @@ function bindCtrlListSetupToolbar() {
                 return;
             }
 
-            matches.forEach(d => {
+            matches.forEach((d, idx) => {
                 const item = document.createElement('div');
                 item.className = 'autocomplete-item p-2 border-bottom';
                 item.style.cursor = 'pointer';
                 item.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong> (${API.escapeHtml(d.price_code)}) - ${API.escapeHtml(d.drug_name)}`;
                 item.addEventListener('click', async () => {
                     listDiv.innerHTML = '';
+                    setupSearchActiveIdx = -1;
                     searchInput.value = '';
                     await tryAddCtrlDrugWithCheck({
                         price_code: d.price_code,
@@ -93,19 +115,45 @@ function bindCtrlListSetupToolbar() {
                         sort_order: 999
                     });
                 });
+                item.addEventListener('mouseenter', () => {
+                    setupSearchActiveIdx = idx;
+                    highlightSetupSearchItems(listDiv, setupSearchActiveIdx);
+                });
                 listDiv.appendChild(item);
             });
+
+            setupSearchActiveIdx = 0;
+            highlightSetupSearchItems(listDiv, 0);
+        });
+
+        searchInput.addEventListener('keydown', (e) => {
+            const items = Array.from(listDiv.querySelectorAll('.autocomplete-item'));
+            if (!items.length) return;
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setupSearchActiveIdx = setupSearchActiveIdx < 0 ? 0 : (setupSearchActiveIdx + 1) % items.length;
+                highlightSetupSearchItems(listDiv, setupSearchActiveIdx);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setupSearchActiveIdx = setupSearchActiveIdx <= 0 ? items.length - 1 : setupSearchActiveIdx - 1;
+                highlightSetupSearchItems(listDiv, setupSearchActiveIdx);
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                items[setupSearchActiveIdx >= 0 ? setupSearchActiveIdx : 0]?.click();
+            }
         });
 
         document.addEventListener('click', (e) => {
             if (e.target !== searchInput && !listDiv.contains(e.target)) {
                 listDiv.innerHTML = '';
+                setupSearchActiveIdx = -1;
             }
         });
     }
 }
 
 async function tryAddCtrlDrugWithCheck({ price_code, inv_code, drug_name, sort_order }) {
+    if (isAddingCtrlDrug) return;
     const cleanInv = (inv_code || ("P" + (price_code || "").replace(/\*/g, "8").replace(/\+/g, "9"))).trim().toUpperCase();
     const cleanPrice = (price_code || "").trim().toUpperCase();
     const cleanName = (drug_name || "").trim();
@@ -141,6 +189,7 @@ async function tryAddCtrlDrugWithCheck({ price_code, inv_code, drug_name, sort_o
 
     if (!confirmRes.isConfirmed) return;
 
+    isAddingCtrlDrug = true;
     try {
         await API.post("createCtrlDrug", {
             price_code: cleanPrice,
@@ -158,6 +207,8 @@ async function tryAddCtrlDrugWithCheck({ price_code, inv_code, drug_name, sort_o
         } else {
             await Swal.fire('建檔失敗', err.message || '無法新增管制藥', 'error');
         }
+    } finally {
+        isAddingCtrlDrug = false;
     }
 }
 
@@ -216,6 +267,9 @@ window.renderCtrlListSetupTable = function() {
             ? barcodes.map(b => `<span class="badge bg-light text-dark border font-monospace me-1 mb-1">${API.escapeHtml(b.barcode)}</span>`).join('')
             : '<span class="text-muted small">無條碼</span>';
 
+        const safeInvJs = escapeJsSingleQuote(d.inv_code);
+        const safeSortOrder = Number(d.sort_order ?? (idx + 1)) || (idx + 1);
+
         return `
             <tr draggable="true" data-inv-code="${API.escapeHtml(d.inv_code)}" class="${statusVal === '關檔' ? 'table-secondary text-muted' : ''}">
                 <td class="fw-bold font-monospace">${API.escapeHtml(d.inv_code)}</td>
@@ -229,13 +283,13 @@ window.renderCtrlListSetupTable = function() {
                         <span class="text-secondary fw-bold" style="cursor:grab;" title="拖拉調整順序">☰</span>
                         <input type="number" min="1" class="form-control form-control-sm text-center ctrl-order-input"
                             style="width:58px;"
-                            value="${d.sort_order ?? (idx + 1)}"
-                            onchange="applyCustomCtrlSortOrder('${API.escapeHtml(d.inv_code)}', this.value)">
+                            value="${safeSortOrder}"
+                            onchange="applyCustomCtrlSortOrder('${safeInvJs}', this.value)">
                     </div>
                 </td>
                 <td>
                     <select class="form-select form-select-sm"
-                        onchange="updateCtrlMetaRow('${API.escapeHtml(d.inv_code)}', ${d.sort_order ?? (idx + 1)}, this.value)">
+                        onchange="updateCtrlMetaRow('${safeInvJs}', ${safeSortOrder}, this.value)">
                         <option value="可用" ${statusVal === '可用' ? 'selected' : ''}>可用</option>
                         <option value="關檔" ${statusVal === '關檔' ? 'selected' : ''}>關檔</option>
                     </select>
@@ -252,15 +306,15 @@ window.renderCtrlListSetupTable = function() {
                 <td>
                     <div class="d-flex flex-wrap gap-1 justify-content-center">
                         <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" style="font-size:0.75rem;"
-                            onclick="openCtrlDrugNameVersionModal('${API.escapeHtml(d.inv_code)}')">
+                            onclick="openCtrlDrugNameVersionModal('${safeInvJs}')">
                             📝 藥名版本 (${verCount})
                         </button>
                         <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:0.75rem;"
-                            onclick="openCtrlDrugImageVersionModal('${API.escapeHtml(d.inv_code)}')">
+                            onclick="openCtrlDrugImageVersionModal('${safeInvJs}')">
                             🖼️ 圖片版本 (${imgCount})
                         </button>
                         <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:0.75rem;"
-                            onclick="openCtrlDrugBarcodesModal('${API.escapeHtml(d.inv_code)}')">
+                            onclick="openCtrlDrugBarcodesModal('${safeInvJs}')">
                             🏷️ 多組條碼 (${barcodes.length})
                         </button>
                     </div>
@@ -296,8 +350,10 @@ function bindCtrlDragAndDrop(tbody) {
 }
 
 window.updateCtrlMetaRow = async function(invCode, sortOrder, status) {
+    if (isUpdatingCtrlMeta) return;
     const target = (window.allCtrlDrugsDB || []).find(d => d.inv_code === invCode);
     if (!target) return;
+    isUpdatingCtrlMeta = true;
     try {
         await API.post("updateCtrlDrugMeta", {
             inv_code: target.inv_code,
@@ -309,6 +365,8 @@ window.updateCtrlMetaRow = async function(invCode, sortOrder, status) {
         await reloadCtrlDrugsAll();
     } catch (err) {
         await Swal.fire('更新失敗', err.message || '無法更新管制藥狀態', 'error');
+    } finally {
+        isUpdatingCtrlMeta = false;
     }
 };
 
@@ -342,8 +400,8 @@ window.openCtrlDrugNameVersionModal = async function(invCode) {
                         </label>
                     </div>
                     <div class="btn-group btn-group-sm">
-                        <button type="button" class="btn btn-outline-primary edit-ver-btn" data-ver-id="${v.id}" data-ver-name="${API.escapeHtml(v.drug_name)}">編輯</button>
-                        <button type="button" class="btn btn-outline-danger del-ver-btn" data-ver-id="${v.id}" data-ver-name="${API.escapeHtml(v.drug_name)}">刪除</button>
+                        <button type="button" class="btn btn-outline-primary edit-ver-btn" data-ver-id="${API.escapeHtml(String(v.id))}" data-ver-name="${API.escapeHtml(v.drug_name)}">編輯</button>
+                        <button type="button" class="btn btn-outline-danger del-ver-btn" data-ver-id="${API.escapeHtml(String(v.id))}" data-ver-name="${API.escapeHtml(v.drug_name)}">刪除</button>
                     </div>
                 </div>
             `;
@@ -419,6 +477,7 @@ window.openCtrlDrugNameVersionModal = async function(invCode) {
                             operator_name: window.currentUser?.name || ""
                         });
                         await reloadCtrlDrugsAll();
+                        Swal.close();
                         await window.openCtrlDrugNameVersionModal(item.inv_code);
                     } catch (err) {
                         await Swal.fire('編輯失敗', err.message || '無法編輯藥名版本', 'error');
@@ -451,6 +510,7 @@ window.openCtrlDrugNameVersionModal = async function(invCode) {
                             operator_name: window.currentUser?.name || ""
                         });
                         await reloadCtrlDrugsAll();
+                        Swal.close();
                         await window.openCtrlDrugNameVersionModal(item.inv_code);
                     } catch (err) {
                         await Swal.fire('刪除失敗', err.message || '無法刪除藥名版本', 'error');
@@ -502,8 +562,8 @@ window.openCtrlDrugImageVersionModal = async function(invCode) {
                     </div>
                     <div class="btn-group btn-group-sm">
                         <button type="button" class="btn btn-outline-primary select-img-ver-btn" data-img-url="${API.escapeHtml(im.image_url)}">顯示此版</button>
-                        ${im.id ? `<button type="button" class="btn btn-outline-secondary edit-img-ver-btn" data-img-id="${im.id}" data-note="${API.escapeHtml(im.version_note || '')}">編輯</button>` : ''}
-                        ${im.id ? `<button type="button" class="btn btn-outline-danger del-img-ver-btn" data-img-id="${im.id}" data-img-url="${API.escapeHtml(im.image_url)}" data-key="${API.escapeHtml(im.object_key || '')}">刪除</button>` : ''}
+                        ${im.id ? `<button type="button" class="btn btn-outline-secondary edit-img-ver-btn" data-img-id="${API.escapeHtml(String(im.id))}" data-note="${API.escapeHtml(im.version_note || '')}">編輯</button>` : ''}
+                        ${im.id ? `<button type="button" class="btn btn-outline-danger del-img-ver-btn" data-img-id="${API.escapeHtml(String(im.id))}" data-img-url="${API.escapeHtml(im.image_url)}" data-key="${API.escapeHtml(im.object_key || '')}">刪除</button>` : ''}
                     </div>
                 </div>
             `;
@@ -616,6 +676,7 @@ window.openCtrlDrugImageVersionModal = async function(invCode) {
                             operator_name: window.currentUser?.name || ""
                         });
                         await reloadCtrlDrugsAll();
+                        Swal.close();
                         await window.openCtrlDrugImageVersionModal(item.inv_code);
                     } catch (err) {
                         await Swal.fire('編輯失敗', err.message || '無法更新備註', 'error');
@@ -649,6 +710,7 @@ window.openCtrlDrugImageVersionModal = async function(invCode) {
                             operator_name: window.currentUser?.name || ""
                         });
                         await reloadCtrlDrugsAll();
+                        Swal.close();
                         await window.openCtrlDrugImageVersionModal(item.inv_code);
                     } catch (err) {
                         await Swal.fire('刪除失敗', err.message || '無法刪除圖片版本', 'error');
@@ -692,8 +754,8 @@ window.openCtrlDrugBarcodesModal = async function(invCode) {
                         <div class="text-muted">${API.escapeHtml(b.barcode_note || '無說明')}</div>
                     </div>
                     <div class="btn-group btn-group-sm">
-                        <button type="button" class="btn btn-outline-primary edit-bc-btn" data-bc-id="${b.id}" data-bc="${API.escapeHtml(b.barcode)}" data-note="${API.escapeHtml(b.barcode_note || '')}">編輯</button>
-                        <button type="button" class="btn btn-outline-danger del-bc-btn" data-bc-id="${b.id}" data-bc="${API.escapeHtml(b.barcode)}">刪除</button>
+                        <button type="button" class="btn btn-outline-primary edit-bc-btn" data-bc-id="${API.escapeHtml(String(b.id))}" data-bc="${API.escapeHtml(b.barcode)}" data-note="${API.escapeHtml(b.barcode_note || '')}">編輯</button>
+                        <button type="button" class="btn btn-outline-danger del-bc-btn" data-bc-id="${API.escapeHtml(String(b.id))}" data-bc="${API.escapeHtml(b.barcode)}">刪除</button>
                     </div>
                 </div>
             `).join('')}
@@ -791,6 +853,7 @@ window.openCtrlDrugBarcodesModal = async function(invCode) {
                             operator_name: window.currentUser?.name || ""
                         });
                         await reloadCtrlDrugsAll();
+                        Swal.close();
                         await window.openCtrlDrugBarcodesModal(item.inv_code);
                     } catch (err) {
                         await Swal.fire('更新失敗', err.message || '無法更新條碼', 'error');
@@ -822,6 +885,7 @@ window.openCtrlDrugBarcodesModal = async function(invCode) {
                             operator_name: window.currentUser?.name || ""
                         });
                         await reloadCtrlDrugsAll();
+                        Swal.close();
                         await window.openCtrlDrugBarcodesModal(item.inv_code);
                     } catch (err) {
                         await Swal.fire('刪除失敗', err.message || '無法刪除條碼', 'error');
