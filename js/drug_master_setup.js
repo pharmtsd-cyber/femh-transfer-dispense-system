@@ -1,6 +1,7 @@
 // js/drug_master_setup.js
 let selectedEditDrug = null;
 let drugEditFocusIdx = -1;
+let isAddingDrugMaster = false;
 
 window.initDrugMasterModule = function() {
     bindAddDrugMaster();
@@ -17,6 +18,7 @@ function bindAddDrugMaster() {
     btn.addEventListener('click', async (e) => {
         e.preventDefault();
         e.stopImmediatePropagation();
+        if (isAddingDrugMaster) return;
 
         const priceInput = document.getElementById('newPriceCode');
         const nameInput = document.getElementById('newDrugName');
@@ -65,32 +67,42 @@ function bindAddDrugMaster() {
 
         if (!confirmRes.isConfirmed) return;
 
+        isAddingDrugMaster = true;
         btn.disabled = true;
         try {
             const res = await API.post("addDrugMaster", {
                 price_code: priceCode,
                 drug_name: drugName
             });
+            const createdRecord = {
+                ...(res || {}),
+                price_code: (res?.price_code || priceCode).trim().toUpperCase(),
+                inv_code: (res?.inv_code || previewInvCode).trim().toUpperCase(),
+                drug_name: (res?.drug_name || drugName).trim(),
+                drug_status: res?.drug_status ?? '0'
+            };
             window.realDrugDB = window.realDrugDB || [];
-            window.realDrugDB.unshift(res);
+            window.realDrugDB.unshift(createdRecord);
             if (priceInput) priceInput.value = '';
             if (nameInput) nameInput.value = '';
             await Swal.fire({
                 icon: 'success',
                 title: '新增成功',
-                html: `批價代碼：<strong>${API.escapeHtml(res.price_code)}</strong><br>自動生成藥品代碼：<strong>${API.escapeHtml(res.inv_code)}</strong><br>藥檔狀態：0`
+                html: `批價代碼：<strong>${API.escapeHtml(createdRecord.price_code)}</strong><br>自動生成藥品代碼：<strong>${API.escapeHtml(createdRecord.inv_code)}</strong><br>藥檔狀態：${API.escapeHtml(String(createdRecord.drug_status))}`
             });
         } catch (err) {
-            if (err.message.includes('已存在') || err.message.includes('409')) {
+            const errMsg = String(err?.message || '');
+            if (errMsg.includes('已存在') || errMsg.includes('409')) {
                 await Swal.fire({
                     icon: 'warning',
                     title: '批價代碼重複，無須建檔',
                     text: `批價代碼 ${priceCode} 已存在於藥品主檔。`
                 });
             } else {
-                await Swal.fire('新增失敗', err.message, 'error');
+                await Swal.fire('新增失敗', errMsg || '無法新增藥品主檔', 'error');
             }
         } finally {
+            isAddingDrugMaster = false;
             btn.disabled = false;
         }
     });
@@ -195,7 +207,7 @@ function bindEditDrugMaster() {
     if (saveBtn && saveBtn.dataset.bound !== '1') {
         saveBtn.dataset.bound = '1';
         saveBtn.addEventListener('click', async () => {
-            if (!selectedEditDrug) return;
+            if (!selectedEditDrug || saveBtn.disabled) return;
             const nameEl = document.getElementById('editDrugNameInput');
             const newName = (nameEl?.value || '').trim();
             if (!newName) {
@@ -203,21 +215,30 @@ function bindEditDrugMaster() {
                 return;
             }
 
+            const targetCode = String(selectedEditDrug.price_code || '').trim().toUpperCase();
             saveBtn.disabled = true;
             try {
                 const res = await API.post("updateDrugMasterName", {
-                    price_code: selectedEditDrug.price_code,
+                    price_code: targetCode,
                     drug_name: newName
                 });
+                const updatedName = (res?.drug_name || newName).trim();
 
-                const target = (window.realDrugDB || []).find(d => d.price_code === selectedEditDrug.price_code);
-                if (target) target.drug_name = res.drug_name;
+                (window.realDrugDB || []).forEach(d => {
+                    if (String(d.price_code || '').trim().toUpperCase() === targetCode) {
+                        d.drug_name = updatedName;
+                    }
+                });
 
                 (window.allCtrlDrugsDB || []).forEach(c => {
-                    if (c.price_code === selectedEditDrug.price_code) c.drug_name = res.drug_name;
+                    if (String(c.price_code || '').trim().toUpperCase() === targetCode) {
+                        c.drug_name = updatedName;
+                    }
                 });
                 (window.ctrlDrugDB || []).forEach(c => {
-                    if (c.price_code === selectedEditDrug.price_code) c.drug_name = res.drug_name;
+                    if (String(c.price_code || '').trim().toUpperCase() === targetCode) {
+                        c.drug_name = updatedName;
+                    }
                 });
 
                 formDiv?.classList.add('hidden');
