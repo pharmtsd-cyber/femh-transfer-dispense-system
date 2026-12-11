@@ -1195,6 +1195,28 @@ function buildSnapshotPayload() {
     }));
 }
 
+async function ensureRemarkWhenBalanceDiffers(remarkText) {
+    const diffs = (currentHandoverCalcRows || [])
+        .map(row => {
+            const theo = Number(row.current_balance ?? 0);
+            const act = Number(row.actual_qty ?? theo);
+            return act !== theo ? { row, theo, act, diff: act - theo } : null;
+        })
+        .filter(Boolean);
+    if (!diffs.length) return true;
+
+    const cleanRemark = String(remarkText || '').trim();
+    if (cleanRemark) return true;
+
+    await Swal.fire({
+        icon: 'warning',
+        title: '實體點交與當班結存不符',
+        text: `偵測到 ${diffs.length} 項品項的實體點交與當班結存不符，請先於「備註」填寫差異原因說明後再執行封存。`
+    });
+    document.getElementById('handoverRemark')?.focus();
+    return false;
+}
+
 function syncHandoverCardLockState({ forceReset = false } = {}) {
     const activeRec = getActiveDetailRecord();
     const isLatestValid = Boolean(activeRec && isViewingLatestValidRecord(activeRec));
@@ -1228,7 +1250,10 @@ function syncHandoverCardLockState({ forceReset = false } = {}) {
         rehandoverBtn.classList.toggle('hidden', !canRehandover);
         rehandoverBtn.disabled = isHandoverActionBusy || !canRehandover;
     }
-    if (confirmBtn) confirmBtn.disabled = isHandoverActionBusy || !isLatestEditable || isVoid;
+    if (confirmBtn) {
+        confirmBtn.classList.toggle('hidden', isCompleted);
+        confirmBtn.disabled = isHandoverActionBusy || !isLatestEditable || isVoid || isCompleted;
+    }
 
     document.querySelectorAll('.actual-qty-input').forEach(inp => {
         inp.disabled = isHandoverActionBusy || !isLatestEditable || isVoid;
@@ -1619,33 +1644,6 @@ async function promptVoidHandoverWithPharmacist(defaultReason = '輸入錯誤', 
         await Swal.fire('密碼驗證失敗', err.message || '藥師密碼不正確', 'error');
         return null;
     }
-}
-
-function getHandoverDiscrepancyItems() {
-    return (currentHandoverCalcRows || [])
-        .map(row => {
-            const theo = Number(row.current_balance ?? 0);
-            const act = Number(row.actual_qty ?? theo);
-            const diff = act - theo;
-            return diff !== 0 ? { ...row, theo, act, diff } : null;
-        })
-        .filter(Boolean);
-}
-
-async function ensureRemarkWhenBalanceDiffers(remarkText) {
-    const diffs = getHandoverDiscrepancyItems();
-    if (!diffs.length) return true;
-
-    const cleanRemark = String(remarkText || '').trim();
-    if (cleanRemark) return true;
-
-    await Swal.fire({
-        icon: 'warning',
-        title: '實體點交與當班結存不符',
-        text: `偵測到 ${diffs.length} 項品項的實體點交與當班結存不符，請先於「備註」填寫差異原因說明後再執行封存。`
-    });
-    document.getElementById('handoverRemark')?.focus();
-    return false;
 }
 
 async function updateHandoverToCurrentTime() {
