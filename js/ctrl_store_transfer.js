@@ -2,6 +2,8 @@
 (function () {
     let storeTransferQtyMap = {};
     let targetBalanceMap = {};
+    let isBatchSubmitting = false;
+    let isLoadingBalances = false;
 
     function getTargetStation() {
         return (document.getElementById('storeTargetStationSelect')?.value || '門診藥局').trim();
@@ -14,15 +16,29 @@
         };
     }
 
+    function normalizeBalanceMap(rawBalances) {
+        const normalized = {};
+        if (!rawBalances || typeof rawBalances !== 'object') return normalized;
+        Object.entries(rawBalances).forEach(([k, v]) => {
+            const key = String(k || '').trim().toUpperCase();
+            if (key) normalized[key] = Number(v ?? 0);
+        });
+        return normalized;
+    }
+
     async function loadTargetStationBalances() {
+        if (isLoadingBalances) return;
         const targetSt = getTargetStation();
         storeTransferQtyMap = {};
         targetBalanceMap = {};
 
+        isLoadingBalances = true;
         try {
             const targetRes = await API.get('getCtrlRealtimeBalances', { station: targetSt }).catch(() => null);
-            targetBalanceMap = targetRes?.balances || {};
-        } catch (_) {}
+            targetBalanceMap = normalizeBalanceMap(targetRes?.balances);
+        } finally {
+            isLoadingBalances = false;
+        }
     }
 
     function renderStoreTransferTable() {
@@ -67,7 +83,11 @@
         tbody.querySelectorAll('.store-transfer-qty-input').forEach(inp => {
             inp.addEventListener('input', () => {
                 const invKey = (inp.getAttribute('data-inv') || '').toUpperCase();
-                const val = Math.max(0, parseInt(inp.value, 10) || 0);
+                const parsed = parseInt(inp.value, 10);
+                const val = Number.isNaN(parsed) || parsed <= 0 ? 0 : parsed;
+                if (inp.value !== '' && (Number.isNaN(parsed) || parsed < 0)) {
+                    inp.value = val > 0 ? String(val) : '';
+                }
                 storeTransferQtyMap[invKey] = val;
                 const curTargetBal = Number(targetBalanceMap[invKey] ?? 0);
                 const cell = document.getElementById(`storeAfterBal_${invKey}`);
@@ -80,6 +100,7 @@
     }
 
     async function submitBatchTransfer() {
+        if (isBatchSubmitting) return;
         const targetStation = getTargetStation();
         const op = getCurrentOperator();
         const drugs = (window.ctrlDrugDB || []).filter(d => d.status === '可用' || d.status === '啟用');
@@ -102,6 +123,10 @@
             await Swal.fire('尚未輸入數量', '請至少輸入一項管制藥的調撥數量', 'warning');
             return;
         }
+
+        const submitBtn = document.getElementById('storeSubmitBatchTransferBtn');
+        isBatchSubmitting = true;
+        if (submitBtn) submitBtn.disabled = true;
 
         Swal.fire({
             title: '批次調撥寫入中...',
@@ -127,6 +152,9 @@
             });
         } catch (err) {
             await Swal.fire('調撥失敗', err.message || '批次調撥失敗', 'error');
+        } finally {
+            isBatchSubmitting = false;
+            if (submitBtn) submitBtn.disabled = false;
         }
     }
 
