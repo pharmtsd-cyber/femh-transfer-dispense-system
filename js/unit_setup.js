@@ -2,6 +2,16 @@
 let allTransferUnitsCache = [];
 let allCategoriesCache = [];
 let draggedUnitRow = null;
+let isAddingCategory = false;
+let isAddingUnit = false;
+let isSavingUnitOrder = false;
+let isLoadingUnitSetup = false;
+
+function escapeJsSingleQuote(val) {
+    return String(val ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'");
+}
 
 window.initUnitSetupModule = function() {
     bindUnitSetupEvents();
@@ -47,6 +57,7 @@ function bindUnitSetupEvents() {
     if (addCatBtn && addCatBtn.dataset.bound !== '1') {
         addCatBtn.dataset.bound = '1';
         addCatBtn.addEventListener('click', async () => {
+            if (isAddingCategory) return;
             const catInput = document.getElementById('newCategoryName');
             const catName = (catInput?.value || '').trim();
             if (!catName) {
@@ -54,6 +65,8 @@ function bindUnitSetupEvents() {
                 return;
             }
             const maxSort = allCategoriesCache.reduce((m, c) => Math.max(m, parseInt(c.sort_order || 0, 10)), 0);
+            isAddingCategory = true;
+            addCatBtn.disabled = true;
             try {
                 await API.post("saveUnitCategory", {
                     category_name: catName,
@@ -66,6 +79,9 @@ function bindUnitSetupEvents() {
                 await Swal.fire({ icon: 'success', title: '已新增類別', timer: 1200, showConfirmButton: false });
             } catch (err) {
                 await Swal.fire('新增類別失敗', err.message || '無法新增類別', 'error');
+            } finally {
+                isAddingCategory = false;
+                addCatBtn.disabled = false;
             }
         });
     }
@@ -74,6 +90,7 @@ function bindUnitSetupEvents() {
     if (addUnitBtn && addUnitBtn.dataset.bound !== '1') {
         addUnitBtn.dataset.bound = '1';
         addUnitBtn.addEventListener('click', async () => {
+            if (isAddingUnit) return;
             const nameInput = document.getElementById('newUnitName');
             const unit_name = (nameInput?.value || '').trim();
             const unit_category = document.getElementById('newUnitCategory')?.value || '藥學部';
@@ -82,6 +99,8 @@ function bindUnitSetupEvents() {
                 return;
             }
             const maxSort = allTransferUnitsCache.reduce((max, u) => Math.max(max, parseInt(u.sort_order || 0, 10)), 0);
+            isAddingUnit = true;
+            addUnitBtn.disabled = true;
             try {
                 await API.post("saveTransferUnit", {
                     unit_name,
@@ -94,6 +113,9 @@ function bindUnitSetupEvents() {
                 await Swal.fire({ icon: 'success', title: '已新增單位', timer: 1200, showConfirmButton: false });
             } catch (err) {
                 await Swal.fire('新增單位失敗', err.message || '無法新增單位', 'error');
+            } finally {
+                isAddingUnit = false;
+                addUnitBtn.disabled = false;
             }
         });
     }
@@ -102,6 +124,7 @@ function bindUnitSetupEvents() {
     if (saveOrderBtn && saveOrderBtn.dataset.bound !== '1') {
         saveOrderBtn.dataset.bound = '1';
         saveOrderBtn.addEventListener('click', async () => {
+            if (isSavingUnitOrder) return;
             const rows = Array.from(document.querySelectorAll('#unitActiveGroupsContainer tr[data-unit-id]'));
             const items = rows.map((tr, idx) => ({
                 id: parseInt(tr.dataset.unitId, 10),
@@ -111,12 +134,17 @@ function bindUnitSetupEvents() {
                 await Swal.fire('提醒', '目前沒有可儲存排序的啟用單位', 'info');
                 return;
             }
+            isSavingUnitOrder = true;
+            saveOrderBtn.disabled = true;
             try {
                 await API.post("reorderTransferUnits", { items });
                 await refreshTransferUnitsAll();
                 await Swal.fire({ icon: 'success', title: '單位排序已儲存', timer: 1200, showConfirmButton: false });
             } catch (err) {
                 await Swal.fire('儲存排序失敗', err.message || '無法儲存排序', 'error');
+            } finally {
+                isSavingUnitOrder = false;
+                saveOrderBtn.disabled = false;
             }
         });
     }
@@ -159,23 +187,27 @@ async function refreshCategoriesAndSelects() {
 function renderCategoryManageTable() {
     const tbody = document.getElementById('categoryManageTableBody');
     if (!tbody) return;
-    tbody.innerHTML = allCategoriesCache.map(cat => `
-        <tr class="${cat.status !== '啟用' ? 'table-light text-muted' : ''}">
-            <td>${cat.sort_order}</td>
-            <td><span class="badge px-3 py-1" style="${getCategoryBadgeStyle(cat.category_name)}">${API.escapeHtml(cat.category_name)}</span></td>
-            <td><span class="badge ${cat.status === '啟用' ? 'bg-success' : 'bg-secondary'}">${API.escapeHtml(cat.status)}</span></td>
-            <td>
-                <button class="btn btn-sm btn-outline-primary me-1" onclick="editUnitCategory(${cat.id})">✏️ 修改名稱</button>
-                <button class="btn btn-sm ${cat.status === '啟用' ? 'btn-outline-warning text-dark' : 'btn-outline-success'}" onclick="toggleUnitCategoryStatus(${cat.id}, '${cat.status === '啟用' ? '停用' : '啟用'}')">
-                    ${cat.status === '啟用' ? '停用' : '啟用'}
-                </button>
-            </td>
-        </tr>
-    `).join('') || '<tr><td colspan="4" class="text-muted py-2">尚無單位類別</td></tr>';
+    tbody.innerHTML = allCategoriesCache.map(cat => {
+        const safeIdJs = escapeJsSingleQuote(cat.id);
+        const nextSt = cat.status === '啟用' ? '停用' : '啟用';
+        return `
+            <tr class="${cat.status !== '啟用' ? 'table-light text-muted' : ''}">
+                <td>${API.escapeHtml(String(cat.sort_order ?? ''))}</td>
+                <td><span class="badge px-3 py-1" style="${getCategoryBadgeStyle(cat.category_name)}">${API.escapeHtml(cat.category_name)}</span></td>
+                <td><span class="badge ${cat.status === '啟用' ? 'bg-success' : 'bg-secondary'}">${API.escapeHtml(cat.status)}</span></td>
+                <td>
+                    <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="editUnitCategory('${safeIdJs}')">✏️ 修改名稱</button>
+                    <button type="button" class="btn btn-sm ${cat.status === '啟用' ? 'btn-outline-warning text-dark' : 'btn-outline-success'}" onclick="toggleUnitCategoryStatus('${safeIdJs}', '${escapeJsSingleQuote(nextSt)}')">
+                        ${API.escapeHtml(nextSt)}
+                    </button>
+                </td>
+            </tr>
+        `;
+    }).join('') || '<tr><td colspan="4" class="text-muted py-2">尚無單位類別</td></tr>';
 }
 
 window.editUnitCategory = async function(id) {
-    const cat = allCategoriesCache.find(c => c.id === id);
+    const cat = allCategoriesCache.find(c => String(c.id) === String(id));
     if (!cat) return;
     const { value: newName } = await Swal.fire({
         title: '✏️ 修改單位類別名稱',
@@ -204,7 +236,7 @@ window.editUnitCategory = async function(id) {
 };
 
 window.toggleUnitCategoryStatus = async function(id, nextStatus) {
-    const cat = allCategoriesCache.find(c => c.id === id);
+    const cat = allCategoriesCache.find(c => String(c.id) === String(id));
     if (!cat) return;
     try {
         await API.post("saveUnitCategory", {
@@ -228,9 +260,18 @@ async function refreshTransferUnitsAll() {
 }
 
 window.renderUnitSetupTable = async function() {
-    await refreshCategoriesAndSelects();
-    allTransferUnitsCache = await API.get("getTransferUnits", { includeInactive: "1" });
-    renderUnitSetupTables();
+    if (isLoadingUnitSetup) return;
+    isLoadingUnitSetup = true;
+    try {
+        await refreshCategoriesAndSelects();
+        allTransferUnitsCache = await API.get("getTransferUnits", { includeInactive: "1" });
+        window.transferUnitsDB = (Array.isArray(allTransferUnitsCache) ? allTransferUnitsCache : []).filter(u => u.status === '啟用');
+        renderUnitSetupTables();
+    } catch (err) {
+        console.warn('載入調撥單位設定失敗:', err);
+    } finally {
+        isLoadingUnitSetup = false;
+    }
 };
 
 function renderUnitSetupTables() {
@@ -246,7 +287,7 @@ function renderUnitSetupTables() {
         ]))
         : [filterCat];
 
-    const sortFn = (a, b) => (parseInt(a.sort_order || 999, 10) - parseInt(b.sort_order || 999, 10)) || (a.id - b.id);
+    const sortFn = (a, b) => (parseInt(a.sort_order || 999, 10) - parseInt(b.sort_order || 999, 10)) || (Number(a.id || 0) - Number(b.id || 0));
 
     const allFiltered = allTransferUnitsCache.filter(u => filterCat === '全部' || u.unit_category === filterCat);
     const inactiveAll = allFiltered.filter(u => u.status !== '啟用');
@@ -267,16 +308,19 @@ function renderUnitSetupTables() {
                 </div>
                 <table class="table table-bordered table-sm text-center align-middle mb-0">
                     <tbody>
-                        ${list.map(u => `
-                            <tr class="table-light text-muted">
-                                <td>${API.escapeHtml(u.unit_name)}</td>
-                                <td style="width: 14%;"><span class="badge bg-secondary">停用</span></td>
-                                <td style="width: 22%;">
-                                    <button class="btn btn-sm btn-outline-primary me-1" onclick="editTransferUnit(${u.id})">✏️ 編輯</button>
-                                    <button class="btn btn-sm btn-outline-success" onclick="toggleTransferUnitStatus(${u.id}, '啟用')">啟用</button>
-                                </td>
-                            </tr>
-                        `).join('')}
+                        ${list.map(u => {
+                            const safeIdJs = escapeJsSingleQuote(u.id);
+                            return `
+                                <tr class="table-light text-muted">
+                                    <td>${API.escapeHtml(u.unit_name)}</td>
+                                    <td style="width: 14%;"><span class="badge bg-secondary">停用</span></td>
+                                    <td style="width: 22%;">
+                                        <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="editTransferUnit('${safeIdJs}')">✏️ 編輯</button>
+                                        <button type="button" class="btn btn-sm btn-outline-success" onclick="toggleTransferUnitStatus('${safeIdJs}', '啟用')">啟用</button>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join('')}
                     </tbody>
                 </table>
             </div>
@@ -304,17 +348,20 @@ function renderUnitSetupTables() {
                         </tr>
                     </thead>
                     <tbody class="unit-sortable-tbody">
-                        ${list.map(u => `
-                            <tr draggable="true" data-unit-id="${u.id}" style="cursor: grab;">
-                                <td class="text-secondary fw-bold" title="拖拉調整順序">☰</td>
-                                <td class="fw-bold text-start">${API.escapeHtml(u.unit_name)}</td>
-                                <td><span class="badge bg-success">啟用</span></td>
-                                <td>
-                                    <button class="btn btn-sm btn-outline-primary me-1" onclick="editTransferUnit(${u.id})">✏️ 編輯</button>
-                                    <button class="btn btn-sm btn-outline-warning text-dark" onclick="toggleTransferUnitStatus(${u.id}, '停用')">停用</button>
-                                </td>
-                            </tr>
-                        `).join('')}
+                        ${list.map(u => {
+                            const safeIdJs = escapeJsSingleQuote(u.id);
+                            return `
+                                <tr draggable="true" data-unit-id="${API.escapeHtml(String(u.id))}" style="cursor: grab;">
+                                    <td class="text-secondary fw-bold" title="拖拉調整順序">☰</td>
+                                    <td class="fw-bold text-start">${API.escapeHtml(u.unit_name)}</td>
+                                    <td><span class="badge bg-success">啟用</span></td>
+                                    <td>
+                                        <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="editTransferUnit('${safeIdJs}')">✏️ 編輯</button>
+                                        <button type="button" class="btn btn-sm btn-outline-warning text-dark" onclick="toggleTransferUnitStatus('${safeIdJs}', '停用')">停用</button>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join('')}
                     </tbody>
                 </table>
             </div>
@@ -349,7 +396,7 @@ function bindDragAndDropRows(tbody) {
 }
 
 window.editTransferUnit = async function(id) {
-    const unit = allTransferUnitsCache.find(u => u.id === id);
+    const unit = allTransferUnitsCache.find(u => String(u.id) === String(id));
     if (!unit) return;
     const catOptions = (window.unitCategoriesDB || []).map(c => c.category_name);
     if (!catOptions.includes(unit.unit_category)) catOptions.unshift(unit.unit_category);
@@ -400,7 +447,7 @@ window.editTransferUnit = async function(id) {
 };
 
 window.toggleTransferUnitStatus = async function(id, nextStatus) {
-    const unit = allTransferUnitsCache.find(u => u.id === id);
+    const unit = allTransferUnitsCache.find(u => String(u.id) === String(id));
     if (!unit) return;
     try {
         await API.post("saveTransferUnit", {
