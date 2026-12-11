@@ -1,7 +1,6 @@
 // js/ctrl_store_transfer.js
 (function () {
     let storeTransferQtyMap = {};
-    let storeBalanceMap = {};
     let targetBalanceMap = {};
 
     function getTargetStation() {
@@ -15,18 +14,13 @@
         };
     }
 
-    async function loadStationBalancesForStoreTransfer() {
+    async function loadTargetStationBalances() {
         const targetSt = getTargetStation();
         storeTransferQtyMap = {};
-        storeBalanceMap = {};
         targetBalanceMap = {};
 
         try {
-            const [storeRes, targetRes] = await Promise.all([
-                API.get('getCtrlRealtimeBalances', { station: '藥品管理組' }).catch(() => null),
-                API.get('getCtrlRealtimeBalances', { station: targetSt }).catch(() => null)
-            ]);
-            storeBalanceMap = storeRes?.balances || {};
+            const targetRes = await API.get('getCtrlRealtimeBalances', { station: targetSt }).catch(() => null);
             targetBalanceMap = targetRes?.balances || {};
         } catch (_) {}
     }
@@ -35,18 +29,17 @@
         const tbody = document.getElementById('storeTransferTableBody');
         if (!tbody) return;
 
-        const targetSt = getTargetStation();
         const drugs = (window.ctrlDrugDB || []).filter(d => d.status === '可用' || d.status === '啟用');
 
         if (!drugs.length) {
-            tbody.innerHTML = '<tr><td colspan="7" class="text-muted py-4">尚無啟用之管制藥品項</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="text-muted py-4">尚無啟用之管制藥品項</td></tr>';
             return;
         }
 
+        // 嚴格 6 欄：1.藥品代碼 2.批價代碼 3.管制藥品名稱 4.目標單位目前結存 5.調撥藥品數量 6.調撥後目標結存
         tbody.innerHTML = drugs.map(d => {
             const inv = String(d.inv_code || '').trim();
             const invUpper = inv.toUpperCase();
-            const storeBal = Number(storeBalanceMap[invUpper] ?? 0);
             const curTargetBal = Number(targetBalanceMap[invUpper] ?? 0);
             const inputQty = Math.max(0, parseInt(storeTransferQtyMap[invUpper] ?? 0, 10) || 0);
             const afterTargetBal = curTargetBal + inputQty;
@@ -56,7 +49,6 @@
                     <td class="font-monospace fw-bold">${API.escapeHtml(inv)}</td>
                     <td class="font-monospace">${API.escapeHtml(d.price_code || '-')}</td>
                     <td class="text-start fw-bold">${API.escapeHtml(d.drug_name || '')}</td>
-                    <td class="fw-bold text-secondary">${storeBal}</td>
                     <td class="fw-bold text-primary">${curTargetBal}</td>
                     <td>
                         <input type="number" min="0" class="form-control form-control-sm text-center store-transfer-qty-input"
@@ -85,8 +77,6 @@
                 }
             });
         });
-
-        void targetSt;
     }
 
     async function submitBatchTransfer() {
@@ -127,7 +117,7 @@
                 operator_name: op.name,
                 items
             });
-            await loadStationBalancesForStoreTransfer();
+            await loadTargetStationBalances();
             renderStoreTransferTable();
             await Swal.fire({
                 icon: 'success',
@@ -141,13 +131,13 @@
     }
 
     window.initCtrlStoreTransferView = async function () {
-        await loadStationBalancesForStoreTransfer();
+        await loadTargetStationBalances();
         renderStoreTransferTable();
     };
 
     document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('storeTargetStationSelect')?.addEventListener('change', async () => {
-            await loadStationBalancesForStoreTransfer();
+            await loadTargetStationBalances();
             renderStoreTransferTable();
         });
         document.getElementById('storeSubmitBatchTransferBtn')?.addEventListener('click', submitBatchTransfer);
