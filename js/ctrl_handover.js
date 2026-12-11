@@ -7,6 +7,7 @@ let currentPeriodTransactions = [];
 let actualQtyDraftMap = {};
 
 let activeViewingHandoverId = null;
+let lastRenderedRemarkHandoverId = null;
 let verifiedHandoverUser = null; // { empId, name, password, isVerified }
 let verifiedReceiverUser = null; // { empId, name, password, isDefaultFromLogin, isVerified }
 let handoverOpActiveIdx = -1;
@@ -22,6 +23,13 @@ function escapeJsSingleQuote(val) {
     return String(val ?? '')
         .replace(/\\/g, '\\\\')
         .replace(/'/g, "\\'");
+}
+
+function syncHandoverRemarkField(value = '') {
+    const remarkEl = document.getElementById('handoverRemark');
+    if (remarkEl) {
+        remarkEl.value = String(value ?? '');
+    }
 }
 
 function bindHandoverFormEvents() {
@@ -424,6 +432,8 @@ window.initCtrlHandoverSection = async function() {
     if (badge) badge.innerText = station ? `📍 ${station}` : '';
     if (listBadge) listBadge.innerText = station ? `📍 ${station}` : '';
 
+    lastRenderedRemarkHandoverId = null;
+    syncHandoverRemarkField('');
     initDefaultHandoverOperatorFromLogin();
     initDefaultReceiverOperatorEmpty();
 
@@ -658,7 +668,9 @@ async function createHandoverAndOpenDetail() {
         const lockedEnd = createdAtNow;
 
         activeViewingHandoverId = null;
+        lastRenderedRemarkHandoverId = null;
         actualQtyDraftMap = {};
+        syncHandoverRemarkField('');
         currentPeriodStartStr = periodStart;
         currentLockedEndStr = lockedEnd;
 
@@ -705,6 +717,8 @@ async function createHandoverAndOpenDetail() {
         window.handoverList = hasCreatedInList ? listArr : [fallbackPendingRecord, ...listArr];
 
         activeViewingHandoverId = createdId;
+        lastRenderedRemarkHandoverId = String(createdId);
+        syncHandoverRemarkField('');
         verifiedHandoverUser = {
             empId: effectiveHandoverEmpId,
             name: effectiveHandoverName,
@@ -733,6 +747,7 @@ async function createHandoverAndOpenDetail() {
 
 window.openHandoverDetailById = function(handoverId) {
     activeViewingHandoverId = handoverId || null;
+    lastRenderedRemarkHandoverId = null;
     window.switchTab?.('ctrl-handover');
 };
 
@@ -774,16 +789,21 @@ function updateHandoverLockAndOptions() {
 
 function renderPendingHandoverBox() {
     const infoEl = document.getElementById('handoverPendingInfo');
-    const remarkEl = document.getElementById('handoverRemark');
     if (!infoEl) return;
 
     const activeRec = getActiveDetailRecord();
     if (!activeRec) {
+        lastRenderedRemarkHandoverId = null;
+        syncHandoverRemarkField('');
         infoEl.innerHTML = '目前無交接紀錄。請於「管藥交接班作業」清單上方選擇班別並按「新增」。';
         return;
     }
 
-    if (remarkEl && !remarkEl.value && activeRec.remark) remarkEl.value = activeRec.remark;
+    const recKey = `${String(activeRec.id)}::${String(activeRec.check_status || '')}`;
+    if (lastRenderedRemarkHandoverId !== recKey) {
+        lastRenderedRemarkHandoverId = recKey;
+        syncHandoverRemarkField(activeRec.remark || '');
+    }
 
     const shiftLabel = normalizeShiftLabel(activeRec.shift_type);
 
@@ -1274,6 +1294,8 @@ async function unlockToRehandover() {
         lastVoidOperatorMap[String(latestValid.id)] = auth.operator_name || window.currentUser?.name || '';
         actualQtyDraftMap = {};
         activeViewingHandoverId = null;
+        lastRenderedRemarkHandoverId = null;
+        syncHandoverRemarkField('');
         initDefaultHandoverOperatorFromLogin();
         initDefaultReceiverOperatorEmpty();
         await window.fetchHandoverHistoryFromDB();
@@ -1581,6 +1603,8 @@ window.voidHandover = async function(id) {
         lastVoidOperatorMap[String(id)] = auth.operator_name || window.currentUser?.name || '';
         actualQtyDraftMap = {};
         activeViewingHandoverId = null;
+        lastRenderedRemarkHandoverId = null;
+        syncHandoverRemarkField('');
         await window.fetchHandoverHistoryFromDB();
         await Swal.fire({
             icon: 'success',
@@ -1861,6 +1885,7 @@ async function updateHandoverToCurrentTime() {
         });
 
         activeViewingHandoverId = handoverId;
+        lastRenderedRemarkHandoverId = null;
         await window.fetchHandoverHistoryFromDB();
         await window.refreshHandoverReviewBanner?.();
 
@@ -2002,6 +2027,7 @@ async function handleConfirmHandoverClick() {
 
         actualQtyDraftMap = {};
         activeViewingHandoverId = targetId;
+        lastRenderedRemarkHandoverId = null;
         await window.fetchHandoverHistoryFromDB?.();
         renderPendingHandoverBox?.();
         syncHandoverCardLockState?.();
