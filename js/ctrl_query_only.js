@@ -118,13 +118,23 @@
         });
     };
 
-    function resolveShiftSegmentForRow(r, handovers) {
+    window.jumpToHandoverDetailFromQuery = function (handoverId) {
+        if (!handoverId) return;
+        if (typeof window.openHandoverDetailById === 'function') {
+            window.openHandoverDetailById(handoverId);
+            return;
+        }
+        window.switchTab?.('ctrl-handover');
+    };
+
+    function resolveShiftSegmentInfoForRow(r, handovers) {
         const ts = toTaipeiTimeStr(r.created_at);
-        if (!ts) return '其他／未分班';
+        if (!ts) return { seg: '其他／未分班', handoverId: '' };
 
         const validHos = (handovers || [])
             .filter(h => h && String(h.check_status || '').trim() !== '已作廢')
             .map(h => ({
+                id: String(h.id || '').trim(),
                 shift: normalizeShiftName(h.shift_type),
                 start: toTaipeiTimeStr(h.period_start || h.created_at),
                 end: toTaipeiTimeStr(h.locked_end || h.created_at)
@@ -137,7 +147,13 @@
             return true;
         });
 
-        return matched ? matched.shift : '其他／未分班';
+        return matched
+            ? { seg: matched.shift, handoverId: matched.id }
+            : { seg: '其他／未分班', handoverId: '' };
+    }
+
+    function resolveShiftSegmentForRow(r, handovers) {
+        return resolveShiftSegmentInfoForRow(r, handovers).seg;
     }
 
     function getFilteredQueryRows() {
@@ -241,10 +257,15 @@
 
         const order = ['開門班', '交接班', '關門班', '其他／未分班'];
         const buckets = {};
+        const bucketHandoverIds = {};
         rows.forEach(r => {
-            const seg = resolveShiftSegmentForRow(r, stationHandoversCache);
+            const info = resolveShiftSegmentInfoForRow(r, stationHandoversCache);
+            const seg = info.seg;
             if (!buckets[seg]) buckets[seg] = [];
             buckets[seg].push(r);
+            if (!bucketHandoverIds[seg] && info.handoverId) {
+                bucketHandoverIds[seg] = info.handoverId;
+            }
         });
 
         const activeSegments = order.filter(k => buckets[k] && buckets[k].length > 0);
@@ -279,10 +300,18 @@
                     ? 'bg-primary bg-opacity-10 text-primary'
                     : (seg === '關門班' ? 'bg-dark bg-opacity-10 text-dark' : 'bg-secondary bg-opacity-10 text-secondary'));
 
+            const hoId = bucketHandoverIds[seg] || '';
+            const jumpBtnHtml = hoId
+                ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 fw-bold" onclick="jumpToHandoverDetailFromQuery('${escapeJsSingleQuote(hoId)}')">查看交接班(詳細)</button>`
+                : '';
+
             return `
                 <div class="card mb-3 border-danger">
                     <div class="card-header ${hdrCls} d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
-                        <strong>${API.escapeHtml(seg)}</strong>
+                        <div class="d-flex align-items-center gap-2">
+                            <strong>${API.escapeHtml(seg)}</strong>
+                            ${jumpBtnHtml}
+                        </div>
                         <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${list.length} 筆）｜正常數量加總：${sumQty}</span>
                     </div>
                     <div class="table-responsive">
@@ -347,7 +376,41 @@
     };
 
     function downloadQueryCsv() {
-        window.exportCtrlQueryCsv?.(getFilteredQueryRows(), (row) => resolveShiftSegmentForRow(row, stationHandoversCache));
+        const rows = getFilteredQueryRows();
+        if (!rows.length) {
+            Swal.fire('無資料', '目前沒有可匯出的紀錄', 'info');
+            return;
+        }
+        const headers = ['班別分段', '時間（台灣）', '單位', '撥出', '撥入', '作業類別', '工作項目', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態'];
+        const lines = [headers.join(',')].concat(rows.map(r => {
+            const voided = r.record_status === '已作廢';
+            const balCsv = voided ? '-' : (r.balance_after ?? '-');
+            return [
+                resolveShiftSegmentForRow(r, stationHandoversCache),
+                toTaipeiTimeStr(r.created_at),
+                r.station || '',
+                r.out_dept || '',
+                r.in_dept || '',
+                classifyCategory(r),
+                r.action_type || '',
+                formatNonTodayPrescribeDate(r),
+                formatOrderNo(r),
+                formatPatientNo(r),
+                r.inv_code || '',
+                r.drug_name || '',
+                r.quantity ?? '',
+                balCsv,
+                r.operator_name || '',
+                r.record_status || '正常',
+                getReviewStatus(r)
+            ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+        }));
+
+        const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `管制藥紀錄查詢_${getTaipeiTodayStr()}.csv`;
+        a.click();
     }
 
     document.addEventListener('DOMContentLoaded', () => {
