@@ -3,6 +3,15 @@
     let exportRowsCache = [];
     let selectedExportIds = new Set();
     let activeFlows = new Set();
+    let flowSelectionCleared = false;
+    let isBatchVoiding = false;
+    let isExportLoading = false;
+
+    function escapeJsSingleQuote(val) {
+        return String(val ?? '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'");
+    }
 
     function getTaipeiTodayStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
@@ -55,6 +64,11 @@
         return (r.sap_status || '').trim() || '待處理';
     }
 
+    function isLockedBySap(r) {
+        const sapSt = String(r?.sap_status || '').trim();
+        return sapSt === '已輸入SAP' || sapSt === '已覆核';
+    }
+
     function renderSapBadgeHtml(r) {
         if (r.record_status === '已作廢') {
             return '<span class="badge bg-secondary">已作廢</span>';
@@ -79,7 +93,7 @@
     }
 
     window.openExportDetailModal = async function (txId) {
-        const r = exportRowsCache.find(item => Number(item.id) === Number(txId));
+        const r = exportRowsCache.find(item => String(item.id) === String(txId));
         if (!r) return;
 
         const createdTp = toTaipeiTimeStr(r.created_at);
@@ -118,7 +132,7 @@
         const flows = Array.from(new Set((rows || []).map(getFlowKey))).sort();
         if (flowBadge) flowBadge.textContent = `${flows.length} 個流向`;
 
-        if (!activeFlows.size) {
+        if (!flowSelectionCleared && !activeFlows.size) {
             const matched = station ? flows.filter(f => f.includes(station)) : flows;
             activeFlows = new Set(matched.length ? matched : flows);
         }
@@ -141,6 +155,7 @@
         container.querySelectorAll('.exp-flow-chk').forEach(chk => {
             chk.addEventListener('change', () => {
                 const v = chk.value;
+                flowSelectionCleared = false;
                 if (chk.checked) activeFlows.add(v);
                 else activeFlows.delete(v);
                 renderGroupedExport();
@@ -154,6 +169,7 @@
         const sapSt = document.getElementById('expSapStatus')?.value || '全部';
 
         return (exportRowsCache || []).filter(r => {
+            if (flowSelectionCleared && activeFlows.size === 0) return false;
             if (activeFlows.size > 0 && !activeFlows.has(getFlowKey(r))) return false;
             if (isCtrl === '1' && Number(r.is_ctrl || 0) !== 1) return false;
             if (isCtrl === '0' && Number(r.is_ctrl || 0) === 1) return false;
@@ -221,6 +237,8 @@
                             <tbody>
                                 ${list.map(r => {
                                     const voided = r.record_status === '已作廢';
+                                    const lockedSap = isLockedBySap(r);
+                                    const canCheck = !voided && !lockedSap;
                                     const orderNo = formatOrderNo(r);
                                     const patientNo = formatPatientNo(r);
                                     const nonTodayDate = formatNonTodayPrescribeDate(r);
@@ -228,11 +246,11 @@
                                         ? `<span class="badge bg-info text-dark">${API.escapeHtml(nonTodayDate)}</span>`
                                         : '-';
                                     const detailBtnHtml = hasModifiedOrVoidRecord(r)
-                                        ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" onclick="openExportDetailModal(${r.id})">詳細</button>`
+                                        ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" onclick="openExportDetailModal('${escapeJsSingleQuote(r.id)}')">詳細</button>`
                                         : '';
                                     return `
                                         <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
-                                            <td>${!voided ? `<input type="checkbox" class="form-check-input exp-row-chk" data-id="${r.id}" ${selectedExportIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}</td>
+                                            <td>${canCheck ? `<input type="checkbox" class="form-check-input exp-row-chk" data-id="${API.escapeHtml(String(r.id))}" ${selectedExportIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}</td>
                                             <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
                                             <td class="font-monospace small">${API.escapeHtml(orderNo)}</td>
                                             <td class="font-monospace small">${API.escapeHtml(patientNo)}</td>
@@ -271,14 +289,21 @@
     }
 
     async function fetchExportSummary() {
+        if (isExportLoading) return;
         const startDate = document.getElementById('expStartDate')?.value || getTaipeiTodayStr();
         const endDate = document.getElementById('expEndDate')?.value || getTaipeiTodayStr();
+        if (startDate && endDate && endDate < startDate) {
+            await Swal.fire('日期區間錯誤', '結束日期不可早於開始日期', 'warning');
+            return;
+        }
+
         const isCtrl = document.getElementById('expIsCtrl')?.value || '全部';
 
         const persp = document.getElementById('expPerspectiveLabel');
         const st = getCurrentStation();
         if (persp) persp.textContent = `目前視角：${st || '全部單位'}`;
 
+        isExportLoading = true;
         try {
             const rows = await API.get('getTransactions', {
                 startDate,
@@ -287,10 +312,18 @@
                 isCtrl
             });
             exportRowsCache = Array.isArray(rows) ? rows : [];
+            const validIdSet = new Set(
+                exportRowsCache
+                    .filter(r => r.record_status !== '已作廢' && !isLockedBySap(r))
+                    .map(r => Number(r.id))
+            );
+            selectedExportIds = new Set(Array.from(selectedExportIds).filter(id => validIdSet.has(id)));
             rebuildFlowCheckboxes(exportRowsCache);
             renderGroupedExport();
         } catch (err) {
             console.warn('查詢調撥明細失敗:', err);
+        } finally {
+            isExportLoading = false;
         }
     }
 
@@ -330,6 +363,8 @@
         if (sEl && !sEl.value) sEl.value = today;
         if (eEl && !eEl.value) eEl.value = today;
         activeFlows.clear();
+        flowSelectionCleared = false;
+        selectedExportIds.clear();
         fetchExportSummary();
     };
 
@@ -345,48 +380,71 @@
         });
         document.getElementById('expDownloadCsvBtn')?.addEventListener('click', downloadExportCsv);
 
-        ['expDrugKeyword', 'expIsCtrl', 'expSapStatus'].forEach(id => {
-            document.getElementById(id)?.addEventListener('input', renderGroupedExport);
+        document.getElementById('expDrugKeyword')?.addEventListener('input', renderGroupedExport);
+        ['expIsCtrl', 'expSapStatus'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', renderGroupedExport);
         });
 
         document.getElementById('expFlowDefaultBtn')?.addEventListener('click', () => {
             activeFlows.clear();
+            flowSelectionCleared = false;
             rebuildFlowCheckboxes(exportRowsCache);
             renderGroupedExport();
         });
 
         document.getElementById('expFlowSelectAllBtn')?.addEventListener('click', () => {
+            flowSelectionCleared = false;
             activeFlows = new Set(exportRowsCache.map(getFlowKey));
             document.querySelectorAll('.exp-flow-chk').forEach(c => { c.checked = true; });
             renderGroupedExport();
         });
 
         document.getElementById('expFlowClearAllBtn')?.addEventListener('click', () => {
+            flowSelectionCleared = true;
             activeFlows.clear();
             document.querySelectorAll('.exp-flow-chk').forEach(c => { c.checked = false; });
             renderGroupedExport();
         });
 
         document.getElementById('expBatchVoidBtn')?.addEventListener('click', async () => {
-            const ids = Array.from(selectedExportIds);
+            if (isBatchVoiding) return;
+            const ids = Array.from(selectedExportIds).filter(id => {
+                const r = exportRowsCache.find(item => Number(item.id) === Number(id));
+                return r && r.record_status !== '已作廢' && !isLockedBySap(r);
+            });
             if (!ids.length) {
-                await Swal.fire('請先勾選', '請勾選要批次作廢的明細', 'warning');
+                await Swal.fire('請先勾選', '請勾選可作廢的調撥明細（已作廢或已入 SAP 不可作廢）', 'warning');
                 return;
             }
-            const reason = (document.getElementById('expBatchVoidReasonInput')?.value || '').trim() || '輸入錯誤';
-            for (const id of ids) {
-                await API.post('updateTransactionStatus', {
-                    id,
-                    mode: 'void',
-                    reason,
-                    operator_id: window.currentUser?.empId || '',
-                    operator_name: window.currentUser?.name || ''
-                });
+            const reason = (document.getElementById('expBatchVoidReasonInput')?.value || '').trim();
+            if (!reason) {
+                await Swal.fire('缺少作廢理由', '作廢理由不可空白', 'warning');
+                document.getElementById('expBatchVoidReasonInput')?.focus();
+                return;
             }
-            selectedExportIds.clear();
-            await fetchExportSummary();
-            await Swal.fire({ icon: 'success', title: '批次作廢完成', timer: 1200, showConfirmButton: false });
+
+            const voidBtn = document.getElementById('expBatchVoidBtn');
+            isBatchVoiding = true;
+            if (voidBtn) voidBtn.disabled = true;
+            try {
+                for (const id of ids) {
+                    await API.post('updateTransactionStatus', {
+                        id,
+                        mode: 'void',
+                        reason,
+                        operator_id: window.currentUser?.empId || '',
+                        operator_name: window.currentUser?.name || ''
+                    });
+                }
+                selectedExportIds.clear();
+                await fetchExportSummary();
+                await Swal.fire({ icon: 'success', title: '批次作廢完成', timer: 1200, showConfirmButton: false });
+            } catch (err) {
+                await Swal.fire('批次作廢失敗', err.message || '批次作廢失敗', 'error');
+            } finally {
+                isBatchVoiding = false;
+                if (voidBtn) voidBtn.disabled = false;
+            }
         });
     };
 })();
