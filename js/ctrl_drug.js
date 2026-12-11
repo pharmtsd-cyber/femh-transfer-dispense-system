@@ -402,7 +402,8 @@
             operator_name: selectedCtrlOperator.name,
             remark
         });
-
+        
+        checkCtrlWorkItemAlert();
         await window.loadTodayCtrlList();
     }
 
@@ -411,11 +412,12 @@
         const stBadge = document.getElementById('ctrlStationDisplay');
         if (stBadge && station) stBadge.textContent = station;
         syncDefaultCtrlOperator();
-        populateCtrlWorkItems();
+        populateCtrlWorkItems(true);
         window.loadTodayCtrlList();
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        document.getElementById('ctrlActionType')?.addEventListener('change', checkCtrlWorkItemAlert);
         document.getElementById('ctrlFilterInput')?.addEventListener('input', renderCtrlDispenseTable);
 
         document.getElementById('ctrlDayTodayBtn')?.addEventListener('click', () => {
