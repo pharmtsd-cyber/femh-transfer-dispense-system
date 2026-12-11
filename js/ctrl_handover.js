@@ -988,8 +988,18 @@ function renderHandoverInventoryTable(editable = true) {
 
     tbody.innerHTML = currentHandoverCalcRows.map((row, idx) => {
         const detailId = `hoDetailRow_${idx}`;
+        const invUpper = String(row.inv_code || '').toUpperCase();
+        const diffId = `hoDiffBadge_${invUpper}`;
+        const theo = Number(row.current_balance ?? 0);
+        const act = Number(row.actual_qty ?? theo);
+        const diff = act - theo;
+        const hasDiff = diff !== 0;
+
         const netCls = row.period_net_change < 0 ? 'text-danger' : (row.period_net_change > 0 ? 'text-success' : 'text-secondary');
         const netSign = row.period_net_change > 0 ? `+${row.period_net_change}` : `${row.period_net_change}`;
+
+        const diffText = hasDiff ? `差 ${diff > 0 ? '+' + diff : diff}` : '';
+        const diffBadgeHtml = `<div id="${API.escapeHtml(diffId)}" class="mt-1 ${hasDiff ? '' : 'hidden'}"><span class="badge bg-warning text-dark">${API.escapeHtml(diffText)}</span></div>`;
 
         const detailRowsHtml = row.txList.length
             ? row.txList.map(t => {
@@ -1008,7 +1018,7 @@ function renderHandoverInventoryTable(editable = true) {
             : '<tr><td colspan="5" class="text-muted py-2">無異動紀錄或已封存快照</td></tr>';
 
         return `
-            <tr>
+            <tr id="hoMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : ''}">
                 <td class="fw-bold font-monospace">${API.escapeHtml(row.inv_code)}</td>
                 <td class="text-start fw-bold">${API.escapeHtml(row.drug_name)}</td>
                 <td class="fw-bold text-secondary">${row.prev_balance}</td>
@@ -1016,11 +1026,12 @@ function renderHandoverInventoryTable(editable = true) {
                     <div class="fw-bold ${netCls}">合計 ${netSign}</div>
                     <div class="text-muted" style="font-size:0.72rem;">調劑/退：${row.dispense_qty}｜調撥：${row.transfer_qty >= 0 ? '+' + row.transfer_qty : row.transfer_qty}</div>
                 </td>
-                <td class="fw-bold text-primary fs-6">${row.current_balance}</td>
+                <td class="fw-bold text-primary fs-6">${theo}</td>
                 <td>
-                    <input type="number" class="form-control form-control-sm text-center actual-qty-input" style="width:76px;margin:0 auto;"
-                        value="${row.actual_qty}" ${editable ? '' : 'disabled'}
+                    <input type="number" class="form-control form-control-sm text-center actual-qty-input ${hasDiff ? 'border-danger fw-bold' : ''}" style="width:76px;margin:0 auto;"
+                        value="${act}" ${editable ? '' : 'disabled'}
                         onchange="onActualHandoverQtyChange('${API.escapeHtml(row.inv_code)}', this.value)">
+                    ${diffBadgeHtml}
                 </td>
                 <td>
                     <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="toggleHandoverDetail('${detailId}')">
@@ -1058,9 +1069,37 @@ window.toggleHandoverDetail = function(detailId) {
 window.onActualHandoverQtyChange = function(invCode, val) {
     const key = (invCode || '').toUpperCase();
     const num = parseInt(val, 10);
-    actualQtyDraftMap[key] = isNaN(num) ? 0 : num;
+    const cleanNum = isNaN(num) ? 0 : num;
+    actualQtyDraftMap[key] = cleanNum;
+
     const row = currentHandoverCalcRows.find(r => (r.inv_code || '').toUpperCase() === key);
-    if (row) row.actual_qty = actualQtyDraftMap[key];
+    if (row) {
+        row.actual_qty = cleanNum;
+    }
+
+    const theo = Number(row?.current_balance ?? 0);
+    const diff = cleanNum - theo;
+    const mainTr = document.getElementById(`hoMainRow_${key}`);
+    const diffBox = document.getElementById(`hoDiffBadge_${key}`);
+    const inpEl = mainTr?.querySelector('.actual-qty-input');
+
+    if (mainTr) {
+        mainTr.classList.toggle('table-warning', diff !== 0);
+    }
+    if (inpEl) {
+        inpEl.classList.toggle('border-danger', diff !== 0);
+        inpEl.classList.toggle('fw-bold', diff !== 0);
+    }
+    if (diffBox) {
+        if (diff !== 0) {
+            const sign = diff > 0 ? `+${diff}` : `${diff}`;
+            diffBox.innerHTML = `<span class="badge bg-warning text-dark">差 ${API.escapeHtml(sign)}</span>`;
+            diffBox.classList.remove('hidden');
+        } else {
+            diffBox.innerHTML = '';
+            diffBox.classList.add('hidden');
+        }
+    }
 };
 
 function validateHandoverForLock() {
@@ -1684,11 +1723,14 @@ async function promptVoidHandoverWithPharmacist(defaultReason = '輸入錯誤', 
 }
 
 function getHandoverDiscrepancyItems() {
-    return (currentHandoverCalcRows || []).filter(row => {
-        const theo = Number(row.current_balance ?? 0);
-        const act = Number(row.actual_qty ?? theo);
-        return act !== theo;
-    });
+    return (currentHandoverCalcRows || [])
+        .map(row => {
+            const theo = Number(row.current_balance ?? 0);
+            const act = Number(row.actual_qty ?? theo);
+            const diff = act - theo;
+            return diff !== 0 ? { ...row, theo, act, diff } : null;
+        })
+        .filter(Boolean);
 }
 
 function ensureRemarkWhenBalanceDiffers(remarkText) {
@@ -1698,11 +1740,16 @@ function ensureRemarkWhenBalanceDiffers(remarkText) {
     const cleanRemark = String(remarkText || '').trim();
     if (cleanRemark) return true;
 
-    Swal.fire(
-        '實體點交與當班結存不符',
-        '偵測到實體點交與當班結存有差異，請先於「備註」填寫說明並完成紀錄覆核後再執行。',
-        'warning'
-    );
+    const sampleText = diffs
+        .slice(0, 5)
+        .map(d => `${d.inv_code}（結存 ${d.theo}／點交 ${d.act}，差 ${d.diff > 0 ? '+' + d.diff : d.diff}）`)
+        .join('、');
+
+    Swal.fire({
+        icon: 'warning',
+        title: '實體點交與當班結存不符',
+        html: `<div class="text-start small">偵測到 ${diffs.length} 項品項有差異（${API.escapeHtml(sampleText)}），請先於「備註」填寫差異原因說明後再執行。</div>`
+    });
     document.getElementById('handoverRemark')?.focus();
     return false;
 }
@@ -1740,6 +1787,7 @@ async function updateHandoverToCurrentTime() {
 
     const form = validateHandoverForLock();
     if (!form) return;
+    if (!ensureRemarkWhenBalanceDiffers(form.remark)) return;
 
     const station = String(getCurrentStationName() || targetRec.station || '').trim();
     const shiftType = String(form.shiftType || targetRec.shift_type || '開門班').trim();
@@ -1920,6 +1968,7 @@ async function handleConfirmHandoverClick() {
             snapshot
         });
 
+        actualQtyDraftMap = {};
         activeViewingHandoverId = targetId;
         await window.fetchHandoverHistoryFromDB?.();
         renderPendingHandoverBox?.();
