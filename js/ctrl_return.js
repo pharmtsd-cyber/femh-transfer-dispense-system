@@ -187,19 +187,60 @@
 
     window.applyCtrlRetWorkModeChange = syncDefaultRetOperator;
 
-    async function populateCtrlRetWorkItems() {
+    let defaultCtrlRetActionType = '';
+
+    function ensureCtrlRetWorkItemAlertEl() {
+        const sel = document.getElementById('ctrlRetActionType');
+        if (!sel) return null;
+        let alertEl = document.getElementById('ctrlRetWorkItemMismatchAlert');
+        if (!alertEl) {
+            alertEl = document.createElement('div');
+            alertEl.id = 'ctrlRetWorkItemMismatchAlert';
+            alertEl.className = 'small fw-bold mt-1 hidden';
+            alertEl.style.color = '#c2410c';
+            sel.parentElement?.appendChild(alertEl);
+        }
+        return alertEl;
+    }
+
+    function checkCtrlRetWorkItemAlert() {
+        const sel = document.getElementById('ctrlRetActionType');
+        const alertEl = ensureCtrlRetWorkItemAlertEl();
+        if (!sel || !alertEl) return;
+
+        const cur = (sel.value || '').trim();
+        if (defaultCtrlRetActionType && cur && cur !== defaultCtrlRetActionType) {
+            alertEl.textContent = `⚠️ 目前選擇「${cur}」，與預設工作項目「${defaultCtrlRetActionType}」不符`;
+            alertEl.classList.remove('hidden');
+        } else {
+            alertEl.textContent = '';
+            alertEl.classList.add('hidden');
+        }
+    }
+
+    async function populateCtrlRetWorkItems(forceResetToDefault = true) {
         const station = getCurrentStation();
         const sel = document.getElementById('ctrlRetActionType');
         if (!sel) return;
+        const prevVal = sel.value;
         try {
             const items = await API.get('getCtrlWorkItems', { station, tabType: '退藥' });
             const list = Array.isArray(items) && items.length ? items : [{ item_name: '線上退藥' }];
             sel.innerHTML = list.map(it =>
                 `<option value="${API.escapeHtml(it.item_name)}">${API.escapeHtml(it.item_name)}</option>`
             ).join('');
+            defaultCtrlRetActionType = list[0]?.item_name || '線上退藥';
         } catch (_) {
             sel.innerHTML = '<option value="線上退藥">線上退藥</option>';
+            defaultCtrlRetActionType = '線上退藥';
         }
+
+        if (!forceResetToDefault && prevVal && Array.from(sel.options).some(o => o.value === prevVal)) {
+            sel.value = prevVal;
+        } else {
+            sel.value = defaultCtrlRetActionType;
+        }
+        checkCtrlRetWorkItemAlert();
     }
 
     function renderCtrlReturnRow(r) {
