@@ -4,6 +4,7 @@
     let selectedExportIds = new Set();
     let activeFlows = new Set();
     let flowSelectionCleared = false;
+    let exportDisplayMode = 'flow'; // 'flow' | 'time'
     let isBatchVoiding = false;
     let isExportLoading = false;
 
@@ -185,6 +186,246 @@
         });
     }
 
+    function renderDetailRowHtml(r, groupAttr = '') {
+        const voided = r.record_status === '已作廢';
+        const lockedSap = isLockedBySap(r);
+        const canCheck = !voided && !lockedSap;
+        const orderNo = formatOrderNo(r);
+        const patientNo = formatPatientNo(r);
+        const nonTodayDate = formatNonTodayPrescribeDate(r);
+        const dateHtml = nonTodayDate !== '-'
+            ? `<span class="badge bg-info text-dark">${API.escapeHtml(nonTodayDate)}</span>`
+            : '-';
+        const detailBtnHtml = hasModifiedOrVoidRecord(r)
+            ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" onclick="openExportDetailModal('${escapeJsSingleQuote(r.id)}')">詳細</button>`
+            : '';
+
+        return `
+            <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
+                <td>${canCheck ? `<input type="checkbox" class="form-check-input exp-row-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(groupAttr)}" ${selectedExportIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}</td>
+                <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
+                <td class="font-monospace small">${API.escapeHtml(orderNo)}</td>
+                <td class="font-monospace small">${API.escapeHtml(patientNo)}</td>
+                <td class="font-monospace small">${dateHtml}</td>
+                <td class="text-start">
+                    <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
+                    <div class="small">${API.escapeHtml(r.drug_name || '')}</div>
+                </td>
+                <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
+                <td>${renderSapBadgeHtml(r)}</td>
+                <td>
+                    <span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span>
+                    ${detailBtnHtml}
+                </td>
+            </tr>
+        `;
+    }
+
+    function renderDetailTableHeader() {
+        return `
+            <thead class="table-light">
+                <tr>
+                    <th style="width:36px;">選</th>
+                    <th>時間（台灣）</th>
+                    <th>領藥號/退藥號</th>
+                    <th>病歷號</th>
+                    <th>處方日期</th>
+                    <th>藥品</th>
+                    <th>數量</th>
+                    <th>藥師</th>
+                    <th>SAP 狀態</th>
+                    <th>紀錄狀態</th>
+                </tr>
+            </thead>
+        `;
+    }
+
+    function bindGroupSelectionEvents(container) {
+        container.querySelectorAll('.exp-row-chk').forEach(chk => {
+            chk.addEventListener('change', () => {
+                const id = Number(chk.getAttribute('data-id'));
+                if (chk.checked) selectedExportIds.add(id);
+                else selectedExportIds.delete(id);
+                updateSelectedLabel();
+            });
+        });
+
+        container.querySelectorAll('.exp-group-select-all').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const grp = btn.getAttribute('data-group') || '';
+                container.querySelectorAll(`.exp-row-chk[data-group="${CSS.escape(grp)}"]`).forEach(chk => {
+                    chk.checked = true;
+                    selectedExportIds.add(Number(chk.getAttribute('data-id')));
+                });
+                updateSelectedLabel();
+            });
+        });
+
+        container.querySelectorAll('.exp-group-deselect-all').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const grp = btn.getAttribute('data-group') || '';
+                container.querySelectorAll(`.exp-row-chk[data-group="${CSS.escape(grp)}"]`).forEach(chk => {
+                    chk.checked = false;
+                    selectedExportIds.delete(Number(chk.getAttribute('data-id')));
+                });
+                updateSelectedLabel();
+            });
+        });
+    }
+
+    function renderFlowModeHtml(rows) {
+        const groups = new Map();
+        rows.forEach(r => {
+            const key = getFlowKey(r);
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(r);
+        });
+
+        let groupIdx = 0;
+        let html = '';
+
+        groups.forEach((list, flowTitle) => {
+            groupIdx += 1;
+            const grpToken = `flow_${groupIdx}`;
+            const sumQty = list
+                .filter(x => x.record_status !== '已作廢')
+                .reduce((acc, x) => acc + Number(x.quantity || 0), 0);
+
+            // 依藥品代碼排序並收合每筆紀錄，點選展開後依時間近的在最上面
+            const drugMap = new Map();
+            list.forEach(r => {
+                const invKey = String(r.inv_code || '').trim().toUpperCase() || '(無藥品代碼)';
+                if (!drugMap.has(invKey)) {
+                    drugMap.set(invKey, {
+                        inv_code: String(r.inv_code || '').trim() || '-',
+                        price_code: String(r.price_code || '').trim() || '-',
+                        drug_name: String(r.drug_name || '').trim() || '',
+                        items: []
+                    });
+                }
+                drugMap.get(invKey).items.push(r);
+            });
+
+            const sortedDrugs = Array.from(drugMap.values()).sort((a, b) =>
+                a.inv_code.localeCompare(b.inv_code, undefined, { numeric: true, sensitivity: 'base' })
+            );
+
+            const collapsedDrugRowsHtml = sortedDrugs.map((dg, dIdx) => {
+                const sortedItems = [...dg.items].sort((a, b) =>
+                    toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at))
+                );
+                const drugSumQty = sortedItems
+                    .filter(x => x.record_status !== '已作廢')
+                    .reduce((acc, x) => acc + Number(x.quantity || 0), 0);
+                const collapseId = `expDrugCollapse_${groupIdx}_${dIdx}`;
+
+                return `
+                    <tr class="table-white">
+                        <td><span class="badge bg-light text-dark border">${sortedItems.length} 筆</span></td>
+                        <td class="font-monospace fw-bold">${API.escapeHtml(dg.inv_code)}</td>
+                        <td class="font-monospace small">${API.escapeHtml(dg.price_code)}</td>
+                        <td class="text-start fw-bold">${API.escapeHtml(dg.drug_name)}</td>
+                        <td class="fw-bold text-primary">${drugSumQty}</td>
+                        <td>
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" data-bs-toggle="collapse" data-bs-target="#${API.escapeHtml(collapseId)}" aria-expanded="false">
+                                展開明細 (${sortedItems.length})
+                            </button>
+                        </td>
+                    </tr>
+                    <tr class="collapse bg-light" id="${API.escapeHtml(collapseId)}">
+                        <td colspan="6" class="p-2">
+                            <div class="table-responsive">
+                                <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 bg-white">
+                                    ${renderDetailTableHeader()}
+                                    <tbody>
+                                        ${sortedItems.map(r => renderDetailRowHtml(r, grpToken)).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            html += `
+                <div class="card mb-3 border-primary">
+                    <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                        <div>
+                            <strong class="text-primary me-2">${API.escapeHtml(flowTitle)}</strong>
+                            <span class="small fw-bold">共 ${list.length} 筆（${sortedDrugs.length} 種藥品）｜正常數量加總：${sumQty}</span>
+                        </div>
+                        <div class="d-flex gap-1">
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 exp-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此段</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 exp-group-deselect-all" data-group="${API.escapeHtml(grpToken)}">全取此段</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width:9%;">筆數</th>
+                                    <th style="width:14%;">藥品代碼</th>
+                                    <th style="width:14%;">批價代碼</th>
+                                    <th class="text-start">藥品名稱</th>
+                                    <th style="width:14%;">數量加總</th>
+                                    <th style="width:16%;">明細展開</th>
+                                </tr>
+                            </thead>
+                            <tbody>${collapsedDrugRowsHtml}</tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        });
+
+        return html;
+    }
+
+    function renderTimeModeHtml(rows) {
+        const sorted = [...rows].sort((a, b) =>
+            toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at))
+        );
+
+        const dateBuckets = new Map();
+        sorted.forEach(r => {
+            const dKey = toTaipeiTimeStr(r.created_at).substring(0, 10) || '未標示日期';
+            if (!dateBuckets.has(dKey)) dateBuckets.set(dKey, []);
+            dateBuckets.get(dKey).push(r);
+        });
+
+        let idx = 0;
+        let html = '';
+        dateBuckets.forEach((list, dateLabel) => {
+            idx += 1;
+            const grpToken = `time_${idx}`;
+            html += `
+                <div class="card mb-3 border-primary">
+                    <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                        <div>
+                            <strong class="text-primary me-2">🕒 ${API.escapeHtml(dateLabel)}</strong>
+                            <span class="small fw-bold">共 ${list.length} 筆</span>
+                        </div>
+                        <div class="d-flex gap-1">
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 exp-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此段</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 exp-group-deselect-all" data-group="${API.escapeHtml(grpToken)}">全取此段</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
+                            ${renderDetailTableHeader()}
+                            <tbody>
+                                ${list.map(r => renderDetailRowHtml(r, grpToken)).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        });
+
+        return html;
+    }
+
     function renderGroupedExport() {
         const container = document.getElementById('expGroupedContainer');
         const totalBadge = document.getElementById('expPageTotalBadge');
@@ -199,92 +440,11 @@
             return;
         }
 
-        const groups = new Map();
-        rows.forEach(r => {
-            const key = getFlowKey(r);
-            if (!groups.has(key)) groups.set(key, []);
-            groups.get(key).push(r);
-        });
+        container.innerHTML = exportDisplayMode === 'time'
+            ? renderTimeModeHtml(rows)
+            : renderFlowModeHtml(rows);
 
-        let html = '';
-        groups.forEach((list, flowTitle) => {
-            const sumQty = list
-                .filter(x => x.record_status !== '已作廢')
-                .reduce((acc, x) => acc + Number(x.quantity || 0), 0);
-
-            html += `
-                <div class="card mb-3 border-primary">
-                    <div class="card-header bg-primary bg-opacity-10 d-flex justify-content-between align-items-center py-2">
-                        <strong class="text-primary">${API.escapeHtml(flowTitle)}</strong>
-                        <span class="small fw-bold">共 ${list.length} 筆｜正常數量加總：${sumQty}</span>
-                    </div>
-                    <div class="table-responsive">
-                        <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th style="width:36px;">選</th>
-                                    <th>時間（台灣）</th>
-                                    <th>領藥號/退藥號</th>
-                                    <th>病歷號</th>
-                                    <th>處方日期</th>
-                                    <th>藥品</th>
-                                    <th>數量</th>
-                                    <th>藥師</th>
-                                    <th>SAP 狀態</th>
-                                    <th>紀錄狀態</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                ${list.map(r => {
-                                    const voided = r.record_status === '已作廢';
-                                    const lockedSap = isLockedBySap(r);
-                                    const canCheck = !voided && !lockedSap;
-                                    const orderNo = formatOrderNo(r);
-                                    const patientNo = formatPatientNo(r);
-                                    const nonTodayDate = formatNonTodayPrescribeDate(r);
-                                    const dateHtml = nonTodayDate !== '-'
-                                        ? `<span class="badge bg-info text-dark">${API.escapeHtml(nonTodayDate)}</span>`
-                                        : '-';
-                                    const detailBtnHtml = hasModifiedOrVoidRecord(r)
-                                        ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" onclick="openExportDetailModal('${escapeJsSingleQuote(r.id)}')">詳細</button>`
-                                        : '';
-                                    return `
-                                        <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
-                                            <td>${canCheck ? `<input type="checkbox" class="form-check-input exp-row-chk" data-id="${API.escapeHtml(String(r.id))}" ${selectedExportIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}</td>
-                                            <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
-                                            <td class="font-monospace small">${API.escapeHtml(orderNo)}</td>
-                                            <td class="font-monospace small">${API.escapeHtml(patientNo)}</td>
-                                            <td class="font-monospace small">${dateHtml}</td>
-                                            <td class="text-start">
-                                                <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
-                                                <div class="small">${API.escapeHtml(r.drug_name || '')}</div>
-                                            </td>
-                                            <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
-                                            <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
-                                            <td>${renderSapBadgeHtml(r)}</td>
-                                            <td>
-                                                <span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span>
-                                                ${detailBtnHtml}
-                                            </td>
-                                        </tr>
-                                    `;
-                                }).join('')}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            `;
-        });
-
-        container.innerHTML = html;
-        container.querySelectorAll('.exp-row-chk').forEach(chk => {
-            chk.addEventListener('change', () => {
-                const id = Number(chk.getAttribute('data-id'));
-                if (chk.checked) selectedExportIds.add(id);
-                else selectedExportIds.delete(id);
-                updateSelectedLabel();
-            });
-        });
+        bindGroupSelectionEvents(container);
         updateSelectedLabel();
     }
 
@@ -328,7 +488,48 @@
     }
 
     function downloadExportCsv() {
-        window.exportTransferSummaryCsv?.(getFilteredExportRows());
+        const rows = getFilteredExportRows();
+        if (!rows.length) {
+            Swal.fire('無資料', '目前沒有可匯出的明細', 'info');
+            return;
+        }
+        const headers = ['時間（台灣）', '撥出單位', '撥入單位', '領藥號/退藥號', '病歷號', '處方日期', '藥品代碼', '藥品名稱', '數量', '藥師', 'SAP狀態', '紀錄狀態'];
+        const lines = [headers.join(',')].concat(rows.map(r => [
+            toTaipeiTimeStr(r.created_at),
+            r.out_dept || '',
+            r.in_dept || '',
+            formatOrderNo(r),
+            formatPatientNo(r),
+            formatNonTodayPrescribeDate(r),
+            r.inv_code || '',
+            r.drug_name || '',
+            r.quantity ?? '',
+            r.operator_name || '',
+            getSapLabel(r),
+            r.record_status || '正常'
+        ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')));
+
+        const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `調撥明細_${getTaipeiTodayStr()}.csv`;
+        a.click();
+    }
+
+    function setExportModeButtons(mode) {
+        exportDisplayMode = mode === 'time' ? 'time' : 'flow';
+        const flowBtn = document.getElementById('expModeFlowBtn');
+        const timeBtn = document.getElementById('expModeTimeBtn');
+        if (flowBtn && timeBtn) {
+            if (exportDisplayMode === 'time') {
+                timeBtn.className = 'btn btn-primary active fw-bold';
+                flowBtn.className = 'btn btn-outline-primary fw-bold';
+            } else {
+                flowBtn.className = 'btn btn-primary active fw-bold';
+                timeBtn.className = 'btn btn-outline-primary fw-bold';
+            }
+        }
+        renderGroupedExport();
     }
 
     window.initExportSummaryView = function () {
@@ -344,6 +545,9 @@
     };
 
     window.initExportSummaryModule = function () {
+        document.getElementById('expModeFlowBtn')?.addEventListener('click', () => setExportModeButtons('flow'));
+        document.getElementById('expModeTimeBtn')?.addEventListener('click', () => setExportModeButtons('time'));
+
         document.getElementById('expSearchBtn')?.addEventListener('click', fetchExportSummary);
         document.getElementById('expTodayBtn')?.addEventListener('click', () => {
             const today = getTaipeiTodayStr();
