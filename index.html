@@ -523,10 +523,14 @@
                                     </select>
                                 </div>
                                 <div class="col-md-5">
+                                <div class="col-md-4">
                                     <div class="small text-muted" id="handoverNextShiftHint">依前次有效交接紀錄自動帶入預設班別</div>
                                 </div>
-                                <div class="col-md-3 text-md-end">
-                                    <button type="button" class="btn btn-danger btn-sm w-100 fw-bold" id="createHandoverFromListBtn">
+                                <div class="col-md-4 text-md-end d-flex gap-2 justify-content-md-end">
+                                    <button type="button" class="btn btn-outline-danger btn-sm fw-bold flex-fill" id="goCtrlHistoryFromListBtn" onclick="switchTab('ctrl-history')">
+                                        🔍 覆核管制藥
+                                    </button>
+                                    <button type="button" class="btn btn-danger btn-sm fw-bold flex-fill" id="createHandoverFromListBtn">
                                         ➕ 新增交接班並前往詳細
                                     </button>
                                 </div>
