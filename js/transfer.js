@@ -266,6 +266,7 @@
             remark
         });
 
+        window.applyTransferDefaultDepts();
         await window.loadRecentTwoDaysTransfers();
     }
 
