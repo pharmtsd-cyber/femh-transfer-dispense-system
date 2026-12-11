@@ -189,19 +189,59 @@
 
     window.applyCtrlWorkModeChange = syncDefaultCtrlOperator;
 
-    async function populateCtrlWorkItems() {
+    let defaultCtrlActionType = '';
+
+    function ensureCtrlWorkItemAlertEl() {
+        const sel = document.getElementById('ctrlActionType');
+        if (!sel) return null;
+        let alertEl = document.getElementById('ctrlWorkItemMismatchAlert');
+        if (!alertEl) {
+            alertEl = document.createElement('div');
+            alertEl.id = 'ctrlWorkItemMismatchAlert';
+            alertEl.className = 'small text-danger fw-bold mt-1 hidden';
+            sel.parentElement?.appendChild(alertEl);
+        }
+        return alertEl;
+    }
+
+    function checkCtrlWorkItemAlert() {
+        const sel = document.getElementById('ctrlActionType');
+        const alertEl = ensureCtrlWorkItemAlertEl();
+        if (!sel || !alertEl) return;
+
+        const cur = (sel.value || '').trim();
+        if (defaultCtrlActionType && cur && cur !== defaultCtrlActionType) {
+            alertEl.textContent = `⚠️ 目前選擇「${cur}」，與預設工作項目「${defaultCtrlActionType}」不符`;
+            alertEl.classList.remove('hidden');
+        } else {
+            alertEl.textContent = '';
+            alertEl.classList.add('hidden');
+        }
+    }
+
+    async function populateCtrlWorkItems(forceResetToDefault = true) {
         const station = getCurrentStation();
         const sel = document.getElementById('ctrlActionType');
         if (!sel) return;
+        const prevVal = sel.value;
         try {
             const items = await API.get('getCtrlWorkItems', { station, tabType: '調劑' });
             const list = Array.isArray(items) && items.length ? items : [{ item_name: '線上調劑' }];
             sel.innerHTML = list.map(it =>
                 `<option value="${API.escapeHtml(it.item_name)}">${API.escapeHtml(it.item_name)}</option>`
             ).join('');
+            defaultCtrlActionType = list[0]?.item_name || '線上調劑';
         } catch (_) {
             sel.innerHTML = '<option value="線上調劑">線上調劑</option>';
+            defaultCtrlActionType = '線上調劑';
         }
+
+        if (!forceResetToDefault && prevVal && Array.from(sel.options).some(o => o.value === prevVal)) {
+            sel.value = prevVal;
+        } else {
+            sel.value = defaultCtrlActionType;
+        }
+        checkCtrlWorkItemAlert();
     }
 
     function renderCtrlDispenseRow(r) {
