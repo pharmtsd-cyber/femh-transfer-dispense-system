@@ -468,6 +468,14 @@
         }
     }
 
+    function getStSnapshotEntry(r) {
+        return {
+            record_status: String(r?.record_status || '正常').trim(),
+            quantity: Number(r?.quantity ?? 0),
+            sap_status: getStStatusNormalized(r)
+        };
+    }
+
     async function batchUpdateStSapStatus(sapStatus) {
         if (isStBatchUpdating) return;
         const ids = Array.from(selectedStIds);
@@ -476,9 +484,79 @@
             return;
         }
         const reason = (document.getElementById('stBatchReasonInput')?.value || '').trim();
+        const startDate = document.getElementById('stStartDate')?.value || '';
+        const endDate = document.getElementById('stEndDate')?.value || '';
+
+        const prevSnapById = new Map();
+        (stRowsCache || []).forEach(r => {
+            if (r && r.id !== undefined && r.id !== null) {
+                prevSnapById.set(Number(r.id), getStSnapshotEntry(r));
+            }
+        });
 
         isStBatchUpdating = true;
         try {
+            const freshRows = await API.get('getTransactions', {
+                startDate,
+                endDate,
+                category: '調撥',
+                isCtrl: '1'
+            });
+            const freshById = new Map();
+            (Array.isArray(freshRows) ? freshRows : []).forEach(r => {
+                if (r && r.id !== undefined && r.id !== null) {
+                    freshById.set(Number(r.id), r);
+                }
+            });
+
+            const conflicts = [];
+            ids.forEach(id => {
+                const numId = Number(id);
+                const prev = prevSnapById.get(numId);
+                const cur = freshById.get(numId);
+                const cachedRow = stRowsCache.find(x => Number(x.id) === numId);
+                const codeLabel = `${cur?.inv_code || cachedRow?.inv_code || ''} ${cur?.drug_name || cachedRow?.drug_name || ''}`.trim() || `ID ${numId}`;
+
+                if (!cur) {
+                    conflicts.push(`${codeLabel}：紀錄已不存在或已移除`);
+                    return;
+                }
+                if (String(cur.record_status || '').trim() === '已作廢') {
+                    conflicts.push(`${codeLabel}：線上已作廢`);
+                    return;
+                }
+                const curQty = Number(cur.quantity ?? 0);
+                const curSap = getStStatusNormalized(cur);
+                if (prev && (prev.quantity !== curQty || prev.sap_status !== curSap || prev.record_status !== String(cur.record_status || '正常').trim())) {
+                    conflicts.push(`${codeLabel}：資料已異動（數量 ${prev.quantity} ➔ ${curQty}，狀態 ${prev.sap_status} ➔ ${curSap}）`);
+                }
+            });
+
+            if (conflicts.length > 0) {
+                selectedStIds.clear();
+                await fetchStoreCtrlTransfers();
+                const detailHtml = conflicts
+                    .slice(0, 10)
+                    .map(msg => `<div class="mb-1">• ${API.escapeHtml(msg)}</div>`)
+                    .join('');
+                const extraNote = conflicts.length > 10
+                    ? `<div class="text-muted small">另有 ${conflicts.length - 10} 筆異動...</div>`
+                    : '';
+                await Swal.fire({
+                    icon: 'warning',
+                    title: '偵測到作廢或資料異動，已中斷更新',
+                    html: `
+                        <div class="text-start small mb-2">
+                            勾選的項目中有紀錄於線上已作廢或發生異動，已自動為您重新整理最新清單與展開數字，請確認後再按一次：
+                        </div>
+                        <div class="text-start small bg-light border rounded p-2" style="max-height:200px;overflow-y:auto;">
+                            ${detailHtml}${extraNote}
+                        </div>
+                    `
+                });
+                return;
+            }
+
             await API.post('updateTransactionSapStatus', {
                 ids,
                 sap_status: sapStatus,
