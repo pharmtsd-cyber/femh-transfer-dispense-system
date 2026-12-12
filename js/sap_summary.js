@@ -24,7 +24,8 @@
         return s.replace('T', ' ').substring(0, 19);
     }
 
-    function isStoreCtrlTransferRecord(r) {
+    function isCtrlTransferRecord(r) {
+        if (Number(r?.is_ctrl || 0) === 1) return true;
         const act = String(r?.action_type || '').trim();
         return act.includes('藥庫批次調撥') || act.includes('藥庫調撥');
     }
@@ -86,15 +87,12 @@
     function getFilteredSapRows() {
         const flowFilter = document.getElementById('sapFlowFilter')?.value || '全部';
         const kw = (document.getElementById('sapDrugKeyword')?.value || '').trim().toUpperCase();
-        const isCtrl = document.getElementById('sapIsCtrl')?.value || '全部';
         const statusFilter = document.getElementById('sapStatusFilter')?.value || '待處理';
 
         return (sapRowsCache || []).filter(r => {
             if (r.record_status === '已作廢') return false;
-            if (isStoreCtrlTransferRecord(r)) return false;
+            if (isCtrlTransferRecord(r)) return false;
             if (flowFilter !== '全部' && getFlowKey(r) !== flowFilter) return false;
-            if (isCtrl === '1' && Number(r.is_ctrl || 0) !== 1) return false;
-            if (isCtrl === '0' && Number(r.is_ctrl || 0) === 1) return false;
             if (!matchesSapStatusFilter(r, statusFilter)) return false;
 
             if (kw) {
@@ -125,7 +123,7 @@
         if (totalBadge) totalBadge.textContent = `共 ${rows.length} 筆`;
 
         if (!rows.length) {
-            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">查無符合條件的調撥紀錄</div>';
+            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">查無符合條件的非管制藥調撥紀錄</div>';
             updateSapSelectedLabel();
             return;
         }
@@ -327,25 +325,23 @@
             return;
         }
 
-        const isCtrl = document.getElementById('sapIsCtrl')?.value || '全部';
-
         isSapLoading = true;
         try {
             const rows = await API.get('getTransactions', {
                 startDate,
                 endDate,
                 category: '調撥',
-                isCtrl
+                isCtrl: '0'
             });
-            const nonStoreRows = (Array.isArray(rows) ? rows : []).filter(r => !isStoreCtrlTransferRecord(r));
-            sapRowsCache = nonStoreRows;
+            const nonCtrlRows = (Array.isArray(rows) ? rows : []).filter(r => !isCtrlTransferRecord(r));
+            sapRowsCache = nonCtrlRows;
             const validIds = new Set(
                 sapRowsCache
                     .filter(r => r.record_status !== '已作廢')
                     .map(r => Number(r.id))
             );
             selectedSapIds = new Set(Array.from(selectedSapIds).filter(id => validIds.has(id)));
-            rebuildSapFlowOptions(nonStoreRows.filter(r => r.record_status !== '已作廢'));
+            rebuildSapFlowOptions(nonCtrlRows.filter(r => r.record_status !== '已作廢'));
             renderSapGroupedView();
         } catch (err) {
             console.warn('查詢藥庫SAP登帳匯總失敗:', err);
@@ -403,7 +399,7 @@
         document.getElementById('sapDownloadCsvBtn')?.addEventListener('click', downloadSapCsv);
 
         document.getElementById('sapDrugKeyword')?.addEventListener('input', renderSapGroupedView);
-        ['sapFlowFilter', 'sapIsCtrl', 'sapStatusFilter'].forEach(id => {
+        ['sapFlowFilter', 'sapStatusFilter'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', renderSapGroupedView);
         });
 
