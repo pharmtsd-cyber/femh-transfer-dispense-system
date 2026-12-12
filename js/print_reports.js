@@ -92,6 +92,15 @@
         return dates;
     }
 
+    function resolveUserNameById(empId) {
+        const target = String(empId || '').trim().toUpperCase();
+        if (!target || !Array.isArray(window.realUserDB)) return '';
+        const hit = window.realUserDB.find(
+            u => String(u.user_id || u.empId || '').trim().toUpperCase() === target
+        );
+        return hit ? String(hit.name || '').trim() : '';
+    }
+
     function resolveOpeningBalanceBeforeDate(invUpper, targetDate, allHandovers) {
         const dayStartBoundary = `${targetDate} 00:00:00`;
         const priorCompleted = (allHandovers || [])
@@ -133,16 +142,7 @@
         return { inQty: 0, outQty: 0, isReturn: false };
     }
 
-    function resolveUserNameById(empId) {
-        const target = String(empId || '').trim().toUpperCase();
-        if (!target || !Array.isArray(window.realUserDB)) return '';
-        const hit = window.realUserDB.find(
-            u => String(u.user_id || u.empId || '').trim().toUpperCase() === target
-        );
-        return hit ? String(hit.name || '').trim() : '';
-    }
-
-    function extractKeyHandoverNodes(keyRows, station, rangeStartStr, rangeEndStr) {
+    function extractKeyHandoverNodes(keyRows, station, rangeStartStr, rangeEndStr, handovers = []) {
         if (!['門診藥局', '住院藥局'].includes(station)) return [];
         const list = Array.isArray(keyRows) ? keyRows : [];
         const nodes = [];
@@ -154,25 +154,35 @@
             ).trim();
             if (rowStation && rowStation !== station) return;
 
+            const workDate = String(k.date || k.work_date || k.handover_date || '').trim();
+            const matchedHandover = (handovers || []).find(h => {
+                if (!h || String(h.check_status || '').trim() !== '已完成') return false;
+                if (rowStation && String(h.station || '').trim() !== rowStation) return false;
+                const hDate = toTaipeiTimeStr(h.locked_end || h.completed_at || h.created_at || '').substring(0, 10);
+                return workDate && hDate === workDate;
+            });
+
             const rawTime =
-                k.custodian_at ||
                 k.custodian_time ||
+                k.custodian_at ||
                 k.custodian_datetime ||
                 k.key_custody_at ||
                 k.key_time ||
                 k.key_at ||
                 k.keeper_at ||
                 k.keeper_time ||
+                k.close_time ||
+                (matchedHandover ? getRecordEffectiveTime(matchedHandover) : '') ||
                 k.updated_at ||
                 k.created_at ||
                 '';
 
             const custodianTime = toTaipeiTimeStr(rawTime);
-            const fallbackDate = String(k.work_date || k.date || k.handover_date || '').trim();
-            const effTime = custodianTime || (fallbackDate ? `${fallbackDate} 23:59:59` : '');
+            const effTime = custodianTime || (workDate ? `${workDate} 23:59:59` : '');
             if (!effTime || effTime < rangeStartStr || effTime > rangeEndStr) return;
 
             const rawKeeperName =
+                k.custodian_pharmacist ||
                 k.custodian_name ||
                 k.custodian ||
                 k.custodian_user_name ||
@@ -180,6 +190,8 @@
                 k.key_keeper ||
                 k.keeper_name ||
                 k.keeper ||
+                (matchedHandover ? (matchedHandover.receiver_name || matchedHandover.handover_name || '') : '') ||
+                k.close_pharmacist ||
                 k.operator_name ||
                 k.user_name ||
                 k.name ||
@@ -199,8 +211,8 @@
                 || String(rawKeeperId || '').trim()
                 || '-';
 
-            const closeName = String(k.close_name || k.close_emp_id || '').trim();
-            const label = closeName
+            const closeName = String(k.close_pharmacist || k.close_name || k.close_emp_id || '').trim();
+            const label = closeName && closeName !== custodianName
                 ? `交：${closeName} ➔ 保管：${custodianName}`
                 : `保管：${custodianName}`;
 
@@ -214,7 +226,7 @@
         return nodes;
     }
 
-    async function loadKeyHandoverNodesForStation(station, startDate, endDate, rangeStartStr, rangeEndStr) {
+    async function loadKeyHandoverNodesForStation(station, startDate, endDate, rangeStartStr, rangeEndStr, handovers = []) {
         if (!['門診藥局', '住院藥局'].includes(station)) return [];
 
         const cachedList = station === '門診藥局'
@@ -228,19 +240,18 @@
                 if (Array.isArray(fetched)) {
                     rawKeyRows = fetched;
                 } else if (fetched && typeof fetched === 'object') {
-                    const merged = [
+                    rawKeyRows = [
                         ...(Array.isArray(fetched.opd) ? fetched.opd : []),
                         ...(Array.isArray(fetched.ipd) ? fetched.ipd : []),
                         ...(Array.isArray(fetched.rows) ? fetched.rows : [])
                     ];
-                    rawKeyRows = merged;
                 }
             } catch (_) {
                 rawKeyRows = [];
             }
         }
 
-        return extractKeyHandoverNodes(rawKeyRows, station, rangeStartStr, rangeEndStr);
+        return extractKeyHandoverNodes(rawKeyRows, station, rangeStartStr, rangeEndStr, handovers);
     }
 
     async function validateAndCollectReportData(startDate, endDate, station) {
@@ -310,7 +321,8 @@
             dates[0],
             dates[dates.length - 1],
             rangeStartStr,
-            rangeEndStr
+            rangeEndStr,
+            handovers
         );
 
         const timelineNodes = [...handoverNodes, ...keyNodes]
