@@ -4,6 +4,7 @@
     let selectedTransDayOffset = 0; // 0: 今日, 1: 昨日
     let selectedTransferDrug = null;
     let selectedTransferOperator = null;
+    let allowCtrlBarcode = false;
     let isTransferSubmitting = false;
     let isTransferVoiding = false;
     let opActiveIdx = -1;
@@ -87,6 +88,36 @@
         return null;
     }
 
+    function isCtrlDrugItem(invCode, priceCode) {
+        const inv = String(invCode || '').trim().toUpperCase();
+        const pc = String(priceCode || '').trim().toUpperCase();
+        const ctrlLists = [
+            ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
+            ...(Array.isArray(window.ctrlDrugDB) ? window.ctrlDrugDB : [])
+        ];
+        return ctrlLists.some(d =>
+            (String(d.inv_code || '').trim().toUpperCase() === inv) ||
+            (pc && String(d.price_code || '').trim().toUpperCase() === pc)
+        );
+    }
+
+    function syncAllowCtrlBarcodeUI(enabled) {
+        allowCtrlBarcode = Boolean(enabled);
+        const sw = document.getElementById('allowCtrlBarcodeSwitch');
+        const lbl = document.getElementById('allowCtrlBarcodeLabel');
+        if (sw) sw.checked = allowCtrlBarcode;
+        if (lbl) {
+            lbl.textContent = allowCtrlBarcode
+                ? '✅ 管制藥條碼：已開放刷入（完成 1 筆或切頁後自動關閉）'
+                : '🚫 管制藥條碼：預設不可刷入';
+            lbl.classList.toggle('text-danger', allowCtrlBarcode);
+        }
+    }
+
+    window.resetTransferCtrlBarcodeLock = function () {
+        syncAllowCtrlBarcodeUI(false);
+    };
+
     function getCurrentStation() {
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
     }
@@ -106,7 +137,7 @@
 
     function renderActionCellWithSapGuard(r, voidFnName) {
         if (r.record_status === '已作廢') {
-            const voidDt = toTaipeiTimeStr(r.updated_at || '');
+            const voidDt = toTaipeiDateTimeStr(r.updated_at || '');
             return `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${escapeJsSingleQuote(r.void_name || '')}','${escapeJsSingleQuote(r.void_emp_id || '')}','${escapeJsSingleQuote(voidDt)}','${escapeJsSingleQuote(r.void_reason || '')}')">詳細</button>`;
         }
 
@@ -223,15 +254,6 @@
 
     window.applyTransWorkModeChange = syncDefaultOperator;
 
-    function isCtrlDrugItem(invCode, priceCode) {
-        const inv = String(invCode || '').trim().toUpperCase();
-        const pc = String(priceCode || '').trim().toUpperCase();
-        return (window.ctrlDrugDB || []).some(d =>
-            (d.inv_code || '').toUpperCase() === inv ||
-            (pc && (d.price_code || '').toUpperCase() === pc)
-        );
-    }
-
     function resetManualTransferFields() {
         selectedTransferDrug = null;
         drugActiveIdx = -1;
@@ -294,6 +316,7 @@
                 remark
             });
 
+            syncAllowCtrlBarcodeUI(false);
             window.applyTransferDefaultDepts();
             await window.loadRecentTwoDaysTransfers();
         } finally {
@@ -454,12 +477,19 @@
     }
 
     window.initTransferModule = function () {
+        syncAllowCtrlBarcodeUI(false);
         window.applyTransferDefaultDepts();
         syncDefaultOperator();
         window.loadRecentTwoDaysTransfers();
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        syncAllowCtrlBarcodeUI(false);
+
+        document.getElementById('allowCtrlBarcodeSwitch')?.addEventListener('change', (e) => {
+            syncAllowCtrlBarcodeUI(e.target.checked);
+        });
+
         document.getElementById('outDept')?.addEventListener('change', checkTransferDeptAlert);
         document.getElementById('inDept')?.addEventListener('change', checkTransferDeptAlert);
         document.getElementById('transFilterInput')?.addEventListener('input', renderRecentTwoDaysTable);
@@ -655,6 +685,15 @@
             const found = findDrugFromAllMaster(raw);
             if (!found) {
                 await Swal.fire('查無藥品', `找不到條碼或代碼「${API.escapeHtml(raw)}」`, 'warning');
+                return;
+            }
+
+            if (!allowCtrlBarcode && isCtrlDrugItem(found.inv_code, found.price_code)) {
+                await Swal.fire(
+                    '管制藥條碼未開放',
+                    `此品項為管制藥（${API.escapeHtml(found.inv_code)} - ${API.escapeHtml(found.drug_name || '')}），目前為預設不可刷入狀態；若需調撥請先開啟「開放管制藥」開關。`,
+                    'warning'
+                );
                 return;
             }
 
