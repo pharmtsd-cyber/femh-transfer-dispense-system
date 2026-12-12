@@ -28,9 +28,13 @@
         return s.replace('T', ' ').substring(0, 19);
     }
 
-    function isStoreCtrlTransferRecord(r) {
+    function isStoreBatchCtrlTransferRecord(r) {
         const act = String(r?.action_type || '').trim();
         return act.includes('藥庫批次調撥') || act.includes('藥庫調撥');
+    }
+
+    function classifyStWorkType(r) {
+        return isStoreBatchCtrlTransferRecord(r) ? '藥庫調撥管制藥作業' : '一般調撥作業';
     }
 
     function getStStatusNormalized(r) {
@@ -179,13 +183,14 @@
     }
 
     function getFilteredStRows() {
+        const workTypeFilter = document.getElementById('stWorkTypeFilter')?.value || '全部';
         const flowFilter = document.getElementById('stFlowFilter')?.value || '全部';
         const kw = (document.getElementById('stDrugKeyword')?.value || '').trim().toUpperCase();
         const statusFilter = document.getElementById('stStatusFilter')?.value || '待處理';
 
         return (stRowsCache || []).filter(r => {
             if (r.record_status === '已作廢') return false;
-            if (!isStoreCtrlTransferRecord(r)) return false;
+            if (workTypeFilter !== '全部' && classifyStWorkType(r) !== workTypeFilter) return false;
             if (flowFilter !== '全部' && getFlowKey(r) !== flowFilter) return false;
             if (!matchesStStatusFilter(r, statusFilter)) return false;
 
@@ -217,7 +222,7 @@
         if (totalBadge) totalBadge.textContent = `共 ${rows.length} 筆`;
 
         if (!rows.length) {
-            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">查無符合條件的藥庫調撥管制藥紀錄</div>';
+            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">查無符合條件的管制藥調撥紀錄</div>';
             updateStSelectedLabel();
             return;
         }
@@ -282,6 +287,7 @@
                                         <tr>
                                             <th style="width:36px;">選</th>
                                             <th>時間（台灣）</th>
+                                            <th>作業類型</th>
                                             <th>藥品代碼</th>
                                             <th class="text-start">藥品名稱</th>
                                             <th>數量</th>
@@ -295,6 +301,7 @@
                                             <tr>
                                                 <td><input type="checkbox" class="form-check-input st-row-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(grpToken)}" data-drug-key="${API.escapeHtml(drugKey)}" ${selectedStIds.has(Number(r.id)) ? 'checked' : ''}></td>
                                                 <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
+                                                <td class="small"><span class="badge ${isStoreBatchCtrlTransferRecord(r) ? 'bg-danger' : 'bg-primary'}">${API.escapeHtml(classifyStWorkType(r))}</span></td>
                                                 <td class="font-monospace fw-bold">${API.escapeHtml(r.inv_code || '')}</td>
                                                 <td class="text-start">${API.escapeHtml(r.drug_name || '')}</td>
                                                 <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
@@ -427,15 +434,15 @@
                 category: '調撥',
                 isCtrl: '1'
             });
-            const storeOnly = (Array.isArray(rows) ? rows : []).filter(isStoreCtrlTransferRecord);
-            stRowsCache = storeOnly;
+            const ctrlTransfers = Array.isArray(rows) ? rows : [];
+            stRowsCache = ctrlTransfers;
             const validIds = new Set(
                 stRowsCache
                     .filter(r => r.record_status !== '已作廢')
                     .map(r => Number(r.id))
             );
             selectedStIds = new Set(Array.from(selectedStIds).filter(id => validIds.has(id)));
-            rebuildStFlowOptions(storeOnly.filter(r => r.record_status !== '已作廢'));
+            rebuildStFlowOptions(ctrlTransfers.filter(r => r.record_status !== '已作廢'));
             renderStGroupedView();
         } catch (err) {
             console.warn('查詢藥庫調撥管制藥紀錄失敗:', err);
@@ -567,7 +574,7 @@
         document.getElementById('stDownloadCsvBtn')?.addEventListener('click', downloadStCsv);
 
         document.getElementById('stDrugKeyword')?.addEventListener('input', renderStGroupedView);
-        ['stFlowFilter', 'stStatusFilter'].forEach(id => {
+        ['stWorkTypeFilter', 'stFlowFilter', 'stStatusFilter'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', renderStGroupedView);
         });
 
