@@ -427,6 +427,10 @@ window.switchTab = async function(tabName) {
     document.querySelectorAll('.content-area > div[id^="content-"]').forEach(div => div.classList.add('hidden'));
     document.getElementById(`content-${targetTab}`)?.classList.remove('hidden');
 
+    if (targetTab !== 'transfer') {
+        window.resetTransferCtrlBarcodeLock?.();
+    }
+
     if (targetTab === 'ctrl-drug' || targetTab === 'ctrl-return') {
         window.syncCtrlWorkLockUI?.();
         if (targetTab === 'ctrl-drug') {
