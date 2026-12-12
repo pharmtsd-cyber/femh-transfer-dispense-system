@@ -457,6 +457,10 @@ window.switchTab = async function(tabName) {
         await window.fetchCtrlHistoryFromDB?.();
     }
 
+    if (targetTab === 'ctrl-print-report') {
+        await window.initCtrlPrintReportView?.();
+    }
+
     if (targetTab === 'work-item-setup') {
         await window.refreshCtrlWorkItems?.();
     }
