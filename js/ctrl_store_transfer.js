@@ -33,6 +33,10 @@
         return act.includes('藥庫批次調撥') || act.includes('藥庫調撥');
     }
 
+    function getShortTransferTypeLabel(r) {
+        return isStoreBatchCtrlTransferRecord(r) ? '藥庫調撥' : '一般調撥';
+    }
+
     function classifyStWorkType(r) {
         return isStoreBatchCtrlTransferRecord(r) ? '藥庫調撥管制藥作業' : '一般調撥作業';
     }
@@ -52,6 +56,10 @@
 
     function getFlowKey(r) {
         return `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`;
+    }
+
+    function getSegmentKey(r) {
+        return `${getFlowKey(r)}（${getShortTransferTypeLabel(r)}）`;
     }
 
     function getTargetStation() {
@@ -229,17 +237,26 @@
 
         const groups = new Map();
         rows.forEach(r => {
-            const k = getFlowKey(r);
+            const k = getSegmentKey(r);
             if (!groups.has(k)) groups.set(k, []);
             groups.get(k).push(r);
+        });
+
+        const sortedSegments = Array.from(groups.entries()).sort((a, b) => {
+            const flowCmp = getFlowKey(a[1][0]).localeCompare(getFlowKey(b[1][0]), 'zh-Hant');
+            if (flowCmp !== 0) return flowCmp;
+            const aIsBatch = isStoreBatchCtrlTransferRecord(a[1][0]) ? 0 : 1;
+            const bIsBatch = isStoreBatchCtrlTransferRecord(b[1][0]) ? 0 : 1;
+            return aIsBatch - bIsBatch;
         });
 
         let grpIdx = 0;
         let html = '';
 
-        groups.forEach((list, flowTitle) => {
+        sortedSegments.forEach(([segTitle, list]) => {
             grpIdx += 1;
             const grpToken = `st_grp_${grpIdx}`;
+            const isBatchSeg = isStoreBatchCtrlTransferRecord(list[0]);
 
             const drugMap = new Map();
             list.forEach(r => {
@@ -319,14 +336,14 @@
             }).join('');
 
             html += `
-                <div class="card mb-3 border-danger">
-                    <div class="card-header bg-danger bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                <div class="card mb-3 ${isBatchSeg ? 'border-danger' : 'border-primary'}">
+                    <div class="card-header ${isBatchSeg ? 'bg-danger bg-opacity-10' : 'bg-primary bg-opacity-10'} d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
                         <div>
-                            <strong class="text-danger me-2">${API.escapeHtml(flowTitle)}</strong>
+                            <strong class="${isBatchSeg ? 'text-danger' : 'text-primary'} me-2">${API.escapeHtml(segTitle)}</strong>
                             <span class="small fw-bold">共 ${list.length} 筆（${sortedDrugs.length} 種藥品）</span>
                         </div>
                         <div class="d-flex gap-1">
-                            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 st-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此段</button>
+                            <button type="button" class="btn btn-sm ${isBatchSeg ? 'btn-outline-danger' : 'btn-outline-primary'} py-0 px-2 st-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此段</button>
                             <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 st-group-deselect-all" data-group="${API.escapeHtml(grpToken)}">全取此段</button>
                         </div>
                     </div>
