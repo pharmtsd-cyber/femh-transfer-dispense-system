@@ -1411,8 +1411,9 @@ function renderHandoverHistory() {
         const safeIdJs = escapeJsSingleQuote(item.id);
         let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="openHandoverDetailById('${safeIdJs}')">詳細</button>`;
 
-        if (shiftLabel === '關門班' && !isVoid) {
-            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-dark me-1" onclick="printCloseHandoverPdfReport('${safeIdJs}')">PDF</button>`;
+        if (shiftLabel === '關門班' && isCompleted && !isVoid) {
+            const closeDate = (toTaipeiTimeStr(item.locked_end || item.period_start || item.created_at) || nowTaipeiStr()).substring(0, 10);
+            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-dark me-1" onclick="openCtrlPrintReportByDate('${escapeJsSingleQuote(closeDate)}')">列印報表</button>`;
         }
 
         if (isLatestValidRow && !isVoid && !isCompleted) {
