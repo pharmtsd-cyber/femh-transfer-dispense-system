@@ -133,6 +133,15 @@
         return { inQty: 0, outQty: 0, isReturn: false };
     }
 
+    function resolveUserNameById(empId) {
+        const target = String(empId || '').trim().toUpperCase();
+        if (!target || !Array.isArray(window.realUserDB)) return '';
+        const hit = window.realUserDB.find(
+            u => String(u.user_id || u.empId || '').trim().toUpperCase() === target
+        );
+        return hit ? String(hit.name || '').trim() : '';
+    }
+
     function extractKeyHandoverNodes(keyRows, station, rangeStartStr, rangeEndStr) {
         if (!['門診藥局', '住院藥局'].includes(station)) return [];
         const list = Array.isArray(keyRows) ? keyRows : [];
@@ -140,18 +149,57 @@
 
         list.forEach(k => {
             if (!k) return;
-            const rowStation = String(k.station || k.target_station || k.pharmacy_station || '').trim();
+            const rowStation = String(
+                k.station || k.target_station || k.pharmacy_station || k.dept_name || ''
+            ).trim();
             if (rowStation && rowStation !== station) return;
 
-            const custodianTime = toTaipeiTimeStr(
-                k.custodian_at || k.custodian_time || k.key_custody_at || k.updated_at || k.created_at || ''
-            );
-            const fallbackDate = String(k.work_date || k.date || '').trim();
+            const rawTime =
+                k.custodian_at ||
+                k.custodian_time ||
+                k.custodian_datetime ||
+                k.key_custody_at ||
+                k.key_time ||
+                k.key_at ||
+                k.keeper_at ||
+                k.keeper_time ||
+                k.updated_at ||
+                k.created_at ||
+                '';
+
+            const custodianTime = toTaipeiTimeStr(rawTime);
+            const fallbackDate = String(k.work_date || k.date || k.handover_date || '').trim();
             const effTime = custodianTime || (fallbackDate ? `${fallbackDate} 23:59:59` : '');
             if (!effTime || effTime < rangeStartStr || effTime > rangeEndStr) return;
 
-            const custodianName = k.custodian_name || k.custodian_emp_id || k.key_keeper_name || k.operator_name || '-';
-            const closeName = k.close_name || k.close_emp_id || '';
+            const rawKeeperName =
+                k.custodian_name ||
+                k.custodian ||
+                k.custodian_user_name ||
+                k.key_keeper_name ||
+                k.key_keeper ||
+                k.keeper_name ||
+                k.keeper ||
+                k.operator_name ||
+                k.user_name ||
+                k.name ||
+                '';
+
+            const rawKeeperId =
+                k.custodian_emp_id ||
+                k.custodian_id ||
+                k.key_keeper_id ||
+                k.keeper_id ||
+                k.operator_id ||
+                k.user_id ||
+                '';
+
+            const custodianName = String(rawKeeperName || '').trim()
+                || resolveUserNameById(rawKeeperId)
+                || String(rawKeeperId || '').trim()
+                || '-';
+
+            const closeName = String(k.close_name || k.close_emp_id || '').trim();
             const label = closeName
                 ? `交：${closeName} ➔ 保管：${custodianName}`
                 : `保管：${custodianName}`;
