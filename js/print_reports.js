@@ -385,28 +385,29 @@
 
         const timelineHtml = timelineNodes.length
             ? `<div class="timeline-row">${timelineNodes.map((node, i) => `
-                <span class="tl-node ${node.isKeyNode ? 'tl-key' : ''}">${esc(node.label)}</span>${i < timelineNodes.length - 1 ? '<span class="tl-arrow">➔</span>' : ''}
+                <span class="tl-node">${esc(node.label)}</span>${i < timelineNodes.length - 1 ? '<span class="tl-arrow">➔</span>' : ''}
             `).join('')}</div>`
             : `<div class="tl-empty">此區間尚無已完成之交接班紀錄</div>`;
 
         const dayGroupHeaders = dates.map(d => `<th colspan="3" class="day-hdr">${esc(d.substring(5))}</th>`).join('');
-        const daySubHeaders = dates.map(() => `<th>入庫</th><th>出庫</th><th>結存</th>`).join('');
+        const daySubHeaders = dates.map(() => `<th>入庫</th><th>出庫</th><th class="bal-col">結存</th>`).join('');
         const dayColWidths = dates.map(() => `<col style="width:4.2%;"><col style="width:4.2%;"><col style="width:4.6%;">`).join('');
 
         const totalCols = 4 + dates.length * 3;
         const summaryBodyHtml = drugSummaries.length
             ? drugSummaries.map((row, idx) => {
+                const zebraCls = idx % 2 === 1 ? 'zebra-row' : '';
                 const cells = row.dayCols.map(c => `
-                    <td class="right ${c.inQty > 0 ? 'in-val' : ''}">${c.inQty}</td>
-                    <td class="right ${c.outQty > 0 ? 'out-val' : ''}">${c.outQty}</td>
-                    <td class="right bold">${c.closingQty}</td>
+                    <td class="right">${c.inQty}</td>
+                    <td class="right">${c.outQty}</td>
+                    <td class="right bold bal-col">${c.closingQty}</td>
                 `).join('');
                 return `
-                    <tr>
+                    <tr class="${zebraCls}">
                         <td>${idx + 1}</td>
                         <td class="mono">${esc(row.inv_code)}</td>
                         <td class="left bold">${esc(row.drug_name)}</td>
-                        <td class="right bold">${row.openingBalance}</td>
+                        <td class="right bold bal-col">${row.openingBalance}</td>
                         ${cells}
                     </tr>
                 `;
@@ -415,9 +416,10 @@
 
         const renderDetailTableRows = (list) => {
             if (!list.length) {
-                return '<tr><td colspan="12" style="text-align:center;padding:8px;color:#555;">無正常調劑／異動紀錄</td></tr>';
+                return '<tr><td colspan="12" style="text-align:center;padding:8px;color:#444;">無正常調劑／異動紀錄</td></tr>';
             }
             return list.map((t, i) => {
+                const zebraCls = i % 2 === 1 ? 'zebra-row' : '';
                 const tpTime = toTaipeiTimeStr(t.created_at);
                 const io = classifyTxInOut(t, station);
                 const orderNo = io.isReturn
@@ -431,7 +433,7 @@
                     : (t.action_type || (io.isReturn ? '退藥' : '調劑'));
 
                 return `
-                    <tr>
+                    <tr class="${zebraCls}">
                         <td>${i + 1}</td>
                         <td class="mono">${esc(tpTime)}</td>
                         <td>${esc(workLabel)}</td>
@@ -440,9 +442,9 @@
                         <td class="left">${esc(t.drug_name || '')}</td>
                         <td class="mono">${esc(orderNo)}</td>
                         <td class="mono">${esc(t.patient_no || '-')}</td>
-                        <td class="right ${io.inQty > 0 ? 'in-val' : ''}">${io.inQty > 0 ? io.inQty : '-'}</td>
-                        <td class="right ${io.outQty > 0 ? 'out-val' : ''}">${io.outQty > 0 ? io.outQty : '-'}</td>
-                        <td class="right bold">${esc(balVal)}</td>
+                        <td class="right">${io.inQty > 0 ? io.inQty : '-'}</td>
+                        <td class="right">${io.outQty > 0 ? io.outQty : '-'}</td>
+                        <td class="right bold bal-col">${esc(balVal)}</td>
                         <td class="left small-tx">${esc(t.sap_reason || t.remark || '-')}</td>
                     </tr>
                 `;
@@ -462,7 +464,7 @@
                     <th style="width:7.5%;">病歷號</th>
                     <th style="width:4.5%;">入庫</th>
                     <th style="width:4.5%;">出庫</th>
-                    <th style="width:5.5%;">結存</th>
+                    <th style="width:5.5%;" class="bal-col">結存</th>
                     <th style="width:8.5%;">備註</th>
                 </tr>
             </thead>
@@ -472,7 +474,7 @@
             ? dates.map(d => {
                 const dayRows = validTx.filter(t => toTaipeiTimeStr(t.created_at).substring(0, 10) === d);
                 return `
-                    <div class="day-seg-title">📅 ${esc(d)}（共 ${dayRows.length} 筆）</div>
+                    <div class="day-seg-title">${esc(d)}（共 ${dayRows.length} 筆）</div>
                     <table>
                         ${detailThead}
                         <tbody>${renderDetailTableRows(dayRows)}</tbody>
@@ -492,35 +494,35 @@
 <meta charset="UTF-8">
 <title>${esc(station)} 管制藥品報表 - ${esc(startDate)}～${esc(endDate)}</title>
 <style>
-  @page { size: A4 landscape; margin: 7mm 8mm; }
+  @page { size: A4 landscape; margin: 7mm 8mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   * { box-sizing: border-box; }
   body { font-family: "Microsoft JhengHei", "PingFang TC", sans-serif; color: #111; margin: 0; padding: 0; font-size: 8.5pt; }
-  .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1.5px solid #222; padding-bottom: 4px; margin-bottom: 6px; gap: 10px; }
+  .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #222; padding-bottom: 4px; margin-bottom: 6px; gap: 10px; }
   .title { font-size: 13pt; font-weight: 700; margin: 0 0 2px 0; }
   .meta { font-size: 8pt; color: #222; }
-  .sign-box { border: 1.5px solid #222; padding: 3px 10px; min-width: 120px; height: 42px; display: flex; flex-direction: column; justify-content: space-between; font-size: 8pt; }
-  .sign-title { font-weight: 700; text-align: center; border-bottom: 1px dashed #888; padding-bottom: 1px; }
-  .sec-title { font-size: 9.5pt; font-weight: 700; margin: 6px 0 3px 0; padding-left: 5px; border-left: 3.5px solid #333; }
-  .timeline-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: #fafafa; border: 1px solid #ccc; padding: 4px 6px; border-radius: 3px; font-size: 7.6pt; }
+  .sign-box { border: 1px solid #222; padding: 3px 10px; min-width: 120px; height: 42px; display: flex; flex-direction: column; justify-content: space-between; font-size: 8pt; }
+  .sign-title { font-weight: 700; text-align: center; border-bottom: 1px solid #999; padding-bottom: 1px; }
+  .sec-title { font-size: 9.5pt; font-weight: 700; margin: 6px 0 3px 0; padding-left: 5px; border-left: 3px solid #222; }
+  .timeline-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: #f8f9fa; border: 1px solid #d1d5db; padding: 4px 6px; border-radius: 3px; font-size: 7.6pt; color: #111; }
   .tl-node { white-space: nowrap; }
-  .tl-key { font-weight: 700; color: #7c2d12; }
-  .tl-arrow { font-weight: 700; color: #444; }
-  .tl-empty { font-size: 7.8pt; color: #666; padding: 3px 0; }
-  table { width: 100%; border-collapse: collapse; table-layout: fixed; word-break: break-word; }
-  th, td { border: 1px solid #555; padding: 2px 3px; font-size: 7.3pt; line-height: 1.2; vertical-align: middle; }
-  th { background: #f2f2f2; font-weight: 700; text-align: center; }
+  .tl-arrow { font-weight: 700; color: #333; }
+  .tl-empty { font-size: 7.8pt; color: #444; padding: 3px 0; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; word-break: break-word; border-top: 1px solid #333; border-bottom: 1px solid #333; }
+  th, td { border: none; border-bottom: 1px solid #d1d5db; padding: 2.5px 4px; font-size: 7.3pt; line-height: 1.25; vertical-align: middle; color: #111; }
+  th { background: #f3f4f6; font-weight: 700; text-align: center; border-bottom: 1px solid #444; }
   .day-hdr { background: #e5e7eb; }
+  .bal-col { background: #e5e7eb; }
+  tr.zebra-row td { background: #f8f9fa; }
+  tr.zebra-row td.bal-col { background: #d1d5db; }
   thead { display: table-header-group; }
   tr { page-break-inside: avoid; break-inside: avoid; }
   .mono { font-family: Consolas, monospace; text-align: center; }
   .left { text-align: left; }
   .right { text-align: right; }
   .bold { font-weight: 700; }
-  .out-val { color: #b91c1c; font-weight: 700; }
-  .in-val { color: #15803d; font-weight: 700; }
   .small-tx { font-size: 7pt; color: #222; }
   .page-break { page-break-before: always; break-before: page; }
-  .day-seg-title { font-size: 8.8pt; font-weight: 700; margin: 8px 0 3px 0; background: #f3f4f6; padding: 3px 6px; border-left: 3px solid #b91c1c; }
+  .day-seg-title { font-size: 8.8pt; font-weight: 700; margin: 8px 0 3px 0; background: #f3f4f6; padding: 3px 6px; border-left: 3px solid #333; color: #111; }
   @media print { .no-print { display: none !important; } }
 </style>
 </head>
@@ -557,7 +559,7 @@
         <th rowspan="2">序</th>
         <th rowspan="2">藥品代碼</th>
         <th rowspan="2">管制藥品名稱</th>
-        <th rowspan="2">${esc(startDate.substring(5))}<br>前班結存</th>
+        <th rowspan="2" class="bal-col">${esc(startDate.substring(5))}<br>前班結存</th>
         ${dayGroupHeaders}
       </tr>
       <tr>
@@ -590,36 +592,39 @@
         const isMultiDay = dates.length > 1;
 
         const tlHtml = timelineNodes.length
-            ? timelineNodes.map(node => `<span class="badge ${node.isKeyNode ? 'bg-warning text-dark' : 'bg-light text-dark border'} me-1 mb-1">${escapeHtmlText(node.label)}</span>`).join('')
+            ? timelineNodes.map((node, idx) => `
+                <span class="badge ${idx % 2 === 1 ? 'bg-light text-dark border' : 'bg-secondary bg-opacity-10 text-dark border'} me-1 mb-1">${escapeHtmlText(node.label)}</span>
+            `).join('')
             : '<span class="text-muted">此區間無已完成交接班紀錄</span>';
 
-        const dayHeadersHtml = dates.map(d => `<th colspan="3">${escapeHtmlText(d.substring(5))}</th>`).join('');
-        const subHeadersHtml = dates.map(() => `<th>入</th><th>出</th><th>存</th>`).join('');
-        const sampleRowsHtml = drugSummaries.slice(0, 8).map((r, i) => `
-            <tr>
-                <td>${i + 1}</td>
-                <td class="font-monospace">${escapeHtmlText(r.inv_code)}</td>
-                <td class="text-start">${escapeHtmlText(r.drug_name)}</td>
-                <td class="text-end">${r.openingBalance}</td>
-                ${r.dayCols.map(c => `<td class="text-end text-success">${c.inQty}</td><td class="text-end text-danger">${c.outQty}</td><td class="text-end fw-bold">${c.closingQty}</td>`).join('')}
-            </tr>
-        `).join('');
+        const dayHeadersHtml = dates.map(d => `<th>${escapeHtmlText(d.substring(5))} 入</th><th>出</th><th class="table-secondary">存</th>`).join('');
+        const sampleRowsHtml = drugSummaries.slice(0, 8).map((r, i) => {
+            const rowCls = i % 2 === 1 ? 'table-light' : '';
+            return `
+                <tr class="${rowCls}">
+                    <td>${i + 1}</td>
+                    <td class="font-monospace">${escapeHtmlText(r.inv_code)}</td>
+                    <td class="text-start">${escapeHtmlText(r.drug_name)}</td>
+                    <td class="text-end fw-bold table-secondary">${r.openingBalance}</td>
+                    ${r.dayCols.map(c => `<td class="text-end">${c.inQty}</td><td class="text-end">${c.outQty}</td><td class="text-end fw-bold table-secondary">${c.closingQty}</td>`).join('')}
+                </tr>
+            `;
+        }).join('');
 
         box.className = 'border rounded p-3 bg-white';
         box.innerHTML = `
             <div class="mb-2"><strong>一、交接班藥師時間軸：</strong><div class="mt-1">${tlHtml}</div></div>
             <div class="mb-2"><strong>二、管制藥品結存彙總（共 ${drugSummaries.length} 項，預覽前 8 項）：</strong></div>
             <div class="table-responsive mb-3">
-                <table class="table table-bordered table-sm text-center align-middle small mb-0">
+                <table class="table table-sm text-center align-middle small mb-0 border-top border-bottom">
                     <thead class="table-light">
                         <tr>
-                            <th rowspan="2">#</th>
-                            <th rowspan="2">代碼</th>
-                            <th rowspan="2" class="text-start">藥品名稱</th>
-                            <th rowspan="2">前班結存</th>
+                            <th>#</th>
+                            <th>代碼</th>
+                            <th class="text-start">藥品名稱</th>
+                            <th class="table-secondary">前班結存</th>
                             ${dayHeadersHtml}
                         </tr>
-                        <tr>${subHeadersHtml}</tr>
                     </thead>
                     <tbody>${sampleRowsHtml || '<tr><td colspan="7" class="text-muted">無資料</td></tr>'}</tbody>
                 </table>
@@ -638,11 +643,11 @@
         const dates = enumerateDates(sVal, eVal);
         if (!dates.length) {
             badge.textContent = '區間待確認';
-            badge.className = 'badge bg-warning text-dark';
+            badge.className = 'badge bg-secondary text-white';
             return;
         }
         badge.textContent = `${dates.length} 天${dates.length > 7 ? '（超過一週上限）' : ''}`;
-        badge.className = dates.length > 7 ? 'badge bg-danger' : 'badge bg-info text-dark';
+        badge.className = dates.length > 7 ? 'badge bg-dark text-white' : 'badge bg-light text-dark border';
     }
 
     async function refreshPrintPreview() {
