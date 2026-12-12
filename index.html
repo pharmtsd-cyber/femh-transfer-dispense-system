@@ -64,6 +64,7 @@
                     <a class="nav-link text-danger" data-tab="ctrl-drug" href="#">💊 1-3級管藥/調劑</a>
                     <a class="nav-link text-danger" data-tab="ctrl-return" href="#">🔙 1-3級管藥/退藥</a>
                     <a class="nav-link text-danger" data-tab="ctrl-query-only" href="#">🔎 管制藥紀錄查詢</a>
+                    <a class="nav-link text-danger" id="navCtrlPrintReportTab" data-tab="ctrl-print-report" href="#">🖨️ 管制藥報表列印</a>
                     <hr class="my-2">
                     <a class="nav-link" id="navDrugMasterTab" data-tab="drug-master-add" href="#">➕ 藥品主檔臨時維護</a>
                     <a class="nav-link hidden" id="navCtrlListSetupTab" data-tab="ctrl-list-setup" href="#">🚨 管制藥清單建置</a>
@@ -198,7 +199,6 @@
                             </div>
                         </div>
 
-                        <!-- 可收合：新增藥庫批次調撥（藥品管理組 ➔ 目標藥局） -->
                         <div id="storeCreateBatchPanel" class="p-3 bg-light border border-danger rounded mb-3 hidden">
                             <div class="row g-2 align-items-end mb-3">
                                 <div class="col-md-4">
@@ -235,7 +235,6 @@
                             </div>
                         </div>
 
-                        <!-- 查詢與篩選區 -->
                         <div class="p-3 bg-light border rounded mb-3">
                             <div class="row g-2 align-items-end">
                                 <div class="col-md-2">
@@ -285,7 +284,6 @@
                             </div>
                         </div>
 
-                        <!-- 批次操作工具列 -->
                         <div class="d-flex flex-wrap justify-content-between align-items-center p-2 mb-3 bg-white border border-danger rounded gap-2">
                             <div class="d-flex align-items-center gap-2">
                                 <button type="button" class="btn btn-sm btn-outline-dark" id="stSelectAllBtn">☑️ 全選</button>
@@ -1108,6 +1106,47 @@
                         </div>
 
                         <div id="ctrlQueryContainer"></div>
+                    </div>
+                </div>
+
+                <!-- 管制藥報表列印 -->
+                <div id="content-ctrl-print-report" class="hidden">
+                    <div class="card academic-card p-3 p-md-4 bg-white border-danger border-2">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                            <div>
+                                <h5 class="text-danger fw-bold mb-0">🖨️ 管制藥報表列印</h5>
+                                <small class="text-muted" id="ctrlPrintStationLabel">單位：-</small>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="badge bg-info text-dark" id="ctrlPrintDaysBadge">1 天</span>
+                                <button type="button" class="btn btn-sm btn-danger fw-bold" id="ctrlPrintOpenPdfBtn">🖨️ 產生列印報表（PDF）</button>
+                            </div>
+                        </div>
+
+                        <div class="p-3 bg-light border rounded mb-3">
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-3">
+                                    <label for="ctrlPrintStartDate" class="small fw-bold">起始日期</label>
+                                    <input type="date" class="form-control form-control-sm" id="ctrlPrintStartDate">
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="ctrlPrintEndDate" class="small fw-bold">結束日期（最多 7 天／一週）</label>
+                                    <input type="date" class="form-control form-control-sm" id="ctrlPrintEndDate">
+                                </div>
+                                <div class="col-md-6 d-flex flex-wrap gap-2">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm fw-bold" id="ctrlPrintTodayBtn">今日</button>
+                                    <button type="button" class="btn btn-outline-primary btn-sm fw-bold" id="ctrlPrintWeekBtn">近一週（7天）</button>
+                                    <button type="button" class="btn btn-outline-danger btn-sm fw-bold" id="ctrlPrintPreviewBtn">🔄 預覽報表內容</button>
+                                </div>
+                            </div>
+                            <div class="small text-muted mt-2">
+                                💡 提示：版面針對單日至一週（最多 7 天）橫向排版設計；若超過 7 天將跳出提醒，建議縮短天數或分批列印。
+                            </div>
+                        </div>
+
+                        <div id="ctrlPrintPreviewContainer" class="border rounded p-3 bg-light text-muted small">
+                            載入報表預覽中...
+                        </div>
                     </div>
                 </div>
 
