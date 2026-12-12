@@ -191,42 +191,108 @@
                     <div class="card academic-card p-3 p-md-4 bg-white border-danger border-2">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                             <h5 class="text-danger fw-bold mb-0">🚚 藥庫調撥管制藥</h5>
-                            <span class="badge bg-danger">藥品管理組 ➔ 目標藥局</span>
-                        </div>
-
-                        <div class="row g-2 align-items-end p-3 bg-light border rounded mb-3">
-                            <div class="col-md-4">
-                                <label for="storeTargetStationSelect" class="form-label small fw-bold text-danger mb-1">選擇調撥目標單位</label>
-                                <select class="form-select form-select-sm border-danger fw-bold" id="storeTargetStationSelect">
-                                    <option value="門診藥局">門診藥局</option>
-                                    <option value="住院藥局">住院藥局</option>
-                                    <option value="急診藥局">急診藥局</option>
-                                    <option value="調配藥局">調配藥局</option>
-                                </select>
-                            </div>
-                            <div class="col-md-5">
-                                <div class="small text-muted">輸入「調撥藥品數量」可即時預覽目標單位結存量；按「調撥」後一次建立 <code>藥品管理組 ➔ 目標單位</code> 紀錄。</div>
-                            </div>
-                            <div class="col-md-3 text-md-end">
-                                <button type="button" class="btn btn-danger btn-sm w-100 fw-bold" id="storeSubmitBatchTransferBtn">🚚 調撥</button>
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-danger fw-bold" id="storeToggleCreatePanelBtn">➕ 新增藥庫調撥</button>
+                                <span class="badge bg-dark" id="stFlowCountBadge">0 個流向</span>
+                                <span class="badge bg-danger" id="stPageTotalBadge">共 0 筆</span>
                             </div>
                         </div>
 
-                        <div class="table-responsive" style="max-height: 560px; overflow-y: auto;">
-                            <table class="table table-bordered table-hover table-sm text-center align-middle small mb-0">
-                                <thead class="table-danger">
-                                    <tr>
-                                        <th style="width:12%;">藥品代碼</th>
-                                        <th style="width:12%;">批價代碼</th>
-                                        <th class="text-start">管制藥品名稱</th>
-                                        <th style="width:16%;">目標單位目前結存</th>
-                                        <th style="width:17%;">調撥藥品數量</th>
-                                        <th style="width:17%;">調撥後目標結存</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="storeTransferTableBody"></tbody>
-                            </table>
+                        <!-- 可收合：新增藥庫批次調撥（藥品管理組 ➔ 目標藥局） -->
+                        <div id="storeCreateBatchPanel" class="p-3 bg-light border border-danger rounded mb-3 hidden">
+                            <div class="row g-2 align-items-end mb-3">
+                                <div class="col-md-4">
+                                    <label for="storeTargetStationSelect" class="form-label small fw-bold text-danger mb-1">選擇調撥目標單位</label>
+                                    <select class="form-select form-select-sm border-danger fw-bold" id="storeTargetStationSelect">
+                                        <option value="門診藥局">門診藥局</option>
+                                        <option value="住院藥局">住院藥局</option>
+                                        <option value="急診藥局">急診藥局</option>
+                                        <option value="調配藥局">調配藥局</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-5">
+                                    <div class="small text-muted">輸入「調撥藥品數量」可即時預覽目標單位結存量；按「調撥」後建立 <code>藥品管理組 ➔ 目標單位</code> 紀錄。</div>
+                                </div>
+                                <div class="col-md-3 text-md-end">
+                                    <button type="button" class="btn btn-danger btn-sm w-100 fw-bold" id="storeSubmitBatchTransferBtn">🚚 調撥</button>
+                                </div>
+                            </div>
+
+                            <div class="table-responsive" style="max-height: 320px; overflow-y: auto;">
+                                <table class="table table-bordered table-hover table-sm text-center align-middle small mb-0 bg-white">
+                                    <thead class="table-danger">
+                                        <tr>
+                                            <th style="width:12%;">藥品代碼</th>
+                                            <th style="width:12%;">批價代碼</th>
+                                            <th class="text-start">管制藥品名稱</th>
+                                            <th style="width:16%;">目標單位目前結存</th>
+                                            <th style="width:17%;">調撥藥品數量</th>
+                                            <th style="width:17%;">調撥後目標結存</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="storeTransferTableBody"></tbody>
+                                </table>
+                            </div>
                         </div>
+
+                        <!-- 查詢與篩選區 -->
+                        <div class="p-3 bg-light border rounded mb-3">
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">開始日期（留空不限）</label>
+                                    <input type="date" class="form-control form-control-sm" id="stStartDate">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">結束日期（留空不限）</label>
+                                    <input type="date" class="form-control form-control-sm" id="stEndDate">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="small fw-bold">流向（撥出 ➔ 撥入）</label>
+                                    <select class="form-select form-select-sm" id="stFlowFilter">
+                                        <option value="全部">全部流向</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="small fw-bold">藥品關鍵字</label>
+                                    <input type="text" class="form-control form-control-sm" id="stDrugKeyword" placeholder="代碼或藥名...">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="small fw-bold">SAP 狀態</label>
+                                    <select class="form-select form-select-sm" id="stStatusFilter">
+                                        <option value="待處理">待處理（未標記）</option>
+                                        <option value="全部">全部狀態</option>
+                                        <option value="已輸入SAP">已輸入SAP</option>
+                                        <option value="不輸入SAP">不輸入SAP</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="row g-2 mt-2 align-items-center">
+                                <div class="col-auto">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" id="stTodayBtn">📅 僅看今日</button>
+                                </div>
+                                <div class="col-auto ms-auto d-flex gap-2">
+                                    <button type="button" class="btn btn-danger btn-sm fw-bold" id="stSearchBtn">🔍 查詢</button>
+                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="stDownloadCsvBtn">🖨️ 列印 CSV 檔</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 批次操作工具列 -->
+                        <div class="d-flex flex-wrap justify-content-between align-items-center p-2 mb-3 bg-white border border-danger rounded gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-dark" id="stSelectAllBtn">☑️ 全選</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="stDeselectAllBtn">⬜ 全取</button>
+                                <span class="small fw-bold text-danger" id="stSelectedCountLabel">已選 0 筆明細</span>
+                            </div>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <input type="text" class="form-control form-control-sm" id="stBatchReasonInput" placeholder="原因／備註（非必填）" style="width: 220px;">
+                                <button type="button" class="btn btn-sm btn-success fw-bold" id="stBatchMarkDoneBtn">✅ 已輸入SAP</button>
+                                <button type="button" class="btn btn-sm btn-warning text-dark fw-bold" id="stBatchMarkSkipBtn">⏭️ 不輸入SAP</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="stBatchClearBtn">↩️ 改回待處理</button>
+                            </div>
+                        </div>
+
+                        <div id="stGroupedContainer"></div>
                     </div>
                 </div>
 
