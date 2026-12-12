@@ -2,8 +2,53 @@
 (function () {
     let storeTransferQtyMap = {};
     let targetBalanceMap = {};
+    let stRowsCache = [];
+    let selectedStIds = new Set();
     let isBatchSubmitting = false;
     let isLoadingBalances = false;
+    let isStLoading = false;
+    let isStBatchUpdating = false;
+
+    function getTaipeiTodayStr() {
+        return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
+    }
+
+    function toTaipeiTimeStr(raw) {
+        if (!raw) return '';
+        const s = String(raw).trim();
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+            const d = new Date(s);
+            if (!isNaN(d.getTime())) {
+                return new Date(d.getTime() + 8 * 3600 * 1000)
+                    .toISOString()
+                    .replace('T', ' ')
+                    .substring(0, 19);
+            }
+        }
+        return s.replace('T', ' ').substring(0, 19);
+    }
+
+    function isStoreCtrlTransferRecord(r) {
+        const act = String(r?.action_type || '').trim();
+        return act.includes('藥庫批次調撥') || act.includes('藥庫調撥');
+    }
+
+    function getStStatusNormalized(r) {
+        if (r && r.record_status === '已作廢') return '已作廢';
+        const raw = String(r?.sap_status || '').trim();
+        if (!raw || raw === '待處理') return '待處理';
+        return raw;
+    }
+
+    function matchesStStatusFilter(r, filterVal) {
+        const selected = String(filterVal || '全部').trim();
+        if (selected === '全部') return true;
+        return getStStatusNormalized(r) === selected;
+    }
+
+    function getFlowKey(r) {
+        return `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`;
+    }
 
     function getTargetStation() {
         return (document.getElementById('storeTargetStationSelect')?.value || '門診藥局').trim();
@@ -52,7 +97,6 @@
             return;
         }
 
-        // 嚴格 6 欄：1.藥品代碼 2.批價代碼 3.管制藥品名稱 4.目標單位目前結存 5.調撥藥品數量 6.調撥後目標結存
         tbody.innerHTML = drugs.map(d => {
             const inv = String(d.inv_code || '').trim();
             const invUpper = inv.toUpperCase();
@@ -97,6 +141,339 @@
                 }
             });
         });
+    }
+
+    function updateStSelectedLabel() {
+        const el = document.getElementById('stSelectedCountLabel');
+        if (el) el.textContent = `已選 ${selectedStIds.size} 筆明細`;
+    }
+
+    function syncStDrugSummaryCheckboxes(container) {
+        container.querySelectorAll('.st-drug-chk').forEach(dChk => {
+            const drugKey = dChk.getAttribute('data-drug-key') || '';
+            const rowChks = Array.from(container.querySelectorAll(`.st-row-chk[data-drug-key="${CSS.escape(drugKey)}"]`));
+            if (!rowChks.length) {
+                dChk.checked = false;
+                dChk.indeterminate = false;
+                return;
+            }
+            const checkedCount = rowChks.filter(c => c.checked).length;
+            dChk.checked = checkedCount === rowChks.length;
+            dChk.indeterminate = checkedCount > 0 && checkedCount < rowChks.length;
+        });
+    }
+
+    function rebuildStFlowOptions(rows) {
+        const sel = document.getElementById('stFlowFilter');
+        const badge = document.getElementById('stFlowCountBadge');
+        if (!sel) return;
+
+        const prevVal = sel.value || '全部';
+        const flows = Array.from(new Set((rows || []).map(getFlowKey))).sort();
+        if (badge) badge.textContent = `${flows.length} 個流向`;
+
+        sel.innerHTML = '<option value="全部">全部流向</option>' +
+            flows.map(f => `<option value="${API.escapeHtml(f)}">${API.escapeHtml(f)}</option>`).join('');
+
+        if (flows.includes(prevVal)) sel.value = prevVal;
+    }
+
+    function getFilteredStRows() {
+        const flowFilter = document.getElementById('stFlowFilter')?.value || '全部';
+        const kw = (document.getElementById('stDrugKeyword')?.value || '').trim().toUpperCase();
+        const statusFilter = document.getElementById('stStatusFilter')?.value || '待處理';
+
+        return (stRowsCache || []).filter(r => {
+            if (r.record_status === '已作廢') return false;
+            if (!isStoreCtrlTransferRecord(r)) return false;
+            if (flowFilter !== '全部' && getFlowKey(r) !== flowFilter) return false;
+            if (!matchesStStatusFilter(r, statusFilter)) return false;
+
+            if (kw) {
+                const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.operator_name || ''}`.toUpperCase();
+                if (!hay.includes(kw)) return false;
+            }
+            return true;
+        });
+    }
+
+    function renderStBadgeHtml(r) {
+        const st = getStStatusNormalized(r);
+        if (st === '已輸入SAP' || st === '已覆核') {
+            return `<span class="badge bg-success">${API.escapeHtml(st)}</span>`;
+        }
+        if (st === '不輸入SAP' || st === '異常') {
+            return `<span class="badge bg-warning text-dark">${API.escapeHtml(st)}</span>`;
+        }
+        return `<span class="badge bg-secondary">${API.escapeHtml(st)}</span>`;
+    }
+
+    function renderStGroupedView() {
+        const container = document.getElementById('stGroupedContainer');
+        const totalBadge = document.getElementById('stPageTotalBadge');
+        if (!container) return;
+
+        const rows = getFilteredStRows();
+        if (totalBadge) totalBadge.textContent = `共 ${rows.length} 筆`;
+
+        if (!rows.length) {
+            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">查無符合條件的藥庫調撥管制藥紀錄</div>';
+            updateStSelectedLabel();
+            return;
+        }
+
+        const groups = new Map();
+        rows.forEach(r => {
+            const k = getFlowKey(r);
+            if (!groups.has(k)) groups.set(k, []);
+            groups.get(k).push(r);
+        });
+
+        let grpIdx = 0;
+        let html = '';
+
+        groups.forEach((list, flowTitle) => {
+            grpIdx += 1;
+            const grpToken = `st_grp_${grpIdx}`;
+
+            const drugMap = new Map();
+            list.forEach(r => {
+                const invKey = String(r.inv_code || '').trim().toUpperCase() || '(無藥品代碼)';
+                if (!drugMap.has(invKey)) {
+                    drugMap.set(invKey, {
+                        inv_code: String(r.inv_code || '').trim() || '-',
+                        drug_name: String(r.drug_name || '').trim() || '',
+                        items: []
+                    });
+                }
+                drugMap.get(invKey).items.push(r);
+            });
+
+            const sortedDrugs = Array.from(drugMap.values()).sort((a, b) =>
+                a.inv_code.localeCompare(b.inv_code, undefined, { numeric: true, sensitivity: 'base' })
+            );
+
+            const drugRowsHtml = sortedDrugs.map((dg, dIdx) => {
+                const sortedItems = [...dg.items].sort((a, b) =>
+                    toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at))
+                );
+                const drugQtySum = sortedItems.reduce((acc, x) => acc + Number(x.quantity || 0), 0);
+                const detailRowId = `stDrugDetailRow_${grpIdx}_${dIdx}`;
+                const drugKey = `${grpToken}__${dg.inv_code}`;
+
+                return `
+                    <tr class="bg-white">
+                        <td><input type="checkbox" class="form-check-input st-drug-chk" data-drug-key="${API.escapeHtml(drugKey)}"></td>
+                        <td><span class="badge bg-light text-dark border">${sortedItems.length} 筆</span></td>
+                        <td class="font-monospace fw-bold">${API.escapeHtml(dg.inv_code)}</td>
+                        <td class="text-start fw-bold">${API.escapeHtml(dg.drug_name)}</td>
+                        <td class="fw-bold text-primary">${drugQtySum}</td>
+                        <td>
+                            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 st-toggle-detail-btn" data-target-id="${API.escapeHtml(detailRowId)}" data-count="${sortedItems.length}">
+                                展開明細 (${sortedItems.length})
+                            </button>
+                        </td>
+                    </tr>
+                    <tr class="hidden bg-light" id="${API.escapeHtml(detailRowId)}">
+                        <td colspan="6" class="p-2">
+                            <div class="table-responsive">
+                                <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 bg-white">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th style="width:36px;">選</th>
+                                            <th>時間（台灣）</th>
+                                            <th>藥品代碼</th>
+                                            <th class="text-start">藥品名稱</th>
+                                            <th>數量</th>
+                                            <th>藥師</th>
+                                            <th>SAP 狀態</th>
+                                            <th>備註／原因</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${sortedItems.map(r => `
+                                            <tr>
+                                                <td><input type="checkbox" class="form-check-input st-row-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(grpToken)}" data-drug-key="${API.escapeHtml(drugKey)}" ${selectedStIds.has(Number(r.id)) ? 'checked' : ''}></td>
+                                                <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
+                                                <td class="font-monospace fw-bold">${API.escapeHtml(r.inv_code || '')}</td>
+                                                <td class="text-start">${API.escapeHtml(r.drug_name || '')}</td>
+                                                <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                                                <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
+                                                <td>${renderStBadgeHtml(r)}</td>
+                                                <td class="text-start small">${API.escapeHtml(r.sap_reason || r.remark || '-')}</td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            html += `
+                <div class="card mb-3 border-danger">
+                    <div class="card-header bg-danger bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                        <div>
+                            <strong class="text-danger me-2">${API.escapeHtml(flowTitle)}</strong>
+                            <span class="small fw-bold">共 ${list.length} 筆（${sortedDrugs.length} 種藥品）</span>
+                        </div>
+                        <div class="d-flex gap-1">
+                            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 st-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此段</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 st-group-deselect-all" data-group="${API.escapeHtml(grpToken)}">全取此段</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width:36px;">選</th>
+                                    <th style="width:9%;">筆數</th>
+                                    <th style="width:15%;">藥品代碼</th>
+                                    <th class="text-start">藥品名稱</th>
+                                    <th style="width:14%;">數量加總</th>
+                                    <th style="width:16%;">明細展開</th>
+                                </tr>
+                            </thead>
+                            <tbody>${drugRowsHtml}</tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        });
+
+        container.innerHTML = html;
+
+        container.querySelectorAll('.st-toggle-detail-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const targetId = btn.getAttribute('data-target-id');
+                if (!targetId) return;
+                const detailTr = document.getElementById(targetId);
+                if (!detailTr) return;
+                const isHidden = detailTr.classList.contains('hidden');
+                detailTr.classList.toggle('hidden', !isHidden);
+                const cnt = btn.getAttribute('data-count') || '0';
+                btn.textContent = isHidden ? `收合明細 (${cnt})` : `展開明細 (${cnt})`;
+            });
+        });
+
+        container.querySelectorAll('.st-drug-chk').forEach(dChk => {
+            dChk.addEventListener('change', () => {
+                const drugKey = dChk.getAttribute('data-drug-key') || '';
+                const rowChks = Array.from(container.querySelectorAll(`.st-row-chk[data-drug-key="${CSS.escape(drugKey)}"]`));
+                rowChks.forEach(rChk => {
+                    rChk.checked = dChk.checked;
+                    const id = Number(rChk.getAttribute('data-id'));
+                    if (dChk.checked) selectedStIds.add(id);
+                    else selectedStIds.delete(id);
+                });
+                syncStDrugSummaryCheckboxes(container);
+                updateStSelectedLabel();
+            });
+        });
+
+        container.querySelectorAll('.st-row-chk').forEach(chk => {
+            chk.addEventListener('change', () => {
+                const id = Number(chk.getAttribute('data-id'));
+                if (chk.checked) selectedStIds.add(id);
+                else selectedStIds.delete(id);
+                syncStDrugSummaryCheckboxes(container);
+                updateStSelectedLabel();
+            });
+        });
+
+        container.querySelectorAll('.st-group-select-all').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const grp = btn.getAttribute('data-group') || '';
+                container.querySelectorAll(`.st-row-chk[data-group="${CSS.escape(grp)}"]`).forEach(chk => {
+                    chk.checked = true;
+                    selectedStIds.add(Number(chk.getAttribute('data-id')));
+                });
+                syncStDrugSummaryCheckboxes(container);
+                updateStSelectedLabel();
+            });
+        });
+
+        container.querySelectorAll('.st-group-deselect-all').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const grp = btn.getAttribute('data-group') || '';
+                container.querySelectorAll(`.st-row-chk[data-group="${CSS.escape(grp)}"]`).forEach(chk => {
+                    chk.checked = false;
+                    selectedStIds.delete(Number(chk.getAttribute('data-id')));
+                });
+                syncStDrugSummaryCheckboxes(container);
+                updateStSelectedLabel();
+            });
+        });
+
+        syncStDrugSummaryCheckboxes(container);
+        updateStSelectedLabel();
+    }
+
+    async function fetchStoreCtrlTransfers() {
+        if (isStLoading) return;
+        const startDate = document.getElementById('stStartDate')?.value || '';
+        const endDate = document.getElementById('stEndDate')?.value || '';
+        if (startDate && endDate && endDate < startDate) {
+            await Swal.fire('日期區間錯誤', '結束日期不可早於開始日期', 'warning');
+            return;
+        }
+
+        isStLoading = true;
+        try {
+            const rows = await API.get('getTransactions', {
+                startDate,
+                endDate,
+                category: '調撥',
+                isCtrl: '1'
+            });
+            const storeOnly = (Array.isArray(rows) ? rows : []).filter(isStoreCtrlTransferRecord);
+            stRowsCache = storeOnly;
+            const validIds = new Set(
+                stRowsCache
+                    .filter(r => r.record_status !== '已作廢')
+                    .map(r => Number(r.id))
+            );
+            selectedStIds = new Set(Array.from(selectedStIds).filter(id => validIds.has(id)));
+            rebuildStFlowOptions(storeOnly.filter(r => r.record_status !== '已作廢'));
+            renderStGroupedView();
+        } catch (err) {
+            console.warn('查詢藥庫調撥管制藥紀錄失敗:', err);
+        } finally {
+            isStLoading = false;
+        }
+    }
+
+    async function batchUpdateStSapStatus(sapStatus) {
+        if (isStBatchUpdating) return;
+        const ids = Array.from(selectedStIds);
+        if (!ids.length) {
+            await Swal.fire('請先勾選', '請先勾選要更新 SAP 狀態的明細', 'warning');
+            return;
+        }
+        const reason = (document.getElementById('stBatchReasonInput')?.value || '').trim();
+
+        isStBatchUpdating = true;
+        try {
+            await API.post('updateTransactionSapStatus', {
+                ids,
+                sap_status: sapStatus,
+                sap_reason: reason,
+                operator_id: window.currentUser?.empId || '',
+                operator_name: window.currentUser?.name || ''
+            });
+            selectedStIds.clear();
+            await fetchStoreCtrlTransfers();
+            await Swal.fire({ icon: 'success', title: '已更新 SAP 狀態', timer: 1200, showConfirmButton: false });
+        } catch (err) {
+            await Swal.fire('更新失敗', err.message || '無法更新 SAP 狀態', 'error');
+        } finally {
+            isStBatchUpdating = false;
+        }
+    }
+
+    function downloadStCsv() {
+        window.exportSapSummaryCsv?.(getFilteredStRows());
     }
 
     async function submitBatchTransfer() {
@@ -144,6 +521,7 @@
             });
             await loadTargetStationBalances();
             renderStoreTransferTable();
+            await fetchStoreCtrlTransfers();
             await Swal.fire({
                 icon: 'success',
                 title: `已完成調撥至${targetStation}`,
@@ -159,15 +537,59 @@
     }
 
     window.initCtrlStoreTransferView = async function () {
-        await loadTargetStationBalances();
+        await Promise.all([
+            loadTargetStationBalances(),
+            fetchStoreCtrlTransfers()
+        ]);
         renderStoreTransferTable();
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        document.getElementById('storeToggleCreatePanelBtn')?.addEventListener('click', () => {
+            document.getElementById('storeCreateBatchPanel')?.classList.toggle('hidden');
+        });
+
         document.getElementById('storeTargetStationSelect')?.addEventListener('change', async () => {
             await loadTargetStationBalances();
             renderStoreTransferTable();
         });
         document.getElementById('storeSubmitBatchTransferBtn')?.addEventListener('click', submitBatchTransfer);
+
+        document.getElementById('stSearchBtn')?.addEventListener('click', fetchStoreCtrlTransfers);
+        document.getElementById('stTodayBtn')?.addEventListener('click', () => {
+            const today = getTaipeiTodayStr();
+            const sEl = document.getElementById('stStartDate');
+            const eEl = document.getElementById('stEndDate');
+            if (sEl) sEl.value = today;
+            if (eEl) eEl.value = today;
+            fetchStoreCtrlTransfers();
+        });
+        document.getElementById('stDownloadCsvBtn')?.addEventListener('click', downloadStCsv);
+
+        document.getElementById('stDrugKeyword')?.addEventListener('input', renderStGroupedView);
+        ['stFlowFilter', 'stStatusFilter'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', renderStGroupedView);
+        });
+
+        document.getElementById('stSelectAllBtn')?.addEventListener('click', () => {
+            document.querySelectorAll('.st-row-chk').forEach(c => {
+                c.checked = true;
+                selectedStIds.add(Number(c.getAttribute('data-id')));
+            });
+            const container = document.getElementById('stGroupedContainer');
+            if (container) syncStDrugSummaryCheckboxes(container);
+            updateStSelectedLabel();
+        });
+        document.getElementById('stDeselectAllBtn')?.addEventListener('click', () => {
+            document.querySelectorAll('.st-row-chk').forEach(c => { c.checked = false; });
+            selectedStIds.clear();
+            const container = document.getElementById('stGroupedContainer');
+            if (container) syncStDrugSummaryCheckboxes(container);
+            updateStSelectedLabel();
+        });
+
+        document.getElementById('stBatchMarkDoneBtn')?.addEventListener('click', () => batchUpdateStSapStatus('已輸入SAP'));
+        document.getElementById('stBatchMarkSkipBtn')?.addEventListener('click', () => batchUpdateStSapStatus('不輸入SAP'));
+        document.getElementById('stBatchClearBtn')?.addEventListener('click', () => batchUpdateStSapStatus(''));
     });
 })();
