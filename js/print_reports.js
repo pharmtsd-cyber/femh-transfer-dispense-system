@@ -133,6 +133,68 @@
         return { inQty: 0, outQty: 0, isReturn: false };
     }
 
+    function extractKeyHandoverNodes(keyRows, station, rangeStartStr, rangeEndStr) {
+        if (!['門診藥局', '住院藥局'].includes(station)) return [];
+        const list = Array.isArray(keyRows) ? keyRows : [];
+        const nodes = [];
+
+        list.forEach(k => {
+            if (!k) return;
+            const rowStation = String(k.station || k.target_station || k.pharmacy_station || '').trim();
+            if (rowStation && rowStation !== station) return;
+
+            const custodianTime = toTaipeiTimeStr(
+                k.custodian_at || k.custodian_time || k.key_custody_at || k.updated_at || k.created_at || ''
+            );
+            const fallbackDate = String(k.work_date || k.date || '').trim();
+            const effTime = custodianTime || (fallbackDate ? `${fallbackDate} 23:59:59` : '');
+            if (!effTime || effTime < rangeStartStr || effTime > rangeEndStr) return;
+
+            const custodianName = k.custodian_name || k.custodian_emp_id || k.key_keeper_name || k.operator_name || '-';
+            const closeName = k.close_name || k.close_emp_id || '';
+            const label = closeName
+                ? `交：${closeName} ➔ 保管：${custodianName}`
+                : `保管：${custodianName}`;
+
+            nodes.push({
+                timeStr: effTime,
+                label: `[鑰匙交接] ${effTime}｜${label}`,
+                isKeyNode: true
+            });
+        });
+
+        return nodes;
+    }
+
+    async function loadKeyHandoverNodesForStation(station, startDate, endDate, rangeStartStr, rangeEndStr) {
+        if (!['門診藥局', '住院藥局'].includes(station)) return [];
+
+        const cachedList = station === '門診藥局'
+            ? (Array.isArray(window.keyHandoverOpdList) ? window.keyHandoverOpdList : [])
+            : (Array.isArray(window.keyHandoverIpdList) ? window.keyHandoverIpdList : []);
+
+        let rawKeyRows = cachedList;
+        if (!rawKeyRows.length && typeof API?.get === 'function') {
+            try {
+                const fetched = await API.get('getKeyHandovers', { station, startDate, endDate });
+                if (Array.isArray(fetched)) {
+                    rawKeyRows = fetched;
+                } else if (fetched && typeof fetched === 'object') {
+                    const merged = [
+                        ...(Array.isArray(fetched.opd) ? fetched.opd : []),
+                        ...(Array.isArray(fetched.ipd) ? fetched.ipd : []),
+                        ...(Array.isArray(fetched.rows) ? fetched.rows : [])
+                    ];
+                    rawKeyRows = merged;
+                }
+            } catch (_) {
+                rawKeyRows = [];
+            }
+        }
+
+        return extractKeyHandoverNodes(rawKeyRows, station, rangeStartStr, rangeEndStr);
+    }
+
     async function validateAndCollectReportData(startDate, endDate, station) {
         const dates = enumerateDates(startDate, endDate);
         if (!dates.length) {
@@ -176,14 +238,35 @@
         const rangeStartStr = `${dates[0]} 00:00:00`;
         const rangeEndStr = `${dates[dates.length - 1]} 23:59:59`;
 
-        const timelineNodes = (handovers || [])
+        const handoverNodes = (handovers || [])
             .filter(h => {
                 if (!h || String(h.check_status || '').trim() !== '已完成') return false;
                 if (station && String(h.station || '').trim() !== station) return false;
                 const eff = getRecordEffectiveTime(h);
                 return eff >= rangeStartStr && eff <= rangeEndStr;
             })
-            .sort((a, b) => getRecordEffectiveTime(a).localeCompare(getRecordEffectiveTime(b)));
+            .map(h => {
+                const eff = getRecordEffectiveTime(h);
+                const shift = String(h.shift_type || '').trim();
+                const hoName = h.handover_name || h.handover_emp_id || '-';
+                const rcName = h.receiver_name || h.receiver_emp_id || '-';
+                return {
+                    timeStr: eff,
+                    label: `[${shift}] ${eff}｜交：${hoName} ➔ 接：${rcName}`,
+                    isKeyNode: false
+                };
+            });
+
+        const keyNodes = await loadKeyHandoverNodesForStation(
+            station,
+            dates[0],
+            dates[dates.length - 1],
+            rangeStartStr,
+            rangeEndStr
+        );
+
+        const timelineNodes = [...handoverNodes, ...keyNodes]
+            .sort((a, b) => a.timeStr.localeCompare(b.timeStr));
 
         const drugList = (window.ctrlDrugDB || []).filter(d => d.status === '可用' || d.status === '啟用');
         const effectiveDrugs = drugList.length ? drugList : (window.ctrlDrugDB || []);
@@ -241,17 +324,9 @@
         const timelineHeading = isMultiDay ? '一、區間交接班藥師時間軸' : '一、今日交接班藥師時間軸';
 
         const timelineHtml = timelineNodes.length
-            ? `<div class="timeline-row">${timelineNodes.map((h, i) => {
-                const eff = getRecordEffectiveTime(h);
-                const shift = String(h.shift_type || '').trim();
-                const hoName = h.handover_name || h.handover_emp_id || '-';
-                const rcName = h.receiver_name || h.receiver_emp_id || '-';
-                return `
-                    <span class="tl-node">
-                        <strong>[${esc(shift)}]</strong> ${esc(eff)}｜交：${esc(hoName)} ➔ 接：${esc(rcName)}
-                    </span>${i < timelineNodes.length - 1 ? '<span class="tl-arrow">➔</span>' : ''}
-                `;
-            }).join('')}</div>`
+            ? `<div class="timeline-row">${timelineNodes.map((node, i) => `
+                <span class="tl-node ${node.isKeyNode ? 'tl-key' : ''}">${esc(node.label)}</span>${i < timelineNodes.length - 1 ? '<span class="tl-arrow">➔</span>' : ''}
+            `).join('')}</div>`
             : `<div class="tl-empty">此區間尚無已完成之交接班紀錄</div>`;
 
         const dayGroupHeaders = dates.map(d => `<th colspan="3" class="day-hdr">${esc(d.substring(5))}</th>`).join('');
@@ -368,6 +443,7 @@
   .sec-title { font-size: 9.5pt; font-weight: 700; margin: 6px 0 3px 0; padding-left: 5px; border-left: 3.5px solid #333; }
   .timeline-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: #fafafa; border: 1px solid #ccc; padding: 4px 6px; border-radius: 3px; font-size: 7.6pt; }
   .tl-node { white-space: nowrap; }
+  .tl-key { font-weight: 700; color: #7c2d12; }
   .tl-arrow { font-weight: 700; color: #444; }
   .tl-empty { font-size: 7.8pt; color: #666; padding: 3px 0; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; word-break: break-word; }
@@ -454,7 +530,7 @@
         const isMultiDay = dates.length > 1;
 
         const tlHtml = timelineNodes.length
-            ? timelineNodes.map(h => `<span class="badge bg-light text-dark border me-1 mb-1">${escapeHtmlText(h.shift_type || '')} ${escapeHtmlText(getRecordEffectiveTime(h))}｜交:${escapeHtmlText(h.handover_name || '-')} → 接:${escapeHtmlText(h.receiver_name || '-')}</span>`).join('')
+            ? timelineNodes.map(node => `<span class="badge ${node.isKeyNode ? 'bg-warning text-dark' : 'bg-light text-dark border'} me-1 mb-1">${escapeHtmlText(node.label)}</span>`).join('')
             : '<span class="text-muted">此區間無已完成交接班紀錄</span>';
 
         const dayHeadersHtml = dates.map(d => `<th colspan="3">${escapeHtmlText(d.substring(5))}</th>`).join('');
