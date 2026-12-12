@@ -1,6 +1,7 @@
 // js/sap_summary.js
 (function () {
     let sapRowsCache = [];
+    let sapSnapshotMap = new Map();
     let selectedSapIds = new Set();
     let isSapLoading = false;
     let isSapBatchUpdating = false;
@@ -35,6 +36,24 @@
         const raw = String(r?.sap_status || '').trim();
         if (!raw || raw === '待處理') return '待處理';
         return raw;
+    }
+
+    function buildSnapshotEntry(r) {
+        return {
+            record_status: String(r?.record_status || '正常').trim(),
+            quantity: Number(r?.quantity ?? 0),
+            sap_status: getSapStatusNormalized(r)
+        };
+    }
+
+    function rebuildSnapshotMap(rows) {
+        const nextMap = new Map();
+        (rows || []).forEach(r => {
+            if (r && r.id !== undefined && r.id !== null) {
+                nextMap.set(Number(r.id), buildSnapshotEntry(r));
+            }
+        });
+        sapSnapshotMap = nextMap;
     }
 
     function matchesSapStatusFilter(r, filterVal) {
@@ -316,7 +335,7 @@
         updateSapSelectedLabel();
     }
 
-    async function fetchSapSummary() {
+    async function fetchSapSummary({ keepSelection = false } = {}) {
         if (isSapLoading) return;
         const startDate = document.getElementById('sapStartDate')?.value || '';
         const endDate = document.getElementById('sapEndDate')?.value || '';
@@ -333,21 +352,75 @@
                 category: '調撥',
                 isCtrl: '0'
             });
-            const nonCtrlRows = (Array.isArray(rows) ? rows : []).filter(r => !isCtrlTransferRecord(r));
+            const allList = Array.isArray(rows) ? rows : [];
+            rebuildSnapshotMap(allList);
+
+            const nonCtrlRows = allList.filter(r => !isCtrlTransferRecord(r));
             sapRowsCache = nonCtrlRows;
-            const validIds = new Set(
-                sapRowsCache
-                    .filter(r => r.record_status !== '已作廢')
-                    .map(r => Number(r.id))
-            );
-            selectedSapIds = new Set(Array.from(selectedSapIds).filter(id => validIds.has(id)));
+
+            if (keepSelection) {
+                const validIds = new Set(
+                    sapRowsCache
+                        .filter(r => r.record_status !== '已作廢')
+                        .map(r => Number(r.id))
+                );
+                selectedSapIds = new Set(Array.from(selectedSapIds).filter(id => validIds.has(id)));
+            } else {
+                selectedSapIds.clear();
+            }
+
             rebuildSapFlowOptions(nonCtrlRows.filter(r => r.record_status !== '已作廢'));
             renderSapGroupedView();
+            return allList;
         } catch (err) {
             console.warn('查詢藥庫SAP登帳匯總失敗:', err);
+            return null;
         } finally {
             isSapLoading = false;
         }
+    }
+
+    async function checkSelectionConflictsBeforeBatch(ids) {
+        const startDate = document.getElementById('sapStartDate')?.value || '';
+        const endDate = document.getElementById('sapEndDate')?.value || '';
+        const freshRows = await API.get('getTransactions', {
+            startDate,
+            endDate,
+            category: '調撥',
+            isCtrl: '0'
+        });
+        const freshList = Array.isArray(freshRows) ? freshRows : [];
+        const freshById = new Map();
+        freshList.forEach(r => {
+            if (r && r.id !== undefined && r.id !== null) {
+                freshById.set(Number(r.id), r);
+            }
+        });
+
+        const conflicts = [];
+        ids.forEach(id => {
+            const numId = Number(id);
+            const prev = sapSnapshotMap.get(numId);
+            const cur = freshById.get(numId);
+            const cachedRow = sapRowsCache.find(x => Number(x.id) === numId);
+            const codeLabel = `${cur?.inv_code || cachedRow?.inv_code || ''} ${cur?.drug_name || cachedRow?.drug_name || ''}`.trim() || `ID ${numId}`;
+
+            if (!cur) {
+                conflicts.push(`${codeLabel}：紀錄已不存在或已移除`);
+                return;
+            }
+            if (String(cur.record_status || '').trim() === '已作廢') {
+                conflicts.push(`${codeLabel}：線上已作廢`);
+                return;
+            }
+            const curQty = Number(cur.quantity ?? 0);
+            const curSap = getSapStatusNormalized(cur);
+            if (prev && (prev.quantity !== curQty || prev.sap_status !== curSap || prev.record_status !== String(cur.record_status || '正常').trim())) {
+                conflicts.push(`${codeLabel}：資料已異動（數量 ${prev.quantity} ➔ ${curQty}，狀態 ${prev.sap_status} ➔ ${curSap}）`);
+            }
+        });
+
+        return { conflicts, freshList };
     }
 
     async function batchUpdateSapStatus(sapStatus) {
@@ -361,6 +434,32 @@
 
         isSapBatchUpdating = true;
         try {
+            const { conflicts } = await checkSelectionConflictsBeforeBatch(ids);
+            if (conflicts.length > 0) {
+                selectedSapIds.clear();
+                await fetchSapSummary({ keepSelection: false });
+                const detailHtml = conflicts
+                    .slice(0, 10)
+                    .map(msg => `<div class="mb-1">• ${API.escapeHtml(msg)}</div>`)
+                    .join('');
+                const extraNote = conflicts.length > 10
+                    ? `<div class="text-muted small">另有 ${conflicts.length - 10} 筆異動...</div>`
+                    : '';
+                await Swal.fire({
+                    icon: 'warning',
+                    title: '偵測到作廢或資料異動，已中斷更新',
+                    html: `
+                        <div class="text-start small mb-2">
+                            勾選的項目中有紀錄於線上已作廢或發生異動，已自動為您重新整理最新清單與展開數字，請確認後再按一次：
+                        </div>
+                        <div class="text-start small bg-light border rounded p-2" style="max-height:200px;overflow-y:auto;">
+                            ${detailHtml}${extraNote}
+                        </div>
+                    `
+                });
+                return;
+            }
+
             await API.post('updateTransactionSapStatus', {
                 ids,
                 sap_status: sapStatus,
@@ -369,7 +468,7 @@
                 operator_name: window.currentUser?.name || ''
             });
             selectedSapIds.clear();
-            await fetchSapSummary();
+            await fetchSapSummary({ keepSelection: false });
             await Swal.fire({ icon: 'success', title: '已更新 SAP 狀態', timer: 1200, showConfirmButton: false });
         } catch (err) {
             await Swal.fire('更新失敗', err.message || '無法更新 SAP 狀態', 'error');
@@ -383,18 +482,18 @@
     }
 
     window.initSapSummaryView = async function () {
-        await fetchSapSummary();
+        await fetchSapSummary({ keepSelection: false });
     };
 
     document.addEventListener('DOMContentLoaded', () => {
-        document.getElementById('sapSearchBtn')?.addEventListener('click', fetchSapSummary);
+        document.getElementById('sapSearchBtn')?.addEventListener('click', () => fetchSapSummary({ keepSelection: false }));
         document.getElementById('sapTodayBtn')?.addEventListener('click', () => {
             const today = getTaipeiTodayStr();
             const sEl = document.getElementById('sapStartDate');
             const eEl = document.getElementById('sapEndDate');
             if (sEl) sEl.value = today;
             if (eEl) eEl.value = today;
-            fetchSapSummary();
+            fetchSapSummary({ keepSelection: false });
         });
         document.getElementById('sapDownloadCsvBtn')?.addEventListener('click', downloadSapCsv);
 
