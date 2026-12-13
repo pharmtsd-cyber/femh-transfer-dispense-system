@@ -7,22 +7,38 @@
         return Number.isFinite(n) ? n : fallback;
     }
 
+    function getTaipeiTodayStr() {
+        return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
+    }
+
+    function nowTaipeiStr() {
+        return new Date(Date.now() + 8 * 3600 * 1000)
+            .toISOString()
+            .replace('T', ' ')
+            .substring(0, 19);
+    }
+
+    function toTaipeiTimeStr(raw) {
+        if (!raw) return '';
+        const s = String(raw).trim();
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+            const d = new Date(s);
+            if (!isNaN(d.getTime())) {
+                return new Date(d.getTime() + 8 * 3600 * 1000)
+                    .toISOString()
+                    .replace('T', ' ')
+                    .substring(0, 19);
+            }
+        }
+        return s.replace('T', ' ').substring(0, 19);
+    }
+
     function getCurrentStation() {
         return (
             window.currentUser?.station ||
             document.getElementById('stationSelect')?.value ||
             ''
         ).trim();
-    }
-
-    function normalizeUpperKeyMap(rawObj) {
-        const out = {};
-        if (!rawObj || typeof rawObj !== 'object') return out;
-        Object.entries(rawObj).forEach(([k, v]) => {
-            const key = String(k || '').trim().toUpperCase();
-            if (key) out[key] = toSafeNumber(v, 0);
-        });
-        return out;
     }
 
     function getActiveCtrlDrugs() {
@@ -32,7 +48,41 @@
         return source.filter(d => d && (d.status === '可用' || d.status === '啟用'));
     }
 
-    window.openCtrlRealtimeBalanceModal = async function (mode = 'dispense') {
+    function calcSignedDeltaForStation(tx, station) {
+        const cat = String(tx?.record_category || '').trim();
+        const rawQ = toSafeNumber(tx?.quantity, 0);
+        const absQ = Math.abs(rawQ);
+
+        if (cat === '調撥') {
+            const outDept = String(tx?.out_dept || '').trim();
+            const inDept = String(tx?.in_dept || '').trim();
+            if (inDept === station && outDept !== station) return absQ;
+            if (outDept === station && inDept !== station) return -absQ;
+            return 0;
+        }
+
+        if (cat === '調劑') {
+            return rawQ;
+        }
+
+        return 0;
+    }
+
+    function isStationCtrlTx(tx, station) {
+        if (!tx || tx.record_status === '已作廢') return false;
+        const cat = String(tx.record_category || '').trim();
+        if (cat === '調劑') {
+            return String(tx.station || '').trim() === station;
+        }
+        if (cat === '調撥') {
+            const outDept = String(tx.out_dept || '').trim();
+            const inDept = String(tx.in_dept || '').trim();
+            return outDept === station || inDept === station;
+        }
+        return false;
+    }
+
+    window.openCtrlRealtimeBalanceModal = async function (mode = 'dispense', opts = {}) {
         if (isFetchingRealtimeBalance) return;
 
         const station = getCurrentStation();
@@ -44,29 +94,54 @@
         isFetchingRealtimeBalance = true;
         if (typeof Swal !== 'undefined') {
             Swal.fire({
-                title: '查詢即時結存中...',
-                text: `單位：${station}`,
+                title: '計算即時結存中...',
+                text: `單位：${station}（依正常管制藥 LOG 計算）`,
                 allowOutsideClick: false,
                 allowEscapeKey: false,
                 didOpen: () => Swal.showLoading()
             });
         }
 
-        let payload = null;
+        const nowTp = nowTaipeiStr();
+        const todayStr = getTaipeiTodayStr();
+        const periodStart = toTaipeiTimeStr(opts.startDateTime || `${todayStr} 00:00:00`);
+        const periodEnd = toTaipeiTimeStr(opts.endDateTime || nowTp);
+
+        let allTx = [];
         try {
-            payload = await API.get('getCtrlRealtimeBalances', { station });
+            const rows = await API.get('getTransactions', {
+                endDate: periodEnd.substring(0, 10),
+                category: '全部',
+                isCtrl: '1'
+            });
+            allTx = Array.isArray(rows) ? rows : [];
         } catch (err) {
-            await Swal.fire('查詢失敗', err?.message || '無法取得即時結存量', 'error');
+            await Swal.fire('查詢失敗', err?.message || '無法取得管制藥 LOG 資料', 'error');
+            isFetchingRealtimeBalance = false;
             return;
         } finally {
             isFetchingRealtimeBalance = false;
         }
 
-        const balMap = normalizeUpperKeyMap(payload?.balances);
-        const statsMap = payload?.period_stats && typeof payload.period_stats === 'object'
-            ? payload.period_stats
-            : {};
-        const periodStart = String(payload?.period_start || '').trim();
+        const balMap = {};
+        const periodNetMap = {};
+
+        allTx.forEach(tx => {
+            if (!isStationCtrlTx(tx, station)) return;
+            const ts = toTaipeiTimeStr(tx.created_at);
+            if (!ts || ts > periodEnd) return;
+
+            const invUpper = String(tx.inv_code || '').trim().toUpperCase();
+            if (!invUpper) return;
+
+            const delta = calcSignedDeltaForStation(tx, station);
+            balMap[invUpper] = toSafeNumber(balMap[invUpper], 0) + delta;
+
+            if (ts >= periodStart && ts <= periodEnd) {
+                periodNetMap[invUpper] = toSafeNumber(periodNetMap[invUpper], 0) + delta;
+            }
+        });
+
         const drugs = getActiveCtrlDrugs();
 
         const buildRowsHtml = (keyword = '') => {
@@ -88,11 +163,7 @@
                 const inv = String(d.inv_code || '').trim();
                 const invUpper = inv.toUpperCase();
                 const bal = toSafeNumber(balMap[invUpper], 0);
-                const st = statsMap[invUpper] || { transfer_qty: 0, dispense_qty: 0, return_qty: 0 };
-                const netShift =
-                    toSafeNumber(st.transfer_qty, 0) -
-                    toSafeNumber(st.dispense_qty, 0) +
-                    toSafeNumber(st.return_qty, 0);
+                const netShift = toSafeNumber(periodNetMap[invUpper], 0);
                 const netText = netShift > 0 ? `+${netShift}` : `${netShift}`;
                 const balCls = bal < 0 ? 'text-danger' : (bal > 0 ? 'text-primary' : 'text-secondary');
 
@@ -116,7 +187,7 @@
                 <div class="text-start">
                     <div class="d-flex flex-wrap justify-content-between align-items-center small text-muted mb-2 gap-1">
                         <span>作業分頁：<strong>${API.escapeHtml(modeLabel)}</strong></span>
-                        ${periodStart ? `<span class="font-monospace">起算基準：${API.escapeHtml(periodStart)}</span>` : ''}
+                        <span class="font-monospace">起訖區間：${API.escapeHtml(periodStart)} ～ ${API.escapeHtml(periodEnd)}</span>
                     </div>
                     <input type="text" id="swalCtrlRealtimeBalSearch" class="form-control form-control-sm mb-2" placeholder="篩選藥品代碼、批價代碼或藥名..." autocomplete="off">
                     <div class="table-responsive border rounded" style="max-height: 380px; overflow-y: auto;">
@@ -126,7 +197,7 @@
                                     <th style="width:15%;">藥品代碼</th>
                                     <th style="width:15%;">批價代碼</th>
                                     <th class="text-start">管制藥品名稱</th>
-                                    <th style="width:15%;">基準起淨異動</th>
+                                    <th style="width:15%;">區間淨異動</th>
                                     <th style="width:15%;">即時結存</th>
                                 </tr>
                             </thead>
