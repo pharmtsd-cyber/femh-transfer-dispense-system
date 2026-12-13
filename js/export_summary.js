@@ -8,6 +8,12 @@
     let isBatchVoiding = false;
     let isExportLoading = false;
 
+    function compareDrugCode(a, b) {
+        const codeA = String(a?.inv_code || a?.drug_code || a?.price_code || '').trim().toUpperCase();
+        const codeB = String(b?.inv_code || b?.drug_code || b?.price_code || '').trim().toUpperCase();
+        return codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
     function escapeJsSingleQuote(val) {
         return String(val ?? '')
             .replace(/\\/g, '\\\\')
@@ -354,9 +360,7 @@
                 drugMap.get(invKey).items.push(r);
             });
 
-            const sortedDrugs = Array.from(drugMap.values()).sort((a, b) =>
-                a.inv_code.localeCompare(b.inv_code, undefined, { numeric: true, sensitivity: 'base' })
-            );
+            const sortedDrugs = Array.from(drugMap.values()).sort(compareDrugCode);
 
             const collapsedDrugRowsHtml = sortedDrugs.map((dg, dIdx) => {
                 const sortedItems = [...dg.items].sort((a, b) =>
