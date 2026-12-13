@@ -74,14 +74,14 @@
             return '<span class="badge bg-light text-muted border">免覆核</span>';
         }
         const st = getReviewStatus(r);
-        if (st === '已覆核') {
-            return '<span class="badge bg-success">已覆核</span>';
+        if (st === '已覆核' || st === '已輸入SAP') {
+            return `<span class="badge bg-success">${API.escapeHtml(st)}</span>`;
         }
-        if (st === '異常') {
+        if (st === '不輸入SAP' || st === '異常') {
             const title = r.sap_reason ? ` title="${API.escapeHtml(r.sap_reason)}"` : '';
-            return `<span class="badge bg-warning text-dark"${title}>異常</span>`;
+            return `<span class="badge bg-warning text-dark"${title}>${API.escapeHtml(st)}</span>`;
         }
-        return '<span class="badge bg-secondary">待處理</span>';
+        return `<span class="badge bg-secondary">${API.escapeHtml(st)}</span>`;
     }
 
     function hasModifiedOrVoidRecord(r) {
