@@ -2090,3 +2090,31 @@ function applyDefaultHandoverAndReceiverForShift(shiftType, { forceReset = false
         setReceiverOperatorDisplay(receiverOp.empId, receiverOp.name, false, false);
     }
 }
+
+function getAllowedShiftsForStation(stationName = '') {
+    const st = String(stationName || getCurrentStationName() || '').trim();
+    return st === '住院藥局'
+        ? ['開門班', '關門班']
+        : ['開門班', '交接班', '關門班'];
+}
+
+window.syncHandoverShiftOptionsForStation = function (preferredShift = '') {
+    const station = getCurrentStationName();
+    const allowed = getAllowedShiftsForStation(station);
+    const candidate = normalizeShiftLabel(
+        preferredShift ||
+        document.getElementById('handoverListShiftSelect')?.value ||
+        document.getElementById('handoverShiftSelect')?.value ||
+        '開門班'
+    );
+    const fallbackShift = allowed.includes(candidate) ? candidate : allowed[0];
+
+    ['handoverListShiftSelect', 'handoverShiftSelect'].forEach((id) => {
+        const sel = document.getElementById(id);
+        if (!sel) return;
+        sel.innerHTML = allowed
+            .map((sh) => `<option value="${API.escapeHtml(sh)}">${API.escapeHtml(sh)}</option>`)
+            .join('');
+        sel.value = fallbackShift;
+    });
+};
