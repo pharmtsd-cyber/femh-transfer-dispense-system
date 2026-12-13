@@ -288,6 +288,20 @@
             return;
         }
 
+        if (typeof window.validateTransferWithStorage === 'function') {
+            const allowed = await window.validateTransferWithStorage({
+                out_dept: outDept,
+                in_dept: inDept,
+                inv_code: drug.inv_code,
+                price_code: drug.price_code || '',
+                drug_name: drug.drug_name || '',
+                action_type: '一般調撥',
+                quantity: numQty,
+                input_mode: inputMode
+            });
+            if (!allowed) return;
+        }
+
         const qtyInp = document.getElementById('manualQtyInput');
         const barInp = document.getElementById('barcodeInput');
         isTransferSubmitting = true;
