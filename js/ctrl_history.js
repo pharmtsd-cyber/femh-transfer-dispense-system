@@ -223,7 +223,14 @@
 
             if (revFilter !== '全部') {
                 if (isVoidRow(r)) return false;
-                if (getReviewStatusText(r) !== revFilter) return false;
+                const curStatus = getReviewStatusText(r);
+                if (revFilter === '待處理') {
+                    if (curStatus !== '待處理') return false;
+                } else if (revFilter === '已覆核' || revFilter === '已完成') {
+                    if (!isCtrlReviewedOrDone(r)) return false;
+                } else if (curStatus !== revFilter) {
+                    return false;
+                }
             }
             return true;
         });
