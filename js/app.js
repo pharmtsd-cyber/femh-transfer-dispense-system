@@ -382,6 +382,7 @@ async function handleLogin() {
         window.initOperatorAndDept?.();
         window.initTransferModule?.();
         await window.initCtrlHandoverSection?.();
+        window.syncHandoverShiftOptionsForStation?.();
         window.initCtrlDrugSection?.();
         window.initCtrlReturnSection?.();
         window.initCtrlKeyHandoverSection?.();
@@ -449,10 +450,12 @@ window.switchTab = async function(tabName) {
     }
 
     if (targetTab === 'ctrl-handover-history') {
+        window.syncHandoverShiftOptionsForStation?.();
         await window.fetchHandoverHistoryFromDB?.();
     }
 
     if (targetTab === 'ctrl-handover') {
+        window.syncHandoverShiftOptionsForStation?.();
         await window.fetchHandoverHistoryFromDB?.();
         await window.refreshHandoverReviewBanner?.();
     }
@@ -493,3 +496,6 @@ window.switchTab = async function(tabName) {
         await window.initStorageLookupView?.();
     }
 };
+```[cite: 12]
+
+這份 `js/app.js` 搭配先前整理的 `js/ctrl_handover.js` 班別同步與循環邏輯後，住院藥局的交接班就會只有「開門班」跟「關門班」了[cite: 12]。更新後測試看看是否一切順暢，有需要調整的地方隨時告訴我！
