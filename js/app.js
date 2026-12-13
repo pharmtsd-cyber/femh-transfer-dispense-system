@@ -480,4 +480,8 @@ window.switchTab = async function(tabName) {
     if (targetTab === 'ctrl-query-only') {
         await window.fetchCtrlQueryOnlyFromDB?.();
     }
+
+    if (targetTab === 'storage-lookup') {
+        await window.initStorageLookupView?.();
+    }
 };
