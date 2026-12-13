@@ -231,12 +231,18 @@
     window.closeStorageTablesModal = function () {
         const modalEl = document.getElementById('storageTablesModal');
         if (!modalEl) return;
+
+        if (modalEl.contains(document.activeElement) && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+        }
+
         try {
             if (window.bootstrap?.Modal) {
                 const inst = window.bootstrap.Modal.getInstance(modalEl);
                 if (inst) inst.hide();
             }
         } catch (_) {}
+
         modalEl.classList.remove('show');
         modalEl.style.display = 'none';
         modalEl.setAttribute('aria-hidden', 'true');
