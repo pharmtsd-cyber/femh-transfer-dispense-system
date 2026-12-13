@@ -9,6 +9,12 @@
     let isStLoading = false;
     let isStBatchUpdating = false;
 
+    function compareDrugCode(a, b) {
+        const codeA = String(a?.inv_code || a?.drug_code || a?.price_code || '').trim().toUpperCase();
+        const codeB = String(b?.inv_code || b?.drug_code || b?.price_code || '').trim().toUpperCase();
+        return codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
     function getTaipeiTodayStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
     }
@@ -102,7 +108,15 @@
         const tbody = document.getElementById('storeTransferTableBody');
         if (!tbody) return;
 
-        const drugs = (window.ctrlDrugDB || []).filter(d => d.status === '可用' || d.status === '啟用');
+        const container = tbody.closest('.table-responsive');
+        if (container) {
+            container.style.maxHeight = 'none';
+            container.style.overflowY = 'visible';
+        }
+
+        const drugs = (window.ctrlDrugDB || [])
+            .filter(d => d.status === '可用' || d.status === '啟用')
+            .sort(compareDrugCode);
 
         if (!drugs.length) {
             tbody.innerHTML = '<tr><td colspan="6" class="text-muted py-4">尚無啟用之管制藥品項</td></tr>';
@@ -271,9 +285,7 @@
                 drugMap.get(invKey).items.push(r);
             });
 
-            const sortedDrugs = Array.from(drugMap.values()).sort((a, b) =>
-                a.inv_code.localeCompare(b.inv_code, undefined, { numeric: true, sensitivity: 'base' })
-            );
+            const sortedDrugs = Array.from(drugMap.values()).sort(compareDrugCode);
 
             const drugRowsHtml = sortedDrugs.map((dg, dIdx) => {
                 const sortedItems = [...dg.items].sort((a, b) =>
@@ -648,7 +660,11 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('storeToggleCreatePanelBtn')?.addEventListener('click', () => {
-            document.getElementById('storeCreateBatchPanel')?.classList.toggle('hidden');
+            const panel = document.getElementById('storeCreateBatchPanel');
+            panel?.classList.toggle('hidden');
+            if (panel && !panel.classList.contains('hidden')) {
+                renderStoreTransferTable();
+            }
         });
 
         document.getElementById('storeTargetStationSelect')?.addEventListener('change', async () => {
