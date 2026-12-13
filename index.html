@@ -33,19 +33,21 @@
 <div class="wrapper-container">
     <div id="loginSection" class="card academic-card p-4 mx-auto" style="max-width: 450px;">
         <h4 class="text-center mb-4 academic-title">系統登入</h4>
-        <div class="mb-3">
-            <label class="form-label fw-bold">📍 本機作業單位 (藥學部)</label>
-            <select class="form-select form-select-lg bg-light border-secondary" id="stationSelect"></select>
-        </div>
-        <div class="mb-3">
-            <label class="form-label fw-bold">👤 員工編號</label>
-            <input type="text" class="form-control form-control-lg" id="empIdInput" name="femh_login_emp_no" placeholder="請輸入員編" autocomplete="off" autocapitalize="off" spellcheck="false">
-        </div>
-        <div class="mb-4">
-            <label class="form-label fw-bold">🔑 密碼</label>
-            <input type="password" class="form-control form-control-lg" id="pwdInput" name="femh_login_sec_key" placeholder="請輸入密碼" autocomplete="new-password">
-        </div>
-        <button class="btn academic-btn-primary btn-lg w-100 fw-bold" id="loginBtn">登入驗證</button>
+        <form id="loginForm">
+            <div class="mb-3">
+                <label class="form-label fw-bold">📍 本機作業單位 (藥學部)</label>
+                <select class="form-select form-select-lg bg-light border-secondary" id="stationSelect"></select>
+            </div>
+            <div class="mb-3">
+                <label class="form-label fw-bold">👤 員工編號</label>
+                <input type="text" class="form-control form-control-lg" id="empIdInput" name="femh_login_emp_no" placeholder="請輸入員編" autocomplete="username" autocapitalize="off" spellcheck="false">
+            </div>
+            <div class="mb-4">
+                <label class="form-label fw-bold">🔑 密碼</label>
+                <input type="password" class="form-control form-control-lg" id="pwdInput" name="femh_login_sec_key" placeholder="請輸入密碼" autocomplete="current-password">
+            </div>
+            <button type="submit" class="btn academic-btn-primary btn-lg w-100 fw-bold" id="loginBtn">登入驗證</button>
+        </form>
     </div>
 
     <div id="mainSection" class="hidden w-100">
