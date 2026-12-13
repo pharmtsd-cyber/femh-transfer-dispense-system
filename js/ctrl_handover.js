@@ -477,6 +477,8 @@ window.fetchHandoverHistoryFromDB = async function() {
 
 function evaluateHandoverCycleState() {
     const station = getCurrentStationName();
+    const isIpd = station === '住院藥局';
+    const allowedShifts = getAllowedShiftsForStation(station);
     const todayPrefix = nowTaipeiStr().substring(0, 10);
     const validList = getSortedValidHandovers();
     const latestValid = validList[0] || null;
@@ -487,7 +489,11 @@ function evaluateHandoverCycleState() {
     const latestDate = latestValid ? toTaipeiTimeStr(latestValid.locked_end || latestValid.created_at || '').substring(0, 10) : '';
 
     const todayValidList = getTodayValidHandovers();
-    const todayShiftSet = new Set(todayValidList.map(r => normalizeShiftLabel(r.shift_type)));
+    const todayShiftSet = new Set(
+        todayValidList
+            .map(r => normalizeShiftLabel(r.shift_type))
+            .filter(sh => allowedShifts.includes(sh))
+    );
 
     const isKeyStation = station === '門診藥局' || station === '住院藥局';
     const keyList = station === '門診藥局' ? (window.keyHandoverOpdList || []) : (window.keyHandoverIpdList || []);
@@ -516,22 +522,32 @@ function evaluateHandoverCycleState() {
             blockReason = '⚠️ 尚未完成鑰匙交接，暫不可新增「開門班」。';
         }
         statusHint = '尚無有效交接紀錄，預設班別為「開門班」（每日各班別最多 1 次）。';
-        stepperHtml = isKeyStation
-            ? `<span class="text-danger">● 待執行開門班（需先完成鑰匙交接／開門班）</span> ➔ 交接班（選填） ➔ 關門班 ➔ 鑰匙交接 ➔ 隔日開門班`
-            : `<span class="text-danger">● 待執行開門班</span> ➔ 交接班（選填） ➔ 關門班 ➔ 隔日開門班`;
+        if (isIpd) {
+            stepperHtml = `<span class="text-danger">● 待執行開門班（需先完成鑰匙交接／開門班）</span> ➔ 關門班 ➔ 鑰匙交接 ➔ 隔日開門班`;
+        } else {
+            stepperHtml = isKeyStation
+                ? `<span class="text-danger">● 待執行開門班（需先完成鑰匙交接／開門班）</span> ➔ 交接班（選填） ➔ 關門班 ➔ 鑰匙交接 ➔ 隔日開門班`
+                : `<span class="text-danger">● 待執行開門班</span> ➔ 交接班（選填） ➔ 關門班 ➔ 隔日開門班`;
+        }
     } else if (latestPending) {
-        recommendedShift = latestShift || '開門班';
+        recommendedShift = allowedShifts.includes(latestShift) ? latestShift : '開門班';
         canCreate = false;
-        blockReason = `⚠️ 目前最新一筆（${latestValid.id}｜${latestShift}）為「待核對」狀態，請先點「詳細」完成接班確認或作廢。`;
+        blockReason = `⚠️ 目前最新一筆（${latestValid.id}｜${recommendedShift}）為「待核對」狀態，請先點「詳細」完成接班確認或作廢。`;
         statusHint = blockReason;
-        stepperHtml = `開門班 ➔ <span class="text-warning text-dark">● ${API.escapeHtml(latestShift)}（待核對中${isDispenseReturnOpen ? '；1-3級管藥調劑／退藥開放中' : ''}）</span> ➔ 關門班 ➔ 鑰匙交接`;
+        stepperHtml = `開門班 ➔ <span class="text-warning text-dark">● ${API.escapeHtml(recommendedShift)}（待核對中${isDispenseReturnOpen ? '；1-3級管藥調劑／退藥開放中' : ''}）</span> ➔ 關門班 ➔ 鑰匙交接`;
     } else if (latestShift === '開門班' && latestDone) {
-        recommendedShift = !todayShiftSet.has('交接班') ? '交接班' : '關門班';
-        statusHint = `最新有效紀錄為「開門班（已完成）」，可執行「交接班（選填）」或「關門班」；1-3級管藥調劑／退藥開放中。`;
-        stepperHtml = `開門班 (已完成) ➔ <span class="text-primary">● 可執行交接班（選填）／關門班（1-3級管藥調劑／退藥開放中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
+        recommendedShift = isIpd
+            ? '關門班'
+            : (!todayShiftSet.has('交接班') ? '交接班' : '關門班');
+        statusHint = isIpd
+            ? '最新有效紀錄為「開門班（已完成）」，下一步可執行「關門班」；1-3級管藥調劑／退藥開放中。'
+            : '最新有效紀錄為「開門班（已完成）」，可執行「交接班（選填）」或「關門班」；1-3級管藥調劑／退藥開放中。';
+        stepperHtml = isIpd
+            ? `開門班 (已完成) ➔ <span class="text-primary">● 可執行關門班（1-3級管藥調劑／退藥開放中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`
+            : `開門班 (已完成) ➔ <span class="text-primary">● 可執行交接班（選填）／關門班（1-3級管藥調劑／退藥開放中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
     } else if (latestShift === '交接班' && latestDone) {
         recommendedShift = '關門班';
-        statusHint = `最新有效紀錄為「交接班（已完成）」，下一步可執行「關門班」；1-3級管藥調劑／退藥開放中。`;
+        statusHint = '最新有效紀錄為「交接班（已完成）」，下一步可執行「關門班」；1-3級管藥調劑／退藥開放中。';
         stepperHtml = `開門班 ➔ 交接班 (已完成) ➔ <span class="text-primary">● 可執行關門班（1-3級管藥調劑／退藥開放中）</span> ➔ 鑰匙交接 ➔ 隔日開門班`;
     } else if (latestShift === '關門班' && latestDone) {
         recommendedShift = '開門班';
@@ -541,10 +557,10 @@ function evaluateHandoverCycleState() {
             statusHint = blockReason;
         } else if (isKeyStation && !hasKeyCustodianDone) {
             canCreate = false;
-            blockReason = `⚠️ 前次已完成關門班，需先由急診完成「鑰匙交接」才能新增「開門班」。`;
+            blockReason = '⚠️ 前次已完成關門班，需先由急診完成「鑰匙交接」才能新增「開門班」。';
             statusHint = blockReason;
         } else {
-            statusHint = `前次已完成「關門班」，目前可新增「開門班」展開新循環。`;
+            statusHint = '前次已完成「關門班」，目前可新增「開門班」展開新循環。';
         }
 
         if (isKeyStation && !hasKeyCustodianDone) {
@@ -557,15 +573,19 @@ function evaluateHandoverCycleState() {
     }
 
     if (canCreate && todayShiftSet.has(recommendedShift)) {
-        const candidateOrder = latestShift === '開門班'
-            ? ['交接班', '關門班', '開門班']
-            : ['關門班', '交接班', '開門班'];
+        const candidateOrder = isIpd
+            ? ['關門班', '開門班']
+            : (latestShift === '開門班'
+                ? ['交接班', '關門班', '開門班']
+                : ['關門班', '交接班', '開門班']);
         const nextAvail = candidateOrder.find(s => !todayShiftSet.has(s));
         if (nextAvail) {
             recommendedShift = nextAvail;
         } else {
             canCreate = false;
-            blockReason = `今日（${todayPrefix}）「開門班、交接班、關門班」各班別已達每日上限（各 1 次）。`;
+            blockReason = isIpd
+                ? `今日（${todayPrefix}）「開門班、關門班」各班別已達每日上限（各 1 次）。`
+                : `今日（${todayPrefix}）「開門班、交接班、關門班」各班別已達每日上限（各 1 次）。`;
             statusHint = blockReason;
         }
     }
@@ -595,6 +615,7 @@ function renderHandoverFlowStepper() {
 }
 
 function updateHandoverListDefaultShift() {
+    window.syncHandoverShiftOptionsForStation?.();
     const select = document.getElementById('handoverListShiftSelect');
     const hint = document.getElementById('handoverNextShiftHint');
     const createBtn = document.getElementById('createHandoverFromListBtn');
