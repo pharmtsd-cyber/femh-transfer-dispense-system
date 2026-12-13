@@ -689,6 +689,8 @@
     window.initCtrlHistorySection = async function () {
         overridePeriodBounds = null;
         selectedCtrlHistIds.clear();
+        const stSel = document.getElementById('ctrlHistReviewStatus');
+        if (stSel) stSel.value = '待處理';
         const defaultBounds = extractBoundsFromHandoverDom() || {
             startStr: `${getTodayDateStr()} 00:00:00`,
             endStr: `${getTodayDateStr()} 23:59:59`
