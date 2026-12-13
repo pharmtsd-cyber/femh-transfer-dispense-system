@@ -54,10 +54,18 @@
         return raw;
     }
 
+    function isStDoneStatus(r) {
+        if (!r || r.record_status === '已作廢') return false;
+        return getStStatusNormalized(r) !== '待處理';
+    }
+
     function matchesStStatusFilter(r, filterVal) {
         const selected = String(filterVal || '全部').trim();
         if (selected === '全部') return true;
-        return getStStatusNormalized(r) === selected;
+        const cur = getStStatusNormalized(r);
+        if (selected === '待處理') return cur === '待處理';
+        if (selected === '已處理' || selected === '已完成') return isStDoneStatus(r);
+        return cur === selected;
     }
 
     function getFlowKey(r) {
