@@ -918,23 +918,26 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
         rangeEl.innerText = `統計區間（台灣時間）：起 ${currentPeriodStartStr} ～ 迄 ${currentLockedEndStr}`;
     }
 
-    const lastCompleted = getLastCompletedHandover();
-    const prevSnapshotMap = new Map();
-    if (lastCompleted && Array.isArray(lastCompleted.snapshot)) {
-        lastCompleted.snapshot.forEach(s => {
-            const val = Number(s.closing_qty ?? s.actual_qty ?? s.theoretical_qty ?? 0);
-            prevSnapshotMap.set((s.inv_code || '').toUpperCase(), val);
-        });
-    }
-
+    const nowTp = nowTaipeiStr();
     const startDateOnly = currentPeriodStartStr.substring(0, 10);
-    const endDateOnly = currentLockedEndStr.substring(0, 10);
+    const todayDateOnly = nowTp.substring(0, 10);
+
+    let realtimeBalMap = new Map();
+    try {
+        const balRes = await API.get("getCtrlRealtimeBalances", { station });
+        const rawBal = balRes?.balances || {};
+        Object.entries(rawBal).forEach(([k, v]) => {
+            realtimeBalMap.set(String(k || '').trim().toUpperCase(), Number(v ?? 0));
+        });
+    } catch (_) {
+        realtimeBalMap = new Map();
+    }
 
     let allTx = [];
     try {
         const rows = await API.get("getTransactions", {
             startDate: startDateOnly,
-            endDate: endDateOnly,
+            endDate: todayDateOnly,
             category: "全部",
             isCtrl: "1"
         });
@@ -943,11 +946,10 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
         allTx = [];
     }
 
-    currentPeriodTransactions = allTx.filter(r => {
+    const stationNormalTx = allTx.filter(r => {
         if (r.record_status === '已作廢') return false;
         const ts = toTaipeiTimeStr(r.created_at);
-        if (!ts || ts < currentPeriodStartStr || ts > currentLockedEndStr) return false;
-
+        if (!ts) return false;
         if (r.record_category === '調劑') {
             return (r.station || '').trim() === station;
         }
@@ -957,6 +959,21 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
             return outDept === station || inDept === station;
         }
         return false;
+    });
+
+    const calcTxDelta = (t) => {
+        if (t.record_category === '調劑') {
+            return Number(t.quantity || 0);
+        }
+        if (t.record_category === '調撥') {
+            return calcUnitSignedTransferQty(t, station);
+        }
+        return 0;
+    };
+
+    currentPeriodTransactions = stationNormalTx.filter(r => {
+        const ts = toTaipeiTimeStr(r.created_at);
+        return ts >= currentPeriodStartStr && ts <= currentLockedEndStr;
     });
 
     const activeSnapMap = new Map();
@@ -990,21 +1007,33 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
             };
         }
 
-        const prevBalance = prevSnapshotMap.get(inv) ?? 0;
-        const drugTxList = currentPeriodTransactions.filter(t => (t.inv_code || '').toUpperCase() === inv);
+        const drugAllTx = stationNormalTx.filter(t => (t.inv_code || '').toUpperCase() === inv);
+        const latestBal = realtimeBalMap.get(inv) ?? 0;
 
+        // 結存(T) = 目前結存 - 所有時間 > T 的異動加總
+        let afterStartDeltaSum = 0;
+        let afterEndDeltaSum = 0;
+        drugAllTx.forEach(t => {
+            const ts = toTaipeiTimeStr(t.created_at);
+            const delta = calcTxDelta(t);
+            if (ts > currentPeriodStartStr) afterStartDeltaSum += delta;
+            if (ts > currentLockedEndStr) afterEndDeltaSum += delta;
+        });
+
+        const startPointBalance = latestBal - afterStartDeltaSum;
+        const endPointBalance = latestBal - afterEndDeltaSum;
+
+        const drugTxList = currentPeriodTransactions.filter(t => (t.inv_code || '').toUpperCase() === inv);
         let dispenseAdjQty = 0;
         let transferAdjQty = 0;
 
         const enrichedTx = drugTxList.map(t => {
-            let delta = 0;
+            const delta = calcTxDelta(t);
             let directionLabel = t.action_type || t.record_category;
             if (t.record_category === '調劑') {
-                delta = Number(t.quantity || 0);
                 dispenseAdjQty += delta;
-                directionLabel = delta < 0 ? `調劑耗用` : `退藥回流`;
+                directionLabel = delta < 0 ? '調劑耗用' : '退藥回流';
             } else if (t.record_category === '調撥') {
-                delta = calcUnitSignedTransferQty(t, station);
                 transferAdjQty += delta;
                 directionLabel = delta >= 0
                     ? `調撥撥入 (${t.out_dept || '-'} ➔ ${t.in_dept || '-'})`
@@ -1019,24 +1048,23 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
         });
 
         const periodNetChange = dispenseAdjQty + transferAdjQty;
-        const currentBalance = prevBalance + periodNetChange;
         const actualQty = syncActualWithBalance
-            ? currentBalance
+            ? endPointBalance
             : (actualQtyDraftMap[inv] !== undefined
                 ? Number(actualQtyDraftMap[inv])
                 : (savedSnap && savedSnap.actual_qty !== undefined && savedSnap.actual_qty !== null && savedSnap.actual_qty !== ''
                     ? Number(savedSnap.actual_qty)
-                    : currentBalance));
+                    : endPointBalance));
 
         return {
             inv_code: d.inv_code,
             price_code: d.price_code || '',
             drug_name: d.drug_name || '',
-            prev_balance: prevBalance,
+            prev_balance: startPointBalance,
             dispense_qty: dispenseAdjQty,
             transfer_qty: transferAdjQty,
             period_net_change: periodNetChange,
-            current_balance: currentBalance,
+            current_balance: endPointBalance,
             actual_qty: actualQty,
             isArchivedSnapshot: false,
             txList: enrichedTx
