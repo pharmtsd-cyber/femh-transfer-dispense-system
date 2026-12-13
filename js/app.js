@@ -71,7 +71,7 @@ function bindBaseUIEvents() {
     }
 
     const empIdInput = document.getElementById('empIdInput');
-    const pwdInput = document.getElementById('pwdInput');
+    const loginForm = document.getElementById('loginForm');
 
     if (empIdInput) {
         empIdInput.addEventListener('keydown', (e) => {
@@ -83,19 +83,27 @@ function bindBaseUIEvents() {
                 return;
             }
             empIdInput.value = val;
-            pwdInput?.focus();
+            document.getElementById('pwdInput')?.focus();
         });
     }
 
-    if (pwdInput) {
-        pwdInput.addEventListener('keydown', (e) => {
-            if (e.key !== 'Enter') return;
+    if (loginForm) {
+        loginForm.addEventListener('submit', (e) => {
             e.preventDefault();
             handleLogin();
         });
+    } else {
+        const pwdInput = document.getElementById('pwdInput');
+        if (pwdInput) {
+            pwdInput.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                handleLogin();
+            });
+        }
+        document.getElementById('loginBtn')?.addEventListener('click', handleLogin);
     }
 
-    document.getElementById('loginBtn')?.addEventListener('click', handleLogin);
     document.getElementById('logoutBtn')?.addEventListener('click', () => location.reload());
     document.getElementById('navWorkItemSetupTab')?.classList.add('hidden');
     document.getElementById('content-work-item-setup')?.classList.add('hidden');
