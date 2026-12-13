@@ -2,6 +2,12 @@
 (function () {
     let pendingReportDateRange = null;
 
+    function compareDrugCode(a, b) {
+        const codeA = String(a?.inv_code || a?.drug_code || a?.price_code || '').trim().toUpperCase();
+        const codeB = String(b?.inv_code || b?.drug_code || b?.price_code || '').trim().toUpperCase();
+        return codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
     function getTaipeiTodayStr() {
         if (typeof getTodayDateStr === 'function') return getTodayDateStr();
         if (typeof getTaipeiDateStr === 'function') return getTaipeiDateStr(0);
@@ -329,7 +335,7 @@
             .sort((a, b) => a.timeStr.localeCompare(b.timeStr));
 
         const drugList = (window.ctrlDrugDB || []).filter(d => d.status === '可用' || d.status === '啟用');
-        const effectiveDrugs = drugList.length ? drugList : (window.ctrlDrugDB || []);
+        const effectiveDrugs = [...(drugList.length ? drugList : (window.ctrlDrugDB || []))].sort(compareDrugCode);
 
         const drugSummaries = effectiveDrugs.map(d => {
             const inv = String(d.inv_code || '').trim();
