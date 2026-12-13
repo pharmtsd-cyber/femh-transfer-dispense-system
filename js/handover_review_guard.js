@@ -1,5 +1,7 @@
 // js/handover_review_guard.js
 (function () {
+    const DONE_STATUS_SET = new Set(['已覆核', '已輸入SAP', '不輸入SAP']);
+
     function parsePeriodRangeFromText() {
         const rangeEl = document.getElementById('handoverPeriodRangeText');
         const txt = (rangeEl?.textContent || '').trim();
@@ -88,9 +90,10 @@
             return true;
         });
 
+        // 只要其中一邊有標記「已覆核」、「已輸入SAP」或「不輸入SAP」，即視為已處理完成
         const unreviewed = inRangeNormal.filter(r => {
             const st = String(r.sap_status || '').trim();
-            return st !== '已覆核';
+            return !DONE_STATUS_SET.has(st);
         });
 
         return {
@@ -111,7 +114,7 @@
         try {
             const { unreviewedCount } = await countUnreviewedInPeriod();
             if (unreviewedCount > 0) {
-                textEl.textContent = `⚠️ 交接統計區間內尚有 ${unreviewedCount} 筆管制藥紀錄尚未「已覆核」（可先查看覆核清單時間區間與狀態，再決定是否前往覆核或作廢重新交班）。`;
+                textEl.textContent = `⚠️ 交接統計區間內尚有 ${unreviewedCount} 筆管制藥紀錄尚未完成覆核／入 SAP（可先查看覆核清單時間區間與狀態，再決定是否前往覆核或作廢重新交班）。`;
                 setAlertBoxVisible(box, true);
             } else {
                 setAlertBoxVisible(box, false);
@@ -138,8 +141,8 @@
                 await refreshHandoverReviewBanner();
                 const go = await Swal.fire({
                     icon: 'warning',
-                    title: '尚有未覆核紀錄',
-                    text: `交接統計區間內仍有 ${unreviewedCount} 筆管制藥紀錄未「已覆核」，請先完成覆核再封存。`,
+                    title: '尚有未完成紀錄',
+                    text: `交接統計區間內仍有 ${unreviewedCount} 筆管制藥紀錄尚未完成覆核／入 SAP，請先處理後再封存。`,
                     showCancelButton: true,
                     confirmButtonText: '前往覆核',
                     cancelButtonText: '留在交接頁',
