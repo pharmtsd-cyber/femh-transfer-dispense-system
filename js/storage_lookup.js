@@ -195,6 +195,38 @@
         renderCatalogTable();
     };
 
+    function showStorageModalFallback(modalEl) {
+        modalEl.classList.add('show');
+        modalEl.style.display = 'block';
+        modalEl.removeAttribute('aria-hidden');
+        modalEl.setAttribute('aria-modal', 'true');
+        if (!document.getElementById('storageLookupBackdrop')) {
+            const backdrop = document.createElement('div');
+            backdrop.id = 'storageLookupBackdrop';
+            backdrop.className = 'modal-backdrop fade show';
+            backdrop.style.zIndex = '1050';
+            backdrop.addEventListener('click', window.closeStorageTablesModal);
+            document.body.appendChild(backdrop);
+        }
+        modalEl.style.zIndex = '1060';
+    }
+
+    window.closeStorageTablesModal = function () {
+        const modalEl = document.getElementById('storageTablesModal');
+        if (!modalEl) return;
+        try {
+            if (window.bootstrap?.Modal) {
+                const inst = window.bootstrap.Modal.getInstance(modalEl);
+                if (inst) inst.hide();
+            }
+        } catch (_) {}
+        modalEl.classList.remove('show');
+        modalEl.style.display = 'none';
+        modalEl.setAttribute('aria-hidden', 'true');
+        modalEl.removeAttribute('aria-modal');
+        document.getElementById('storageLookupBackdrop')?.remove();
+    };
+
     window.openStorageTablesModal = function (idx) {
         const item = catalogCache[idx];
         if (!item) return;
@@ -202,7 +234,8 @@
         const titleEl = document.getElementById('storageTablesModalTitle');
         const subEl = document.getElementById('storageTablesModalSubtitle');
         const bodyEl = document.getElementById('storageTablesModalBody');
-        if (!bodyEl) return;
+        const modalEl = document.getElementById('storageTablesModal');
+        if (!bodyEl || !modalEl) return;
 
         if (titleEl) titleEl.textContent = item.drug_name || '藥品所屬盤點表明細';
         if (subEl) subEl.textContent = `加P代碼：${item.inv_code || '-'}｜批價代碼：${item.price_code || '-'}｜盤點表總數：${item.table_count}`;
@@ -244,10 +277,19 @@
             `).join('');
         }
 
-        const modalEl = document.getElementById('storageTablesModal');
-        if (modalEl && window.bootstrap?.Modal) {
-            window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
-        }
+        try {
+            if (window.bootstrap?.Modal) {
+                window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                setTimeout(() => {
+                    if (!modalEl.classList.contains('show') || getComputedStyle(modalEl).display === 'none') {
+                        showStorageModalFallback(modalEl);
+                    }
+                }, 80);
+                return;
+            }
+        } catch (_) {}
+
+        showStorageModalFallback(modalEl);
     };
 
     window.renderCatalogTable = function () {
