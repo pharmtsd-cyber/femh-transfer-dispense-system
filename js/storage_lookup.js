@@ -1,5 +1,13 @@
 // js/storage_lookup.js
 (function () {
+    const UNIT_ORDER = ['BA', 'BF', 'BE', 'BG'];
+    const UNIT_META = {
+        BA: { label: '門診藥局 (BA)', color: '#1A365D' },
+        BF: { label: '住院藥局 (BF)', color: '#1E4D2B' },
+        BE: { label: '急診藥局 (BE)', color: '#7A1717' },
+        BG: { label: '調配藥局 (BG)', color: '#4E342E' }
+    };
+
     let catalogCache = [];
     let selectedDrugKey = '';
     let isCheckingNoStorage = false;
@@ -39,14 +47,20 @@
         if (!force && catalogCache.length > 0) return catalogCache;
         const res = await API.get('getDrugStorageTables');
         const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
-        catalogCache = list.map(item => ({
-            inv_code: String(item.inv_code || '').trim(),
-            price_code: String(item.price_code || '').trim(),
-            drug_name: String(item.drug_name || '').trim(),
-            drug_status: String(item.drug_status || '0').trim(),
-            table_count: Number(item.table_count ?? (item.tables || []).length ?? 0),
-            tables: Array.isArray(item.tables) ? item.tables : []
-        }));
+        catalogCache = list.map(item => {
+            const locations = Array.isArray(item.locations) ? item.locations : [];
+            const tables = Array.isArray(item.tables) ? item.tables : [];
+            return {
+                inv_code: String(item.inv_code || '').trim(),
+                price_code: String(item.price_code || '').trim(),
+                drug_name: String(item.drug_name || '').trim(),
+                drug_status: String(item.drug_status || '0').trim(),
+                loc_count: Number(item.loc_count ?? locations.length ?? 0),
+                locations,
+                table_count: Number(item.table_count ?? tables.length ?? 0),
+                tables
+            };
+        });
         return catalogCache;
     }
 
@@ -162,15 +176,18 @@
         }
 
         window.__storageLookupItems = matches;
-        dd.innerHTML = matches.map((item, idx) => `
-            <div class="search-dropdown-item p-2 border-bottom" style="cursor:pointer;" onclick="selectStorageLookupItem(${idx})">
-                <div class="fw-bold text-primary small">${esc(item.drug_name)}</div>
-                <div class="small text-muted">
-                    加P：<strong>${esc(item.inv_code || '-')}</strong>｜批價：${esc(item.price_code || '-')}｜
-                    <span class="badge ${item.table_count > 0 ? 'bg-success' : 'bg-secondary'}">盤點表 ${item.table_count}</span>
+        dd.innerHTML = matches.map((item, idx) => {
+            const cnt = item.loc_count || item.table_count;
+            return `
+                <div class="search-dropdown-item p-2 border-bottom" style="cursor:pointer;" onclick="selectStorageLookupItem(${idx})">
+                    <div class="fw-bold text-primary small">${esc(item.drug_name)}</div>
+                    <div class="small text-muted">
+                        加P：<strong>${esc(item.inv_code || '-')}</strong>｜批價：${esc(item.price_code || '-')}｜
+                        <span class="badge ${cnt > 0 ? 'bg-success' : 'bg-secondary'}">儲位 ${cnt}</span>
+                    </div>
                 </div>
-            </div>
-        `).join('');
+            `;
+        }).join('');
         dd.style.display = 'block';
     };
 
@@ -237,44 +254,64 @@
         const modalEl = document.getElementById('storageTablesModal');
         if (!bodyEl || !modalEl) return;
 
-        if (titleEl) titleEl.textContent = item.drug_name || '藥品所屬盤點表明細';
-        if (subEl) subEl.textContent = `加P代碼：${item.inv_code || '-'}｜批價代碼：${item.price_code || '-'}｜盤點表總數：${item.table_count}`;
+        const locs = Array.isArray(item.locations) ? item.locations : [];
+        if (titleEl) titleEl.textContent = item.drug_name || '藥品儲位分佈明細';
+        if (subEl) {
+            subEl.textContent = `加P代碼：${item.inv_code || '-'} | 批價代碼：${item.price_code || '-'} | 全院儲位總數：${locs.length}`;
+        }
 
-        if (!item.tables.length) {
-            bodyEl.innerHTML = '<div class="alert alert-secondary text-center mb-0">此藥品目前在各調劑單位皆尚無設定盤點表</div>';
+        if (!locs.length) {
+            bodyEl.innerHTML = '<div class="alert alert-secondary text-center mb-0">此藥品目前在各調劑單位皆尚無設定儲位</div>';
         } else {
-            const grouped = new Map();
-            item.tables.forEach(t => {
-                if (!grouped.has(t.deptName)) grouped.set(t.deptName, []);
-                grouped.get(t.deptName).push(t);
-            });
+            const grouped = {};
+            for (const l of locs) {
+                const u = normalizeCode(l.unitCode) || 'OTHER';
+                if (!grouped[u]) grouped[u] = [];
+                grouped[u].push(l);
+            }
 
-            bodyEl.innerHTML = Array.from(grouped.entries()).map(([deptName, list]) => `
-                <div class="card border mb-3">
-                    <div class="card-header bg-dark text-white py-2 px-3 d-flex justify-content-between align-items-center">
-                        <span class="fw-bold">${esc(deptName)}</span>
-                        <span class="badge bg-light text-dark">${list.length} 個盤點表</span>
-                    </div>
-                    <div class="table-responsive">
-                        <table class="table table-sm table-hover align-middle mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>盤點表名稱</th>
-                                    <th class="text-center" style="width:120px;">位置數</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                ${list.map(t => `
+            const orderedUnits = [
+                ...UNIT_ORDER.filter(u => grouped[u]?.length),
+                ...Object.keys(grouped).filter(u => !UNIT_ORDER.includes(u))
+            ];
+
+            bodyEl.innerHTML = orderedUnits.map(u => {
+                const meta = UNIT_META[u] || { label: u, color: '#495057' };
+                const uLocs = grouped[u];
+                return `
+                    <div class="card border mb-3 shadow-xs">
+                        <div class="card-header text-white py-2 px-3 d-flex justify-content-between align-items-center" style="background-color:${meta.color};">
+                            <span class="fw-bold">${esc(meta.label)}</span>
+                            <span class="badge bg-light text-dark">${uLocs.length} 個儲位</span>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle mb-0">
+                                <thead class="table-light">
                                     <tr>
-                                        <td class="fw-bold text-primary">${esc(t.tableName)}</td>
-                                        <td class="text-center">${esc(String(t.slotCount))}</td>
+                                        <th style="width: 24%;">區域</th>
+                                        <th style="width: 34%;">盤點表</th>
+                                        <th style="width: 42%;">儲位碼</th>
                                     </tr>
-                                `).join('')}
-                            </tbody>
-                        </table>
+                                </thead>
+                                <tbody>
+                                    ${uLocs.map(l => {
+                                        const tblDisplay = l.tableName
+                                            ? (l.tableId ? `${l.tableName} (${l.tableId})` : l.tableName)
+                                            : (l.tableId || '-');
+                                        return `
+                                            <tr>
+                                                <td>${esc(l.areaName || '-')}</td>
+                                                <td>${esc(tblDisplay)}</td>
+                                                <td class="fw-bold text-primary">${esc(l.locCode || '-')}</td>
+                                            </tr>
+                                        `;
+                                    }).join('')}
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
-                </div>
-            `).join('');
+                `;
+            }).join('');
         }
 
         try {
@@ -303,8 +340,9 @@
 
         const filtered = catalogCache.filter((item, origIdx) => {
             item.__origIdx = origIdx;
-            if (filterVal === 'HAS_TABLE' && item.table_count === 0) return false;
-            if (filterVal === 'NO_TABLE' && item.table_count > 0) return false;
+            const cnt = item.loc_count || item.table_count;
+            if (filterVal === 'HAS_TABLE' && cnt === 0) return false;
+            if (filterVal === 'NO_TABLE' && cnt > 0) return false;
 
             if (selectedDrugKey) {
                 return normalizeCode(item.inv_code) === selectedDrugKey || normalizeCode(item.price_code) === selectedDrugKey;
@@ -320,23 +358,26 @@
             return;
         }
 
-        tbody.innerHTML = filtered.map(item => `
-            <tr>
-                <td class="text-center fw-bold text-nowrap">${esc(item.inv_code || '-')}</td>
-                <td class="text-center text-nowrap">${esc(item.price_code || '-')}</td>
-                <td class="fw-bold">${esc(item.drug_name || '-')}</td>
-                <td class="text-center text-nowrap">
-                    <button type="button" class="btn btn-sm ${item.table_count > 0 ? 'btn-success' : 'btn-outline-secondary'} fw-bold px-3 rounded-pill" onclick="openStorageTablesModal(${item.__origIdx})">
-                        ${item.table_count}
-                    </button>
-                </td>
-            </tr>
-        `).join('');
+        tbody.innerHTML = filtered.map(item => {
+            const cnt = item.loc_count || item.table_count;
+            return `
+                <tr>
+                    <td class="text-center fw-bold text-nowrap">${esc(item.inv_code || '-')}</td>
+                    <td class="text-center text-nowrap">${esc(item.price_code || '-')}</td>
+                    <td class="fw-bold">${esc(item.drug_name || '-')}</td>
+                    <td class="text-center text-nowrap">
+                        <button type="button" class="btn btn-sm ${cnt > 0 ? 'btn-success' : 'btn-outline-secondary'} fw-bold px-3 rounded-pill" onclick="openStorageTablesModal(${item.__origIdx})">
+                            ${cnt}
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
     };
 
     window.initStorageLookupView = async function () {
         const tbody = document.getElementById('storageLookupTbody');
-        if (tbody) tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-muted">載入藥品與盤點表資料中...</td></tr>';
+        if (tbody) tbody.innerHTML = '<tr><td colspan="4" class="text-center py-4 text-muted">載入藥品與儲位資料中...</td></tr>';
 
         try {
             await ensureCatalogLoaded(false);
