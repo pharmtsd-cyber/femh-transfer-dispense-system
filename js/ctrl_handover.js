@@ -918,26 +918,13 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
         rangeEl.innerText = `統計區間（台灣時間）：起 ${currentPeriodStartStr} ～ 迄 ${currentLockedEndStr}`;
     }
 
-    const nowTp = nowTaipeiStr();
-    const startDateOnly = currentPeriodStartStr.substring(0, 10);
-    const todayDateOnly = nowTp.substring(0, 10);
-
-    let realtimeBalMap = new Map();
-    try {
-        const balRes = await API.get("getCtrlRealtimeBalances", { station });
-        const rawBal = balRes?.balances || {};
-        Object.entries(rawBal).forEach(([k, v]) => {
-            realtimeBalMap.set(String(k || '').trim().toUpperCase(), Number(v ?? 0));
-        });
-    } catch (_) {
-        realtimeBalMap = new Map();
-    }
+    const endDateOnly = currentLockedEndStr.substring(0, 10);
 
     let allTx = [];
     try {
+        // 僅查詢截至統計迄日（endDateOnly）的正常管制藥 LOG，避免抓未來或無關紀錄
         const rows = await API.get("getTransactions", {
-            startDate: startDateOnly,
-            endDate: todayDateOnly,
+            endDate: endDateOnly,
             category: "全部",
             isCtrl: "1"
         });
@@ -946,20 +933,23 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
         allTx = [];
     }
 
-    const stationNormalTx = allTx.filter(r => {
-        if (r.record_status === '已作廢') return false;
-        const ts = toTaipeiTimeStr(r.created_at);
-        if (!ts) return false;
-        if (r.record_category === '調劑') {
-            return (r.station || '').trim() === station;
-        }
-        if (r.record_category === '調撥') {
-            const outDept = (r.out_dept || '').trim();
-            const inDept = (r.in_dept || '').trim();
-            return outDept === station || inDept === station;
-        }
-        return false;
-    });
+    const stationNormalTx = allTx
+        .filter(r => {
+            if (r.record_status === '已作廢') return false;
+            const ts = toTaipeiTimeStr(r.created_at);
+            if (!ts || ts > currentLockedEndStr) return false;
+
+            if (r.record_category === '調劑') {
+                return (r.station || '').trim() === station;
+            }
+            if (r.record_category === '調撥') {
+                const outDept = (r.out_dept || '').trim();
+                const inDept = (r.in_dept || '').trim();
+                return outDept === station || inDept === station;
+            }
+            return false;
+        })
+        .sort((a, b) => toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at)));
 
     const calcTxDelta = (t) => {
         if (t.record_category === '調劑') {
@@ -973,7 +963,7 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
 
     currentPeriodTransactions = stationNormalTx.filter(r => {
         const ts = toTaipeiTimeStr(r.created_at);
-        return ts >= currentPeriodStartStr && ts <= currentLockedEndStr;
+        return ts > currentPeriodStartStr && ts <= currentLockedEndStr;
     });
 
     const activeSnapMap = new Map();
@@ -1007,44 +997,44 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
             };
         }
 
-        const drugAllTx = stationNormalTx.filter(t => (t.inv_code || '').toUpperCase() === inv);
-        const latestBal = realtimeBalMap.get(inv) ?? 0;
+        const drugTxUpToEnd = stationNormalTx.filter(t => (t.inv_code || '').toUpperCase() === inv);
 
-        // 結存(T) = 目前結存 - 所有時間 > T 的異動加總
-        let afterStartDeltaSum = 0;
-        let afterEndDeltaSum = 0;
-        drugAllTx.forEach(t => {
-            const ts = toTaipeiTimeStr(t.created_at);
-            const delta = calcTxDelta(t);
-            if (ts > currentPeriodStartStr) afterStartDeltaSum += delta;
-            if (ts > currentLockedEndStr) afterEndDeltaSum += delta;
-        });
+        // 1. 起時間點結存（前班結存）：統計起時間（含當下）以前所有正常 LOG 加總，無紀錄則為 0
+        let startPointBalance = 0;
+        // 2. 迄時間點結存（當班結存）：統計迄時間（含當下）以前所有正常 LOG 加總
+        let endPointBalance = 0;
 
-        const startPointBalance = latestBal - afterStartDeltaSum;
-        const endPointBalance = latestBal - afterEndDeltaSum;
-
-        const drugTxList = currentPeriodTransactions.filter(t => (t.inv_code || '').toUpperCase() === inv);
         let dispenseAdjQty = 0;
         let transferAdjQty = 0;
+        const enrichedTx = [];
 
-        const enrichedTx = drugTxList.map(t => {
+        drugTxUpToEnd.forEach(t => {
+            const ts = toTaipeiTimeStr(t.created_at);
             const delta = calcTxDelta(t);
-            let directionLabel = t.action_type || t.record_category;
-            if (t.record_category === '調劑') {
-                dispenseAdjQty += delta;
-                directionLabel = delta < 0 ? '調劑耗用' : '退藥回流';
-            } else if (t.record_category === '調撥') {
-                transferAdjQty += delta;
-                directionLabel = delta >= 0
-                    ? `調撥撥入 (${t.out_dept || '-'} ➔ ${t.in_dept || '-'})`
-                    : `調撥撥出 (${t.out_dept || '-'} ➔ ${t.in_dept || '-'})`;
+            if (ts <= currentPeriodStartStr) {
+                startPointBalance += delta;
             }
-            return {
-                ...t,
-                taipeiTime: toTaipeiTimeStr(t.created_at),
-                delta,
-                directionLabel
-            };
+            if (ts <= currentLockedEndStr) {
+                endPointBalance += delta;
+            }
+            if (ts > currentPeriodStartStr && ts <= currentLockedEndStr) {
+                let directionLabel = t.action_type || t.record_category;
+                if (t.record_category === '調劑') {
+                    dispenseAdjQty += delta;
+                    directionLabel = delta < 0 ? '調劑耗用' : '退藥回流';
+                } else if (t.record_category === '調撥') {
+                    transferAdjQty += delta;
+                    directionLabel = delta >= 0
+                        ? `調撥撥入 (${t.out_dept || '-'} ➔ ${t.in_dept || '-'})`
+                        : `調撥撥出 (${t.out_dept || '-'} ➔ ${t.in_dept || '-'})`;
+                }
+                enrichedTx.push({
+                    ...t,
+                    taipeiTime: ts,
+                    delta,
+                    directionLabel
+                });
+            }
         });
 
         const periodNetChange = dispenseAdjQty + transferAdjQty;
