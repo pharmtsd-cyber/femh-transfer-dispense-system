@@ -6,6 +6,12 @@
     let isSapLoading = false;
     let isSapBatchUpdating = false;
 
+    function compareDrugCode(a, b) {
+        const codeA = String(a?.inv_code || a?.drug_code || a?.price_code || '').trim().toUpperCase();
+        const codeB = String(b?.inv_code || b?.drug_code || b?.price_code || '').trim().toUpperCase();
+        return codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
     function getTaipeiTodayStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
     }
@@ -174,14 +180,14 @@
                 drugMap.get(invKey).items.push(r);
             });
 
-            const sortedDrugs = Array.from(drugMap.values()).sort((a, b) =>
-                a.inv_code.localeCompare(b.inv_code, undefined, { numeric: true, sensitivity: 'base' })
-            );
+            const sortedDrugs = Array.from(drugMap.values()).sort(compareDrugCode);
 
             const drugRowsHtml = sortedDrugs.map((dg, dIdx) => {
-                const sortedItems = [...dg.items].sort((a, b) =>
-                    toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at))
-                );
+                const sortedItems = [...dg.items].sort((a, b) => {
+                    const cmp = compareDrugCode(a, b);
+                    if (cmp !== 0) return cmp;
+                    return toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at));
+                });
                 const drugQtySum = sortedItems.reduce((acc, x) => acc + Number(x.quantity || 0), 0);
                 const detailRowId = `sapDrugDetailRow_${grpIdx}_${dIdx}`;
                 const drugKey = `${grpToken}__${dg.inv_code}`;
