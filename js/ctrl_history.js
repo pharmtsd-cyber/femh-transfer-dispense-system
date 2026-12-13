@@ -189,7 +189,14 @@
 
     function getReviewStatusText(r) {
         if (isVoidRow(r)) return '免覆核';
-        return (r.sap_status || '').trim() || '待處理';
+        const raw = String(r?.sap_status || '').trim();
+        if (!raw || raw === '待處理') return '待處理';
+        return raw;
+    }
+
+    function isCtrlReviewedOrDone(r) {
+        if (!r || isVoidRow(r)) return false;
+        return getReviewStatusText(r) !== '待處理';
     }
 
     function updateSelectedCountUI() {
