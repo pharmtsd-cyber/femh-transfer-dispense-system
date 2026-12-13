@@ -6,6 +6,12 @@
     let overridePeriodBounds = null;
     let isBatchReviewBusy = false;
 
+    function compareDrugCode(a, b) {
+        const codeA = String(a?.inv_code || a?.drug_code || a?.price_code || '').trim().toUpperCase();
+        const codeB = String(b?.inv_code || b?.drug_code || b?.price_code || '').trim().toUpperCase();
+        return codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
     function escapeJsSingleQuote(val) {
         return String(val ?? '')
             .replace(/\\/g, '\\\\')
@@ -384,8 +390,12 @@
             if (groupBadge) groupBadge.textContent = `${orderedKeys.length} 分段`;
 
             container.innerHTML = orderedKeys.map((k, idx) => {
-                const list = groups[k];
-                const normalList = list.filter(x => !isVoidRow(x));
+                const sortedList = [...groups[k]].sort((a, b) => {
+                    const codeCmp = compareDrugCode(a, b);
+                    if (codeCmp !== 0) return codeCmp;
+                    return toTaipeiStr(b.created_at).localeCompare(toTaipeiStr(a.created_at));
+                });
+                const normalList = sortedList.filter(x => !isVoidRow(x));
                 const unreviewedCount = normalList.filter(x => (x.sap_status || '').trim() !== '已覆核').length;
                 const grpToken = `grp_${idx}`;
                 return `
@@ -393,7 +403,7 @@
                         <div class="card-header bg-danger bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
                             <div>
                                 <strong class="text-danger me-2">${API.escapeHtml(k)}</strong>
-                                <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${list.length} 筆）｜待覆核：${unreviewedCount} 筆</span>
+                                <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${sortedList.length} 筆）｜待覆核：${unreviewedCount} 筆</span>
                             </div>
                             <div class="d-flex gap-1">
                                 <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此作業</button>
@@ -403,7 +413,7 @@
                         <div class="table-responsive">
                             <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
                                 ${tableHead}
-                                <tbody>${list.map(r => renderRowHtml(r, grpToken)).join('')}</tbody>
+                                <tbody>${sortedList.map(r => renderRowHtml(r, grpToken)).join('')}</tbody>
                             </table>
                         </div>
                     </div>
