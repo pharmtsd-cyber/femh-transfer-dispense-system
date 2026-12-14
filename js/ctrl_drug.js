@@ -425,10 +425,8 @@
         }
 
         const qtyInp = document.getElementById('ctrlManualQtyInput');
-        const barInp = document.getElementById('ctrlBarcodeInput');
         isDispenseSubmitting = true;
         if (qtyInp) qtyInp.disabled = true;
-        if (barInp) barInp.disabled = true;
         try {
             await API.post('createTransaction', {
                 record_category: '調劑',
@@ -454,7 +452,6 @@
         } finally {
             isDispenseSubmitting = false;
             if (qtyInp) qtyInp.disabled = false;
-            if (barInp) barInp.disabled = false;
         }
     }
 
@@ -680,6 +677,7 @@
                     ? `此品項非管制藥（「${API.escapeHtml(raw)}」），1-3 級管藥調劑僅限管制藥品項。`
                     : `找不到管制藥條碼或代碼「${API.escapeHtml(raw)}」`;
                 await Swal.fire('非管制藥或查無品項', msg, 'warning');
+                setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 return;
             }
 
@@ -704,6 +702,7 @@
                 setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 await Swal.fire('調劑失敗', err.message || '寫入失敗', 'error');
             }
+        });
 
         document.getElementById('ctrlManualQtyInput')?.addEventListener('keydown', async (e) => {
             if (e.key !== 'Enter') return;
