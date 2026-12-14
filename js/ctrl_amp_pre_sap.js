@@ -133,6 +133,15 @@
             : '💾 儲存 SAP';
     }
 
+    function syncDaysBadgeOnly() {
+        const badge = document.getElementById('ctrlAmpDaysBadge');
+        if (!badge) return;
+        const sVal = document.getElementById('ctrlAmpStartDate')?.value || '';
+        const eVal = document.getElementById('ctrlAmpEndDate')?.value || '';
+        const dates = enumerateDates(sVal, eVal);
+        badge.textContent = dates.length ? `${dates.length} 天` : '待查詢';
+    }
+
     async function loadPersistedAmpData(station, startDate, endDate) {
         ampDailyMap = new Map();
         ampNotesList = [];
@@ -174,7 +183,6 @@
         return ampNotesList.filter(n => n.inv_code === invUpper);
     }
 
-    // 取得該管制藥針劑在該日「最終的即時結存量」
     function resolveDayFinalBalance(invUpper, dayStr, station, allValidTx, fallbackRunningBal) {
         const dayEndBoundary = `${dayStr} 23:59:59`;
         const dayTx = (allValidTx || [])
@@ -204,11 +212,10 @@
             }
         });
 
-        // 該日有異動紀錄且帶 balance_after 時，直接取當天最後一筆的即時結存量；否則用推算結存
         return lastRowBalanceAfter !== null ? lastRowBalanceAfter : calcBal;
     }
 
-    async function collectAmpReport(startDate, endDate, station = '住院藥局', keepLocalDrafts = false) {
+    async function collectAmpReport(startDate, endDate, station = '住院藥局') {
         const dates = enumerateDates(startDate, endDate);
         if (!dates.length) {
             await Swal.fire('日期區間錯誤', '結束日期不可早於開始日期', 'warning');
@@ -218,8 +225,6 @@
             await Swal.fire('日期區間過長', '單次最多拼接 31 天，請縮短日期區間。', 'warning');
             return null;
         }
-
-        const prevDraftMap = keepLocalDrafts ? new Map(ampDailyMap) : null;
 
         let handovers = Array.isArray(window.handoverList) ? window.handoverList : [];
         if (!handovers.length) {
@@ -245,14 +250,6 @@
         });
 
         await loadPersistedAmpData(station, dates[0], dates[dates.length - 1]);
-
-        if (prevDraftMap && dirtySapKeys.size > 0) {
-            dirtySapKeys.forEach(k => {
-                if (prevDraftMap.has(k)) {
-                    ampDailyMap.set(k, prevDraftMap.get(k));
-                }
-            });
-        }
 
         const piDrugs = getPiCtrlDrugs();
         const rows = piDrugs.map(d => {
@@ -294,7 +291,17 @@
         return { station, dates, rows };
     }
 
-    function renderAmpTable(focusTarget = null) {
+    function formatDiffDisplay(actualQty, sapQty) {
+        if (sapQty === null || sapQty === undefined || isNaN(sapQty)) {
+            return { text: '-', cls: 'text-muted' };
+        }
+        const diff = actualQty - sapQty;
+        const text = diff > 0 ? `+${diff}` : String(diff);
+        const cls = diff === 0 ? 'text-success fw-bold' : 'text-danger fw-bold';
+        return { text, cls };
+    }
+
+    function renderAmpTable() {
         const container = document.getElementById('ctrlAmpPreSapContainer');
         const badge = document.getElementById('ctrlAmpDaysBadge');
         if (!container || !currentAmpReport) return;
@@ -323,13 +330,10 @@
                     : '';
 
                 const dayCells = r.dayCols.map(c => {
+                    const key = `${c.date}__${String(r.inv_code).toUpperCase()}`;
                     const sapValText = c.sapQty !== null ? String(c.sapQty) : '';
-                    const hasDiff = c.diffQty !== null;
-                    const diffText = hasDiff ? (c.diffQty > 0 ? `+${c.diffQty}` : String(c.diffQty)) : '-';
-                    const diffCls = !hasDiff
-                        ? 'text-muted'
-                        : (c.diffQty === 0 ? 'text-success fw-bold' : 'text-danger fw-bold');
-                    const dirtyBorderCls = c.isDirty ? 'border-warning bg-warning bg-opacity-10' : '';
+                    const diffInfo = formatDiffDisplay(c.actualQty, c.sapQty);
+                    const dirtyBorderCls = dirtySapKeys.has(key) ? 'border-warning bg-warning bg-opacity-10' : '';
 
                     return `
                         <td class="text-end font-monospace fw-bold">${c.actualQty}</td>
@@ -337,13 +341,14 @@
                             <input type="number"
                                 class="form-control form-control-sm text-end font-monospace amp-sap-input ${dirtyBorderCls}"
                                 style="min-width: 68px;"
+                                data-key="${API.escapeHtml(key)}"
                                 data-date="${API.escapeHtml(c.date)}"
                                 data-inv="${API.escapeHtml(r.inv_code)}"
                                 data-actual="${c.actualQty}"
                                 value="${API.escapeHtml(sapValText)}"
                                 placeholder="SAP">
                         </td>
-                        <td class="text-end font-monospace ${diffCls}">${API.escapeHtml(diffText)}</td>
+                        <td class="text-end font-monospace amp-diff-cell ${diffInfo.cls}" data-key="${API.escapeHtml(key)}">${API.escapeHtml(diffInfo.text)}</td>
                     `;
                 }).join('');
 
@@ -386,22 +391,15 @@
 
         updateSaveBtnState();
         bindAmpTableEvents();
-
-        if (focusTarget?.date && focusTarget?.inv) {
-            const nextEl = container.querySelector(
-                `.amp-sap-input[data-date="${CSS.escape(focusTarget.date)}"][data-inv="${CSS.escape(focusTarget.inv)}"]`
-            );
-            if (nextEl) {
-                nextEl.focus();
-                nextEl.select?.();
-            }
-        }
     }
 
-    function applyDraftSapValue(inp) {
+    // 僅更新記憶體暫存與該格帳差顯示，不重繪整張表、不打 API
+    function stageSapDraftInMemory(inp) {
+        const container = document.getElementById('ctrlAmpPreSapContainer');
+        const key = inp.getAttribute('data-key');
         const dayStr = inp.getAttribute('data-date');
-        const invCode = inp.getAttribute('data-inv');
-        const invUpper = String(invCode || '').trim().toUpperCase();
+        const invUpper = String(inp.getAttribute('data-inv') || '').trim().toUpperCase();
+        const actualQty = Number(inp.getAttribute('data-actual') || 0);
         const rawVal = String(inp.value ?? '').trim();
         const sapQty = rawVal === '' ? null : Number(rawVal);
 
@@ -409,7 +407,6 @@
             return { ok: false, message: '請輸入有效數字' };
         }
 
-        const key = `${dayStr}__${invUpper}`;
         const prev = ampDailyMap.get(key);
         const prevQty = prev ? prev.sap_qty : null;
         if (prevQty !== sapQty) {
@@ -419,17 +416,41 @@
                 updated_at: new Date().toISOString()
             });
             dirtySapKeys.add(key);
+            inp.classList.add('border-warning', 'bg-warning', 'bg-opacity-10');
             updateSaveBtnState();
         }
-        return { ok: true, key, dayStr, invUpper, sapQty };
+
+        if (currentAmpReport) {
+            const row = currentAmpReport.rows.find(r => String(r.inv_code).toUpperCase() === invUpper);
+            const col = row?.dayCols.find(c => c.date === dayStr);
+            if (col) {
+                col.sapQty = sapQty;
+                col.diffQty = sapQty !== null ? (actualQty - sapQty) : null;
+            }
+        }
+
+        const diffCell = container?.querySelector(`.amp-diff-cell[data-key="${CSS.escape(key)}"]`);
+        if (diffCell) {
+            const diffInfo = formatDiffDisplay(actualQty, sapQty);
+            diffCell.className = `text-end font-monospace amp-diff-cell ${diffInfo.cls}`;
+            diffCell.textContent = diffInfo.text;
+        }
+
+        return { ok: true };
     }
 
-    async function persistDirtySapRecords(showToast = true) {
+    // 按下「💾 儲存 SAP」時，才將所有暫存的 SAP 變更批次寫入後端
+    async function persistDirtySapRecords() {
         if (isAmpSaving) return;
+
+        // 先把目前焦點所在欄位尚未觸發 input 的最新值也納入暫存
+        const container = document.getElementById('ctrlAmpPreSapContainer');
+        container?.querySelectorAll('.amp-sap-input').forEach(inp => {
+            stageSapDraftInMemory(inp);
+        });
+
         if (!dirtySapKeys.size || !currentAmpReport) {
-            if (showToast) {
-                await Swal.fire({ icon: 'info', title: '沒有待儲存的 SAP 變更', timer: 1000, showConfirmButton: false });
-            }
+            await Swal.fire({ icon: 'info', title: '沒有待儲存的 SAP 變更', timer: 1000, showConfirmButton: false });
             return;
         }
 
@@ -463,14 +484,8 @@
             }
 
             updateSaveBtnState();
-            const sVal = document.getElementById('ctrlAmpStartDate')?.value || getTaipeiDayBeforeYesterdayStr();
-            const eVal = document.getElementById('ctrlAmpEndDate')?.value || getTaipeiYesterdayStr();
-            currentAmpReport = await collectAmpReport(sVal, eVal, '住院藥局', false);
-            renderAmpTable();
-
-            if (showToast) {
-                await Swal.fire({ icon: 'success', title: '已儲存 SAP 數量', timer: 1100, showConfirmButton: false });
-            }
+            await runAmpQueryAndSettle(false);
+            await Swal.fire({ icon: 'success', title: '已批次儲存 SAP 數量', timer: 1100, showConfirmButton: false });
         } catch (err) {
             await Swal.fire('儲存失敗', err.message || '無法儲存 SAP 數量', 'error');
         } finally {
@@ -483,23 +498,15 @@
         if (!container) return;
 
         container.querySelectorAll('.amp-sap-input').forEach(inp => {
-            inp.addEventListener('change', async () => {
-                const res = applyDraftSapValue(inp);
-                if (!res.ok) {
-                    await Swal.fire('格式錯誤', res.message, 'warning');
-                    return;
-                }
-                const sVal = document.getElementById('ctrlAmpStartDate')?.value || getTaipeiDayBeforeYesterdayStr();
-                const eVal = document.getElementById('ctrlAmpEndDate')?.value || getTaipeiYesterdayStr();
-                currentAmpReport = await collectAmpReport(sVal, eVal, '住院藥局', true);
-                renderAmpTable();
+            inp.addEventListener('input', () => {
+                stageSapDraftInMemory(inp);
             });
 
             inp.addEventListener('keydown', async (e) => {
                 if (e.key !== 'Enter') return;
                 e.preventDefault();
 
-                const res = applyDraftSapValue(inp);
+                const res = stageSapDraftInMemory(inp);
                 if (!res.ok) {
                     await Swal.fire('格式錯誤', res.message, 'warning');
                     return;
@@ -510,18 +517,11 @@
                     container.querySelectorAll(`.amp-sap-input[data-date="${CSS.escape(dayStr)}"]`)
                 );
                 const curIdx = sameDayInputs.indexOf(inp);
-                const nextInp = curIdx >= 0 && curIdx + 1 < sameDayInputs.length
-                    ? sameDayInputs[curIdx + 1]
-                    : null;
-
-                const focusTarget = nextInp
-                    ? { date: nextInp.getAttribute('data-date'), inv: nextInp.getAttribute('data-inv') }
-                    : null;
-
-                const sVal = document.getElementById('ctrlAmpStartDate')?.value || getTaipeiDayBeforeYesterdayStr();
-                const eVal = document.getElementById('ctrlAmpEndDate')?.value || getTaipeiYesterdayStr();
-                currentAmpReport = await collectAmpReport(sVal, eVal, '住院藥局', true);
-                renderAmpTable(focusTarget);
+                if (curIdx >= 0 && curIdx + 1 < sameDayInputs.length) {
+                    const nextInp = sameDayInputs[curIdx + 1];
+                    nextInp.focus();
+                    nextInp.select?.();
+                }
             });
         });
 
@@ -606,13 +606,13 @@
                 operator_id: window.currentUser?.empId || '',
                 operator_name: window.currentUser?.name || ''
             });
-            await refreshAmpView(true);
+            await runAmpQueryAndSettle(false);
         } catch (err) {
             await Swal.fire('儲存失敗', err.message || '無法新增註記', 'error');
         }
     }
 
-    async function refreshAmpView(keepLocalDrafts = false) {
+    async function runAmpQueryAndSettle(resetDrafts = true) {
         if (isAmpLoading) return;
         const sEl = document.getElementById('ctrlAmpStartDate');
         const eEl = document.getElementById('ctrlAmpEndDate');
@@ -621,9 +621,13 @@
         const sVal = sEl?.value || defStart;
         const eVal = eEl?.value || defEnd;
 
+        if (resetDrafts) {
+            dirtySapKeys.clear();
+        }
+
         isAmpLoading = true;
         try {
-            currentAmpReport = await collectAmpReport(sVal, eVal, '住院藥局', keepLocalDrafts);
+            currentAmpReport = await collectAmpReport(sVal, eVal, '住院藥局');
             renderAmpTable();
         } finally {
             isAmpLoading = false;
@@ -638,30 +642,29 @@
         if (sEl && !sEl.value) sEl.value = defStart;
         if (eEl && !eEl.value) eEl.value = defEnd;
         dirtySapKeys.clear();
-        await refreshAmpView(false);
+        await runAmpQueryAndSettle(true);
     };
 
     document.addEventListener('DOMContentLoaded', () => {
-        document.getElementById('ctrlAmpSearchBtn')?.addEventListener('click', () => refreshAmpView(false));
-        document.getElementById('ctrlAmpSaveAllBtn')?.addEventListener('click', () => persistDirtySapRecords(true));
-        document.getElementById('ctrlAmpKeyword')?.addEventListener('input', () => renderAmpTable());
+        // 只有按「查詢／結算」或快捷按鈕才實際執行查詢與結算
+        document.getElementById('ctrlAmpSearchBtn')?.addEventListener('click', () => runAmpQueryAndSettle(true));
+        document.getElementById('ctrlAmpSaveAllBtn')?.addEventListener('click', persistDirtySapRecords);
+        document.getElementById('ctrlAmpKeyword')?.addEventListener('input', renderAmpTable);
 
         ['ctrlAmpStartDate', 'ctrlAmpEndDate'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', () => {
                 dirtySapKeys.clear();
-                refreshAmpView(false);
+                updateSaveBtnState();
+                syncDaysBadgeOnly();
             });
         });
 
         document.getElementById('ctrlAmpDefaultPrevTwoBtn')?.addEventListener('click', async () => {
-            const defStart = getTaipeiDayBeforeYesterdayStr();
-            const defEnd = getTaipeiYesterdayStr();
             const sEl = document.getElementById('ctrlAmpStartDate');
             const eEl = document.getElementById('ctrlAmpEndDate');
-            if (sEl) sEl.value = defStart;
-            if (eEl) eEl.value = defEnd;
-            dirtySapKeys.clear();
-            await refreshAmpView(false);
+            if (sEl) sEl.value = getTaipeiDayBeforeYesterdayStr();
+            if (eEl) eEl.value = getTaipeiYesterdayStr();
+            await runAmpQueryAndSettle(true);
         });
 
         document.getElementById('ctrlAmpWeekBtn')?.addEventListener('click', async () => {
@@ -672,8 +675,7 @@
             const eEl = document.getElementById('ctrlAmpEndDate');
             if (sEl) sEl.value = startStr;
             if (eEl) eEl.value = yesterday;
-            dirtySapKeys.clear();
-            await refreshAmpView(false);
+            await runAmpQueryAndSettle(true);
         });
     });
 })();
