@@ -1061,6 +1061,221 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
     renderHandoverInventoryTable(canEditLatest);
 }
 
+function normalizeCalendarDateStr(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const mDash = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (mDash) {
+        return `${mDash[1]}-${mDash[2].padStart(2, '0')}-${mDash[3].padStart(2, '0')}`;
+    }
+    const mCompact = s.match(/^(\d{4})(\d{2})(\d{2})/);
+    if (mCompact) {
+        return `${mCompact[1]}-${mCompact[2]}-${mCompact[3]}`;
+    }
+    return '';
+}
+
+function isValidCalendarYMD(yStr, mStr, dStr) {
+    const y = Number(yStr);
+    const m = Number(mStr);
+    const d = Number(dStr);
+    if (y < 1990 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === m && dt.getUTCDate() === d;
+}
+
+function extractHandoverPrescriptionDate(t) {
+    const direct = normalizeCalendarDateStr(t?.prescribe_date);
+    if (direct) return direct;
+
+    const rawBc = String(t?.raw_barcode || '').trim();
+    if (!rawBc) return '';
+    const segs = rawBc.split(';').map(x => x.trim());
+    for (const seg of segs.slice(1)) {
+        const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
+        if (mTs && isValidCalendarYMD(mTs[1], mTs[2], mTs[3])) {
+            return `${mTs[1]}-${mTs[2]}-${mTs[3]}`;
+        }
+    }
+    for (const seg of segs.slice(1)) {
+        const mDate = seg.match(/^S(\d{4})(\d{2})(\d{2})$/i);
+        if (mDate && isValidCalendarYMD(mDate[1], mDate[2], mDate[3])) {
+            return `${mDate[1]}-${mDate[2]}-${mDate[3]}`;
+        }
+    }
+    return '';
+}
+
+function isHandoverNonSameDayOpdReturn(t, station) {
+    if (station !== '門診藥局') return false;
+    const isReturn = String(t?.action_type || '').includes('退藥') || Number(t?.quantity) > 0;
+    if (!isReturn) return false;
+
+    const mode = String(t?.input_mode || '').trim();
+    if (mode === '手動') return false;
+    const isBarcode = mode === '條碼' || mode.includes('QR') || mode.includes('條碼') || Boolean(String(t?.raw_barcode || '').trim());
+    if (!isBarcode) return false;
+
+    const prescDate = extractHandoverPrescriptionDate(t);
+    if (!prescDate) return false;
+
+    const execDate = toTaipeiTimeStr(t?.taipeiTime || t?.created_at).substring(0, 10) || nowTaipeiStr().substring(0, 10);
+    return prescDate !== execDate;
+}
+
+function classifyHandoverItemModeSegment(t, station) {
+    if (isHandoverNonSameDayOpdReturn(t, station)) {
+        return '非當日退藥';
+    }
+    const act = String(t?.action_type || '').trim();
+    if (act) return act;
+    const cat = String(t?.record_category || '').trim();
+    if (cat === '調撥') return '一般調撥';
+    if (Number(t?.quantity) > 0) return '退藥';
+    return '調劑';
+}
+
+function getHandoverOrderNo(t) {
+    const isReturn = String(t?.action_type || '').includes('退藥') || Number(t?.quantity) > 0;
+    const val = isReturn
+        ? (t?.return_no || t?.prescribe_no || '')
+        : (t?.prescribe_no || t?.return_no || '');
+    return String(val || '').trim() || '-';
+}
+
+function compareHandoverOrderNoAsc(a, b) {
+    const noA = getHandoverOrderNo(a);
+    const noB = getHandoverOrderNo(b);
+    if (noA === '-' && noB === '-') return 0;
+    if (noA === '-') return 1;
+    if (noB === '-') return -1;
+    return noA.localeCompare(noB, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+window.openHandoverDrugDetailModal = async function(invCode) {
+    const targetInv = String(invCode || '').trim().toUpperCase();
+    const row = currentHandoverCalcRows.find(r => String(r.inv_code || '').trim().toUpperCase() === targetInv);
+    if (!row) return;
+
+    const station = getCurrentStationName();
+    const txList = Array.isArray(row.txList) ? row.txList : [];
+
+    if (!txList.length) {
+        await Swal.fire({
+            title: `${row.inv_code} - ${row.drug_name}`,
+            width: 780,
+            html: `
+                <div class="text-start small">
+                    <div class="text-muted mb-2">統計區間：${API.escapeHtml(currentPeriodStartStr)} ～ ${API.escapeHtml(currentLockedEndStr)}</div>
+                    <div class="text-center text-muted py-4 border rounded bg-light">此區間無異動紀錄或為已封存快照</div>
+                </div>
+            `,
+            confirmButtonText: '關閉'
+        });
+        return;
+    }
+
+    const groups = new Map();
+    txList.forEach(t => {
+        const segName = classifyHandoverItemModeSegment(t, station);
+        if (!groups.has(segName)) groups.set(segName, []);
+        groups.get(segName).push(t);
+    });
+
+    const orderedKeys = Array.from(groups.keys()).sort((a, b) => {
+        if (a === '非當日退藥' && b !== '非當日退藥') return -1;
+        if (b === '非當日退藥' && a !== '非當日退藥') return 1;
+        return a.localeCompare(b, 'zh-Hant');
+    });
+
+    const segmentsHtml = orderedKeys.map(segName => {
+        const segItems = [...(groups.get(segName) || [])].sort((a, b) => {
+            const ordCmp = compareHandoverOrderNoAsc(a, b);
+            if (ordCmp !== 0) return ordCmp;
+            return String(a.taipeiTime || '').localeCompare(String(b.taipeiTime || ''));
+        });
+
+        const segQtySum = segItems.reduce((sum, item) => sum + Number(item.delta ?? item.quantity ?? 0), 0);
+        const segSumSign = segQtySum > 0 ? `+${segQtySum}` : `${segQtySum}`;
+        const hdrCls = segName === '非當日退藥' ? 'bg-info bg-opacity-25 text-dark' : 'bg-danger bg-opacity-10';
+
+        const rowsHtml = segItems.map(t => {
+            const deltaVal = Number(t.delta ?? t.quantity ?? 0);
+            const dSign = deltaVal > 0 ? `+${deltaVal}` : `${deltaVal}`;
+            const dCls = deltaVal < 0 ? 'text-danger fw-bold' : (deltaVal > 0 ? 'text-success fw-bold' : 'text-muted');
+            const prescDate = extractHandoverPrescriptionDate(t);
+            const execDate = toTaipeiTimeStr(t.taipeiTime || t.created_at).substring(0, 10);
+            const prescDisplay = (prescDate && prescDate !== execDate)
+                ? `<span class="badge bg-info text-dark">${API.escapeHtml(prescDate)}</span>`
+                : '-';
+            const balDisplay = (t.balance_after !== null && t.balance_after !== undefined && t.balance_after !== '')
+                ? String(t.balance_after)
+                : '-';
+
+            return `
+                <tr>
+                    <td class="font-monospace small">${API.escapeHtml(t.taipeiTime || toTaipeiTimeStr(t.created_at))}</td>
+                    <td class="small">${API.escapeHtml(t.action_type || t.directionLabel || t.record_category || '-')}</td>
+                    <td class="font-monospace small">${prescDisplay}</td>
+                    <td class="font-monospace small fw-bold">${API.escapeHtml(getHandoverOrderNo(t))}</td>
+                    <td class="font-monospace small">${API.escapeHtml(String(t.patient_no || '').trim() || '-')}</td>
+                    <td class="${dCls} font-monospace">${API.escapeHtml(dSign)}</td>
+                    <td class="fw-bold text-primary font-monospace">${API.escapeHtml(balDisplay)}</td>
+                    <td class="small">${API.escapeHtml(t.operator_name || '-')}</td>
+                    <td class="text-start small">${API.escapeHtml(t.remark || '-')}</td>
+                </tr>
+            `;
+        }).join('');
+
+        return `
+            <div class="card mb-3 border-danger">
+                <div class="card-header ${hdrCls} d-flex flex-wrap justify-content-between align-items-center py-2 px-3 gap-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <strong class="text-danger">${API.escapeHtml(segName)}</strong>
+                        <span class="small fw-bold">共 ${segItems.length} 筆</span>
+                        <span class="badge bg-warning text-dark">${API.escapeHtml(row.inv_code)} 數量總和：${API.escapeHtml(segSumSign)}</span>
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered table-hover text-center align-middle mb-0 bg-white">
+                        <thead class="table-light">
+                            <tr>
+                                <th>時間（台灣）</th>
+                                <th>工作項目</th>
+                                <th>處方日期</th>
+                                <th>領藥號/退藥號</th>
+                                <th>病歷號</th>
+                                <th>異動量</th>
+                                <th>結存量</th>
+                                <th>藥師</th>
+                                <th>備註</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    await Swal.fire({
+        title: `📋 ${API.escapeHtml(row.inv_code)} - ${API.escapeHtml(row.drug_name)}`,
+        width: 980,
+        html: `
+            <div class="text-start">
+                <div class="small text-muted mb-2">
+                    統計區間（台灣時間）：<span class="font-monospace">${API.escapeHtml(currentPeriodStartStr)} ～ ${API.escapeHtml(currentLockedEndStr)}</span>
+                    ｜項目模式（依領藥號由小到大）
+                </div>
+                <div style="max-height: 62vh; overflow-y: auto; padding-right: 2px;">
+                    ${segmentsHtml}
+                </div>
+            </div>
+        `,
+        confirmButtonText: '關閉'
+    });
+};
+
 function renderHandoverInventoryTable(editable = true) {
     const tbody = document.getElementById('handoverInventoryBody');
     if (!tbody) return;
@@ -1070,8 +1285,7 @@ function renderHandoverInventoryTable(editable = true) {
         return;
     }
 
-    tbody.innerHTML = currentHandoverCalcRows.map((row, idx) => {
-        const detailId = `hoDetailRow_${idx}`;
+    tbody.innerHTML = currentHandoverCalcRows.map((row) => {
         const invUpper = String(row.inv_code || '').toUpperCase();
         const diffId = `hoDiffBadge_${invUpper}`;
         const theo = Number(row.current_balance ?? 0);
@@ -1087,22 +1301,6 @@ function renderHandoverInventoryTable(editable = true) {
 
         const diffText = hasDiff ? `差 ${diff > 0 ? '+' + diff : diff}` : '';
         const diffBadgeHtml = `<div id="${API.escapeHtml(diffId)}" class="mt-1 ${hasDiff ? '' : 'hidden'}"><span class="badge bg-warning text-dark">${API.escapeHtml(diffText)}</span></div>`;
-
-        const detailRowsHtml = row.txList.length
-            ? row.txList.map(t => {
-                const dSign = t.delta > 0 ? `+${t.delta}` : `${t.delta}`;
-                const dCls = t.delta < 0 ? 'text-danger fw-bold' : (t.delta > 0 ? 'text-success fw-bold' : 'text-muted');
-                return `
-                    <tr>
-                        <td class="font-monospace">${API.escapeHtml(t.taipeiTime)}</td>
-                        <td><span class="badge ${t.record_category === '調撥' ? 'bg-info text-dark' : 'bg-danger'}">${API.escapeHtml(t.directionLabel)}</span></td>
-                        <td class="${dCls}">${dSign}</td>
-                        <td>${API.escapeHtml(t.operator_name || '-')}</td>
-                        <td class="text-start">${API.escapeHtml(t.patient_no || t.remark || '-')}</td>
-                    </tr>
-                `;
-            }).join('')
-            : '<tr><td colspan="5" class="text-muted py-2">無異動紀錄或已封存快照</td></tr>';
 
         return `
             <tr id="hoMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : ''}">
@@ -1121,37 +1319,14 @@ function renderHandoverInventoryTable(editable = true) {
                     ${diffBadgeHtml}
                 </td>
                 <td>
-                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="toggleHandoverDetail('${escapeJsSingleQuote(detailId)}')">
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="openHandoverDrugDetailModal('${escapeJsSingleQuote(row.inv_code)}')">
                         明細 (${row.txList.length})
                     </button>
-                </td>
-            </tr>
-            <tr id="${API.escapeHtml(detailId)}" class="hidden bg-light">
-                <td colspan="7" class="p-2">
-                    <div class="text-start small fw-bold text-secondary mb-1">
-                        🕒 區間明細（${API.escapeHtml(currentPeriodStartStr)} ～ ${API.escapeHtml(currentLockedEndStr)}）
-                    </div>
-                    <table class="table table-sm table-bordered mb-0 bg-white">
-                        <thead class="table-secondary">
-                            <tr>
-                                <th>時間(台灣)</th>
-                                <th>類別 / 流向</th>
-                                <th>異動量</th>
-                                <th>操作人員</th>
-                                <th>病歷／備註</th>
-                            </tr>
-                        </thead>
-                        <tbody>${detailRowsHtml}</tbody>
-                    </table>
                 </td>
             </tr>
         `;
     }).join('');
 }
-
-window.toggleHandoverDetail = function(detailId) {
-    document.getElementById(detailId)?.classList.toggle('hidden');
-};
 
 window.onActualHandoverQtyChange = function(invCode, val) {
     const key = (invCode || '').toUpperCase();
@@ -1942,7 +2117,6 @@ function resolveDefaultOperatorsForShift(shiftType) {
     const loginEmpId = String(window.currentUser?.empId || '').trim();
     const loginName = String(window.currentUser?.name || '').trim();
 
-    // 只有「開門班」預設帶入前一次有效的關門班人員；其餘（交接班、關門班）皆預設為目前登入藥師
     let handoverOp = { empId: loginEmpId, name: loginName };
 
     if (normalizedShift === '開門班') {
