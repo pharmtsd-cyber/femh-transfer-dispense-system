@@ -27,3 +27,26 @@ body.mode-public .academic-header { background-color: #fd7e14 !important; }
 @media (max-width: 767.98px) {
     .academic-sidebar { width: 100% !important; height: auto !important; border-right: none !important; border-bottom: 1px solid #dee2e6; }
 }
+/* 1. 系統選單縮窄 */
+#sidebarMenu:not(.sidebar-collapsed) {
+    width: 190px !important;
+    min-width: 190px !important;
+    max-width: 190px !important;
+}
+
+/* 2. 三個作業分頁：壓縮左半表單、放大右邊清單 */
+@media (min-width: 768px) {
+    #content-transfer > .col-md-5,
+    #content-ctrl-drug > .col-md-5,
+    #content-ctrl-return > .col-md-5 {
+        flex: 0 0 38% !important;
+        width: 38% !important;
+    }
+
+    #content-transfer > .col-md-7,
+    #content-ctrl-drug > .col-md-7,
+    #content-ctrl-return > .col-md-7 {
+        flex: 0 0 62% !important;
+        width: 62% !important;
+    }
+}
