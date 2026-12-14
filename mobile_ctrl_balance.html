@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>管制藥即時結存查詢（手機版）</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <style>
+    body {
+      background-color: #f8f9fa;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      padding-bottom: 28px;
+    }
+    .top-header {
+      background: linear-gradient(135deg, #8b1e1e, #b91c1c);
+      color: #fff;
+      padding: 14px 16px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+    }
+    .station-pills {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    @media (min-width: 576px) {
+      .station-pills {
+        grid-template-columns: repeat(4, 1fr);
+      }
+    }
+    .station-btn {
+      font-weight: 700;
+      padding: 10px 8px;
+      border-radius: 10px;
+      border: 1.5px solid #dc3545;
+      background: #fff;
+      color: #b91c1c;
+      transition: all 0.15s ease;
+    }
+    .station-btn.active {
+      background: #b91c1c;
+      color: #fff;
+      box-shadow: 0 2px 6px rgba(185, 28, 28, 0.3);
+    }
+    .drug-card {
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    }
+    .bal-num {
+      font-size: 1.45rem;
+      font-weight: 800;
+      line-height: 1.1;
+    }
+  </style>
+</head>
+<body>
+  <div class="top-header">
+    <div class="d-flex justify-content-between align-items-center">
+      <div>
+        <div class="fw-bold fs-6">📊 管制藥即時結存查詢</div>
+        <div class="small opacity-90" id="updatedTimeText">載入中...</div>
+      </div>
+      <button type="button" class="btn btn-light btn-sm fw-bold" id="refreshBtn">🔄 重整</button>
+    </div>
+  </div>
+
+  <div class="container-fluid px-3 pt-3" style="max-width: 820px;">
+    <div class="station-pills mb-3" id="stationTabs">
+      <button type="button" class="station-btn active" data-station="門診藥局">門診藥局</button>
+      <button type="button" class="station-btn" data-station="住院藥局">住院藥局</button>
+      <button type="button" class="station-btn" data-station="急診藥局">急診藥局</button>
+      <button type="button" class="station-btn" data-station="調配藥局">調配藥局</button>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-3">
+      <div class="card-body p-2">
+        <input
+          type="search"
+          id="keywordInput"
+          class="form-control"
+          placeholder="搜尋藥品代碼、批價代碼或藥名..."
+          autocomplete="off"
+        />
+      </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center small text-muted mb-2 px-1">
+      <span>目前單位：<strong class="text-dark" id="currentStationLabel">門診藥局</strong></span>
+      <span id="summaryCountText">共 0 項</span>
+    </div>
+
+    <div id="balanceListContainer">
+      <div class="text-center text-muted py-5">正在讀取管制藥結存資料...</div>
+    </div>
+  </div>
+
+  <script>
+    // 請確認此處為您的 Cloudflare Worker 網址
+    const WORKER_API_URL = 'https://femh-transfer-dispense-api.femhpwise.com';
+    const STATIONS = ['門診藥局', '住院藥局', '急診藥局', '調配藥局'];
+
+    let currentStation = '門診藥局';
+    let drugMasterList = [];
+    let txRowsCache = [];
+    let isLoading = false;
+
+    function escapeHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function nowTaipeiStr() {
+      return new Date(Date.now() + 8 * 3600 * 1000)
+        .toISOString()
+        .replace('T', ' ')
+        .substring(0, 19);
+    }
+
+    function getTaipeiTodayStr() {
+      return nowTaipeiStr().substring(0, 10);
+    }
+
+    function toTaipeiTimeStr(raw) {
+      if (!raw) return '';
+      const s = String(raw).trim();
+      if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+        const d = new Date(s);
+        if (!isNaN(d.getTime())) {
+          return new Date(d.getTime() + 8 * 3600 * 1000)
+            .toISOString()
+            .replace('T', ' ')
+            .substring(0, 19);
+        }
+      }
+      return s.replace('T', ' ').substring(0, 19);
+    }
+
+    async function apiGet(action, params = {}) {
+      const qs = new URLSearchParams({ action, ...params });
+      const res = await fetch(`${WORKER_API_URL}?${qs.toString()}`);
+      const data = await res.json();
+      if (!res.ok || data?.error) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function calcTxDeltaForStation(tx, station) {
+      const cat = String(tx?.record_category || '').trim();
+      const rawQty = Number(tx?.quantity || 0);
+      const absQty = Math.abs(rawQty);
+
+      if (cat === '調撥') {
+        const outDept = String(tx?.out_dept || '').trim();
+        const inDept = String(tx?.in_dept || '').trim();
+        if (inDept === station && outDept !== station) return absQty;
+        if (outDept === station && inDept !== station) return -absQty;
+        return 0;
+      }
+      if (cat === '調劑') {
+        return String(tx?.station || '').trim() === station ? rawQty : 0;
+      }
+      return 0;
+    }
+
+    function computeStationBalances(station, drugs, txRows) {
+      const todayPrefix = getTaipeiTodayStr();
+      const balMap = new Map();
+      const todayNetMap = new Map();
+
+      const validTx = (Array.isArray(txRows) ? txRows : [])
+        .filter((r) => r && r.record_status !== '已作廢')
+        .sort((a, b) => toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at)));
+
+      validTx.forEach((tx) => {
+        const inv = String(tx.inv_code || '').trim().toUpperCase();
+        if (!inv) return;
+        const delta = calcTxDeltaForStation(tx, station);
+        if (delta === 0) return;
+
+        balMap.set(inv, (balMap.get(inv) || 0) + delta);
+        if (toTaipeiTimeStr(tx.created_at).startsWith(todayPrefix)) {
+          todayNetMap.set(inv, (todayNetMap.get(inv) || 0) + delta);
+        }
+      });
+
+      return drugs.map((d) => {
+        const inv = String(d.inv_code || '').trim();
+        const invUpper = inv.toUpperCase();
+        return {
+          inv_code: inv,
+          price_code: String(d.price_code || '').trim(),
+          drug_name: String(d.drug_name || '').trim(),
+          balance: balMap.get(invUpper) || 0,
+          todayNet: todayNetMap.get(invUpper) || 0
+        };
+      });
+    }
+
+    function renderBalanceCards() {
+      const container = document.getElementById('balanceListContainer');
+      const countEl = document.getElementById('summaryCountText');
+      const kw = String(document.getElementById('keywordInput')?.value || '').trim().toUpperCase();
+
+      const allItems = computeStationBalances(currentStation, drugMasterList, txRowsCache);
+      const filtered = allItems.filter((item) => {
+        if (!kw) return true;
+        return (
+          item.inv_code.toUpperCase().includes(kw) ||
+          item.price_code.toUpperCase().includes(kw) ||
+          item.drug_name.toUpperCase().includes(kw)
+        );
+      });
+
+      if (countEl) countEl.textContent = `顯示 ${filtered.length} / ${allItems.length} 項`;
+
+      if (!filtered.length) {
+        container.innerHTML = '<div class="text-center text-muted py-4 bg-white rounded border">查無符合的管制藥品項</div>';
+        return;
+      }
+
+      container.innerHTML = filtered.map((item) => {
+        const balCls = item.balance < 0 ? 'text-danger' : (item.balance > 0 ? 'text-primary' : 'text-secondary');
+        const netText = item.todayNet > 0 ? `+${item.todayNet}` : `${item.todayNet}`;
+        const netCls = item.todayNet < 0 ? 'text-danger' : (item.todayNet > 0 ? 'text-success' : 'text-muted');
+
+        return `
+          <div class="drug-card">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <div>
+                <div class="fw-bold text-dark">${escapeHtml(item.drug_name)}</div>
+                <div class="small text-muted mt-1">
+                  代碼：<strong class="font-monospace text-dark">${escapeHtml(item.inv_code)}</strong>
+                  ${item.price_code ? `｜批價：<span class="font-monospace">${escapeHtml(item.price_code)}</span>` : ''}
+                </div>
+              </div>
+              <div class="text-end" style="min-width: 82px;">
+                <div class="small text-muted">即時結存</div>
+                <div class="bal-num ${balCls}">${escapeHtml(String(item.balance))}</div>
+                <div class="small fw-bold ${netCls}">今日 ${escapeHtml(netText)}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function loadData(forceMaster = false) {
+      if (isLoading) return;
+      isLoading = true;
+      const btn = document.getElementById('refreshBtn');
+      if (btn) btn.disabled = true;
+
+      try {
+        if (forceMaster || !drugMasterList.length) {
+          const ctrlRes = await apiGet('getCtrlDrugs');
+          const drugs = Array.isArray(ctrlRes?.drugs) ? ctrlRes.drugs : (Array.isArray(ctrlRes) ? ctrlRes : []);
+          drugMasterList = drugs.filter((d) => d && (d.status === '可用' || d.status === '啟用'));
+        }
+
+        const txRes = await apiGet('getTransactions', {
+          category: '全部',
+          isCtrl: '1'
+        });
+        txRowsCache = Array.isArray(txRes) ? txRes : [];
+
+        document.getElementById('updatedTimeText').textContent = `最後更新：${nowTaipeiStr()}`;
+        renderBalanceCards();
+      } catch (err) {
+        document.getElementById('balanceListContainer').innerHTML =
+          `<div class="alert alert-danger small">讀取失敗：${escapeHtml(err.message || '網路異常')}</div>`;
+      } finally {
+        isLoading = false;
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function selectStation(station) {
+      if (!STATIONS.includes(station)) return;
+      currentStation = station;
+      document.getElementById('currentStationLabel').textContent = station;
+      document.querySelectorAll('#stationTabs .station-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.station === station);
+      });
+      renderBalanceCards();
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const params = new URLSearchParams(window.location.search);
+      const paramStation = (params.get('station') || '').trim();
+      if (STATIONS.includes(paramStation)) {
+        selectStation(paramStation);
+      }
+
+      document.querySelectorAll('#stationTabs .station-btn').forEach((btn) => {
+        btn.addEventListener('click', () => selectStation(btn.dataset.station));
+      });
+
+      document.getElementById('refreshBtn')?.addEventListener('click', () => loadData(true));
+      document.getElementById('keywordInput')?.addEventListener('input', renderBalanceCards);
+
+      loadData(true);
+    });
+  </script>
+</body>
+</html>
