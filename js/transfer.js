@@ -341,7 +341,7 @@
         const barInp = document.getElementById('barcodeInput');
         isTransferSubmitting = true;
         if (qtyInp) qtyInp.disabled = true;
-        if (barInp) barInp.disabled = true;
+
         try {
             const isCtrl = isCtrlDrugItem(drug.inv_code, drug.price_code) ? 1 : 0;
 
@@ -761,7 +761,9 @@
                     prescribeNo: parsed.orderNo
                 });
                 e.target.value = '';
+                setTimeout(() => { e.target.focus(); }, 0);
             } catch (err) {
+                setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 await Swal.fire('調撥失敗', err.message || '寫入失敗', 'error');
             }
         });
