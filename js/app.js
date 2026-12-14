@@ -67,6 +67,9 @@ function bindBaseUIEvents() {
             window.applyTransWorkModeChange?.();
             window.applyCtrlWorkModeChange?.();
             window.applyCtrlRetWorkModeChange?.();
+            if (!document.getElementById('content-transfer')?.classList.contains('hidden')) {
+                window.focusTransferInitialInput?.();
+            }
         });
     }
 
@@ -438,6 +441,10 @@ window.switchTab = async function(tabName) {
 
     if (targetTab !== 'transfer') {
         window.resetTransferCtrlBarcodeLock?.();
+    }
+
+    if (targetTab === 'transfer') {
+        window.focusTransferInitialInput?.();
     }
 
     if (targetTab === 'ctrl-drug' || targetTab === 'ctrl-return') {
