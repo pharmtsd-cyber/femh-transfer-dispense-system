@@ -7,8 +7,17 @@
     let isAmpSaving = false;
     const dirtySapKeys = new Set();
 
-    function getTaipeiTodayStr() {
-        return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
+    function getTaipeiDateStrByOffset(offsetDays = 0) {
+        const ms = Date.now() + 8 * 3600 * 1000 - offsetDays * 86400 * 1000;
+        return new Date(ms).toISOString().split('T')[0];
+    }
+
+    function getTaipeiYesterdayStr() {
+        return getTaipeiDateStrByOffset(1);
+    }
+
+    function getTaipeiDayBeforeYesterdayStr() {
+        return getTaipeiDateStrByOffset(2);
     }
 
     function toTaipeiTimeStr(raw) {
@@ -169,8 +178,8 @@
             await Swal.fire('日期區間錯誤', '結束日期不可早於開始日期', 'warning');
             return null;
         }
-        if (dates.length > 7) {
-            await Swal.fire('超過 7 天上限', '一次最多查詢 7 天，請縮短日期區間。', 'warning');
+        if (dates.length > 31) {
+            await Swal.fire('日期區間過長', '單次最多拼接 31 天，請縮短日期區間。', 'warning');
             return null;
         }
 
@@ -436,8 +445,8 @@
             }
 
             updateSaveBtnState();
-            const sVal = document.getElementById('ctrlAmpStartDate')?.value || getTaipeiTodayStr();
-            const eVal = document.getElementById('ctrlAmpEndDate')?.value || sVal;
+            const sVal = document.getElementById('ctrlAmpStartDate')?.value || getTaipeiDayBeforeYesterdayStr();
+            const eVal = document.getElementById('ctrlAmpEndDate')?.value || getTaipeiYesterdayStr();
             currentAmpReport = await collectAmpReport(sVal, eVal, '住院藥局', false);
             renderAmpTable();
 
@@ -462,8 +471,8 @@
                     await Swal.fire('格式錯誤', res.message, 'warning');
                     return;
                 }
-                const sVal = document.getElementById('ctrlAmpStartDate')?.value || getTaipeiTodayStr();
-                const eVal = document.getElementById('ctrlAmpEndDate')?.value || sVal;
+                const sVal = document.getElementById('ctrlAmpStartDate')?.value || getTaipeiDayBeforeYesterdayStr();
+                const eVal = document.getElementById('ctrlAmpEndDate')?.value || getTaipeiYesterdayStr();
                 currentAmpReport = await collectAmpReport(sVal, eVal, '住院藥局', true);
                 renderAmpTable();
             });
@@ -491,8 +500,8 @@
                     ? { date: nextInp.getAttribute('data-date'), inv: nextInp.getAttribute('data-inv') }
                     : null;
 
-                const sVal = document.getElementById('ctrlAmpStartDate')?.value || getTaipeiTodayStr();
-                const eVal = document.getElementById('ctrlAmpEndDate')?.value || sVal;
+                const sVal = document.getElementById('ctrlAmpStartDate')?.value || getTaipeiDayBeforeYesterdayStr();
+                const eVal = document.getElementById('ctrlAmpEndDate')?.value || getTaipeiYesterdayStr();
                 currentAmpReport = await collectAmpReport(sVal, eVal, '住院藥局', true);
                 renderAmpTable(focusTarget);
             });
@@ -500,7 +509,7 @@
 
         container.querySelectorAll('.amp-note-btn').forEach(btn => {
             btn.addEventListener('click', async () => {
-                const dayStr = btn.getAttribute('data-date') || getTaipeiTodayStr();
+                const dayStr = btn.getAttribute('data-date') || getTaipeiYesterdayStr();
                 const invCode = (btn.getAttribute('data-inv') || '').toUpperCase();
                 const drugName = btn.getAttribute('data-name') || '';
                 await openAmpNoteDiaryModal(invCode, drugName, dayStr);
@@ -576,9 +585,10 @@
         if (isAmpLoading) return;
         const sEl = document.getElementById('ctrlAmpStartDate');
         const eEl = document.getElementById('ctrlAmpEndDate');
-        const today = getTaipeiTodayStr();
-        const sVal = sEl?.value || today;
-        const eVal = eEl?.value || sVal;
+        const defStart = getTaipeiDayBeforeYesterdayStr();
+        const defEnd = getTaipeiYesterdayStr();
+        const sVal = sEl?.value || defStart;
+        const eVal = eEl?.value || defEnd;
 
         isAmpLoading = true;
         try {
@@ -590,11 +600,12 @@
     }
 
     window.initCtrlAmpPreSapView = async function () {
-        const today = getTaipeiTodayStr();
+        const defStart = getTaipeiDayBeforeYesterdayStr();
+        const defEnd = getTaipeiYesterdayStr();
         const sEl = document.getElementById('ctrlAmpStartDate');
         const eEl = document.getElementById('ctrlAmpEndDate');
-        if (sEl && !sEl.value) sEl.value = today;
-        if (eEl && !eEl.value) eEl.value = today;
+        if (sEl && !sEl.value) sEl.value = defStart;
+        if (eEl && !eEl.value) eEl.value = defEnd;
         dirtySapKeys.clear();
         await refreshAmpView(false);
     };
@@ -611,24 +622,25 @@
             });
         });
 
-        document.getElementById('ctrlAmpTodayBtn')?.addEventListener('click', async () => {
-            const today = getTaipeiTodayStr();
+        document.getElementById('ctrlAmpDefaultPrevTwoBtn')?.addEventListener('click', async () => {
+            const defStart = getTaipeiDayBeforeYesterdayStr();
+            const defEnd = getTaipeiYesterdayStr();
             const sEl = document.getElementById('ctrlAmpStartDate');
             const eEl = document.getElementById('ctrlAmpEndDate');
-            if (sEl) sEl.value = today;
-            if (eEl) eEl.value = today;
+            if (sEl) sEl.value = defStart;
+            if (eEl) eEl.value = defEnd;
             dirtySapKeys.clear();
             await refreshAmpView(false);
         });
 
         document.getElementById('ctrlAmpWeekBtn')?.addEventListener('click', async () => {
-            const today = getTaipeiTodayStr();
-            const todayMs = parseDateToUtcMs(today);
-            const startStr = formatUtcMsToDateStr(todayMs - 6 * 86400 * 1000);
+            const yesterday = getTaipeiYesterdayStr();
+            const yMs = parseDateToUtcMs(yesterday);
+            const startStr = formatUtcMsToDateStr(yMs - 6 * 86400 * 1000);
             const sEl = document.getElementById('ctrlAmpStartDate');
             const eEl = document.getElementById('ctrlAmpEndDate');
             if (sEl) sEl.value = startStr;
-            if (eEl) eEl.value = today;
+            if (eEl) eEl.value = yesterday;
             dirtySapKeys.clear();
             await refreshAmpView(false);
         });
