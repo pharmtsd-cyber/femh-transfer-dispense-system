@@ -3,6 +3,7 @@
     let ctrlQueryRowsCache = [];
     let stationHandoversCache = [];
     let isQueryLoading = false;
+    let hasInitializedQueryStation = false;
 
     function escapeJsSingleQuote(val) {
         return String(val ?? '')
@@ -91,6 +92,33 @@
         if (String(r.void_reason || '').trim() !== '' || String(r.void_name || '').trim() !== '') return true;
         if (String(r.sap_updated_at || '').trim() !== '' && String(r.sap_reason || '').trim() !== '') return true;
         return false;
+    }
+
+    function applyDefaultCtrlQueryStation(force = false) {
+        const sel = document.getElementById('ctrlQueryStationFilter');
+        if (!sel) return;
+        if (!force && hasInitializedQueryStation) return;
+
+        const loginStation = String(
+            window.currentUser?.station || document.getElementById('stationSelect')?.value || ''
+        ).trim();
+
+        if (!loginStation) {
+            sel.value = '全部';
+            hasInitializedQueryStation = true;
+            return;
+        }
+
+        const exists = Array.from(sel.options).some(opt => opt.value === loginStation);
+        if (!exists) {
+            const opt = document.createElement('option');
+            opt.value = loginStation;
+            opt.textContent = loginStation;
+            sel.appendChild(opt);
+        }
+
+        sel.value = loginStation;
+        hasInitializedQueryStation = true;
     }
 
     window.openCtrlQueryDetailModal = async function (txId) {
@@ -326,6 +354,8 @@
 
     window.fetchCtrlQueryOnlyFromDB = async function () {
         if (isQueryLoading) return;
+        applyDefaultCtrlQueryStation(false);
+
         const today = getTaipeiTodayStr();
         const sEl = document.getElementById('ctrlQueryStartDate');
         const eEl = document.getElementById('ctrlQueryEndDate');
@@ -366,6 +396,7 @@
     };
 
     window.initCtrlQueryOnlySection = async function () {
+        applyDefaultCtrlQueryStation(true);
         const today = getTaipeiTodayStr();
         const sEl = document.getElementById('ctrlQueryStartDate');
         const eEl = document.getElementById('ctrlQueryEndDate');
@@ -413,6 +444,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+        applyDefaultCtrlQueryStation(false);
         document.getElementById('ctrlQuerySearchBtn')?.addEventListener('click', window.fetchCtrlQueryOnlyFromDB);
         document.getElementById('ctrlQueryDownloadCsvBtn')?.addEventListener('click', downloadQueryCsv);
         document.getElementById('ctrlQueryKeyword')?.addEventListener('input', renderQueryView);
