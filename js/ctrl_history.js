@@ -67,21 +67,38 @@
         return '';
     }
 
+    function isValidCalendarDate(yStr, mStr, dStr) {
+        const y = Number(yStr);
+        const m = Number(mStr);
+        const d = Number(dStr);
+        if (y < 1990 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === m && dt.getUTCDate() === d;
+    }
+
     function extractPrescriptionDateFromRow(r) {
         const direct = normalizeDateStr(r?.prescribe_date);
         if (direct) return direct;
 
         const rawBc = String(r?.raw_barcode || '').trim();
         if (!rawBc) return '';
+
         const segs = rawBc.split(';').map(x => x.trim());
-        for (const seg of segs) {
-            const m = seg.match(/^S(\d{8})\d*/i);
-            if (m) {
-                return normalizeDateStr(m[1]);
+        // 跳過第 0 段（病歷號），從第 1 段起找 S + 8位日期（優先匹配 SYYYYMMDDHHmmss...，其次 SYYYYMMDD）
+        const candidates = segs.slice(1);
+        for (const seg of candidates) {
+            const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
+            if (mTs && isValidCalendarDate(mTs[1], mTs[2], mTs[3])) {
+                return `${mTs[1]}-${mTs[2]}-${mTs[3]}`;
             }
         }
-        const anyS = rawBc.match(/\bS(\d{8})\d*/i);
-        return anyS ? normalizeDateStr(anyS[1]) : '';
+        for (const seg of candidates) {
+            const mDate = seg.match(/^S(\d{4})(\d{2})(\d{2})$/i);
+            if (mDate && isValidCalendarDate(mDate[1], mDate[2], mDate[3])) {
+                return `${mDate[1]}-${mDate[2]}-${mDate[3]}`;
+            }
+        }
+        return '';
     }
 
     function isBarcodeReturnRow(r) {
