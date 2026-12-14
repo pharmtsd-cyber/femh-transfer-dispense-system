@@ -322,19 +322,33 @@
             return;
         }
 
-        const isStoreToUnitTransfer = outDept === '藥品管理組' && inDept !== '藥品管理組';
-        if (!isStoreToUnitTransfer && typeof window.validateTransferWithStorage === 'function') {
-            const allowed = await window.validateTransferWithStorage({
-                out_dept: outDept,
-                in_dept: inDept,
-                inv_code: drug.inv_code,
-                price_code: drug.price_code || '',
-                drug_name: drug.drug_name || '',
-                action_type: '一般調撥',
-                quantity: numQty,
-                input_mode: inputMode
-            });
-            if (!allowed) return;
+        const isCtrl = isCtrlDrugItem(drug.inv_code, drug.price_code) ? 1 : 0;
+
+        if (isCtrl === 1) {
+            let availableBalance = null;
+            try {
+                const balRes = await API.get('getCtrlRealtimeBalances', { station: outDept });
+                const balMap = balRes?.balances || {};
+                const invKey = String(drug.inv_code || '').trim().toUpperCase();
+                if (Object.prototype.hasOwnProperty.call(balMap, invKey)) {
+                    availableBalance = Number(balMap[invKey] ?? 0);
+                } else {
+                    const matchedKey = Object.keys(balMap).find(k => k.toUpperCase() === invKey);
+                    availableBalance = matchedKey ? Number(balMap[matchedKey] ?? 0) : 0;
+                }
+            } catch (err) {
+                await Swal.fire('查詢結存失敗', err.message || `無法取得「${outDept}」的管制藥即時結存量`, 'error');
+                return;
+            }
+
+            if (numQty > availableBalance) {
+                await Swal.fire(
+                    '超過庫別即時結存量',
+                    `「${outDept}」的 ${drug.inv_code}（${drug.drug_name || ''}）目前即時結存為 ${availableBalance}，本次調撥數量 ${numQty} 已超過可用結存。`,
+                    'warning'
+                );
+                return;
+            }
         }
 
         const qtyInp = document.getElementById('manualQtyInput');
@@ -343,8 +357,6 @@
         if (qtyInp) qtyInp.disabled = true;
 
         try {
-            const isCtrl = isCtrlDrugItem(drug.inv_code, drug.price_code) ? 1 : 0;
-
             await API.post('createTransaction', {
                 record_category: '調撥',
                 station: station || outDept,
