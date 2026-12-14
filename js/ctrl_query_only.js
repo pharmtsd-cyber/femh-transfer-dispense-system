@@ -4,6 +4,7 @@
     let stationHandoversCache = [];
     let isQueryLoading = false;
     let hasInitializedQueryStation = false;
+    let userChangedStation = false;
 
     function escapeJsSingleQuote(val) {
         return String(val ?? '')
@@ -97,7 +98,7 @@
     function applyDefaultCtrlQueryStation(force = false) {
         const sel = document.getElementById('ctrlQueryStationFilter');
         if (!sel) return;
-        if (!force && hasInitializedQueryStation) return;
+        if (!force && userChangedStation) return;
 
         const loginStation = String(
             window.currentUser?.station || document.getElementById('stationSelect')?.value || ''
@@ -105,7 +106,6 @@
 
         if (!loginStation) {
             sel.value = '全部';
-            hasInitializedQueryStation = true;
             return;
         }
 
@@ -118,7 +118,6 @@
         }
 
         sel.value = loginStation;
-        hasInitializedQueryStation = true;
     }
 
     window.openCtrlQueryDetailModal = async function (txId) {
@@ -448,7 +447,13 @@
         document.getElementById('ctrlQuerySearchBtn')?.addEventListener('click', window.fetchCtrlQueryOnlyFromDB);
         document.getElementById('ctrlQueryDownloadCsvBtn')?.addEventListener('click', downloadQueryCsv);
         document.getElementById('ctrlQueryKeyword')?.addEventListener('input', renderQueryView);
-        ['ctrlQueryStationFilter', 'ctrlQueryTypeFilter', 'ctrlQueryReviewStatus'].forEach(id => {
+
+        document.getElementById('ctrlQueryStationFilter')?.addEventListener('change', () => {
+            userChangedStation = true;
+            renderQueryView();
+        });
+
+        ['ctrlQueryTypeFilter', 'ctrlQueryReviewStatus'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', renderQueryView);
         });
     });
