@@ -1457,11 +1457,12 @@
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                             <div>
                                 <h5 class="text-danger fw-bold mb-0">💉 管針預入帳</h5>
-                                <small class="text-muted" id="ctrlAmpStationLabel">單位：住院藥局（僅限管制藥代碼 PI 開頭）</small>
+                                <small class="text-muted" id="ctrlAmpStationLabel">單位：住院藥局</small>
                             </div>
                             <div class="d-flex align-items-center gap-2">
                                 <span class="badge bg-info text-dark" id="ctrlAmpDaysBadge">1 天</span>
-                                <button type="button" class="btn btn-sm btn-danger fw-bold" id="ctrlAmpSearchBtn">🔍 查詢／結算</button>
+                                <button type="button" class="btn btn-sm btn-outline-danger fw-bold" id="ctrlAmpSearchBtn">🔍 查詢／結算</button>
+                                <button type="button" class="btn btn-sm btn-success fw-bold" id="ctrlAmpSaveAllBtn">💾 儲存 SAP</button>
                             </div>
                         </div>
                 
@@ -1476,7 +1477,7 @@
                                     <input type="date" class="form-control form-control-sm" id="ctrlAmpEndDate">
                                 </div>
                                 <div class="col-md-3">
-                                    <label for="ctrlAmpKeyword" class="small fw-bold">PI 藥品篩選</label>
+                                    <label for="ctrlAmpKeyword" class="small fw-bold">藥品篩選</label>
                                     <input type="text" class="form-control form-control-sm" id="ctrlAmpKeyword" placeholder="輸入代碼或藥名...">
                                 </div>
                                 <div class="col-md-3 d-flex gap-2">
@@ -1484,16 +1485,13 @@
                                     <button type="button" class="btn btn-outline-primary btn-sm fw-bold flex-fill" id="ctrlAmpWeekBtn">近一週</button>
                                 </div>
                             </div>
-                            <div class="small text-muted mt-2">
-                                💡 每日以 <strong>23:59:59</strong> 計算即時結存量為「實際」，帳差公式為 <strong>實際 − 藥庫 SAP 帳</strong>；點選列上 <strong>NOTE</strong> 可檢視歷史註記軌跡並新增註記。
-                            </div>
                         </div>
                 
                         <div id="ctrlAmpPreSapContainer" class="table-responsive">
                             <div class="text-center text-muted py-4">載入中...</div>
                         </div>
                     </div>
-                </div>                
+                </div>          
             </div>
         </div>
     </div>
