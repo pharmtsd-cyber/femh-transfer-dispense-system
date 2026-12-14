@@ -922,7 +922,6 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
 
     let allTx = [];
     try {
-        // 僅查詢截至統計迄日（endDateOnly）的正常管制藥 LOG，避免抓未來或無關紀錄
         const rows = await API.get("getTransactions", {
             endDate: endDateOnly,
             category: "全部",
@@ -999,9 +998,7 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
 
         const drugTxUpToEnd = stationNormalTx.filter(t => (t.inv_code || '').toUpperCase() === inv);
 
-        // 1. 起時間點結存（前班結存）：統計起時間（含當下）以前所有正常 LOG 加總，無紀錄則為 0
         let startPointBalance = 0;
-        // 2. 迄時間點結存（當班結存）：統計迄時間（含當下）以前所有正常 LOG 加總
         let endPointBalance = 0;
 
         let dispenseAdjQty = 0;
@@ -1938,24 +1935,6 @@ function getLatestValidCloseHandover() {
     return closeList.length ? closeList[0] : null;
 }
 
-function getLatestValidHandoverReceiver() {
-    const validList = getSortedValidHandovers();
-    if (!validList.length) return null;
-
-    const latest = validList[0];
-    const empId = String(latest?.receiver_emp_id || '').trim();
-    const name = String(latest?.receiver_name || '').trim();
-    if (!empId && !name) return null;
-
-    let resolvedEmpId = empId;
-    if (!resolvedEmpId && name && Array.isArray(window.realUserDB)) {
-        const matched = window.realUserDB.find(u => String(u.name || '').trim() === name);
-        if (matched) resolvedEmpId = String(matched.user_id || '').trim();
-    }
-
-    return { empId: resolvedEmpId, name };
-}
-
 function resolveDefaultOperatorsForShift(shiftType) {
     const normalizedShift = normalizeShiftLabel(
         shiftType || document.getElementById('handoverListShiftSelect')?.value || document.getElementById('handoverShiftSelect')?.value || ''
@@ -1963,23 +1942,19 @@ function resolveDefaultOperatorsForShift(shiftType) {
     const loginEmpId = String(window.currentUser?.empId || '').trim();
     const loginName = String(window.currentUser?.name || '').trim();
 
+    // 只有「開門班」預設帶入前一次有效的關門班人員；其餘（交接班、關門班）皆預設為目前登入藥師
     let handoverOp = { empId: loginEmpId, name: loginName };
 
     if (normalizedShift === '開門班') {
         const lastClose = getLatestValidCloseHandover();
-        let closeEmpId = String(lastClose?.receiver_emp_id || '').trim();
-        const closeName = String(lastClose?.receiver_name || '').trim();
+        let closeEmpId = String(lastClose?.receiver_emp_id || lastClose?.handover_emp_id || '').trim();
+        const closeName = String(lastClose?.receiver_name || lastClose?.handover_name || '').trim();
         if (!closeEmpId && closeName && Array.isArray(window.realUserDB)) {
             const matched = window.realUserDB.find(u => String(u.name || '').trim() === closeName);
             if (matched) closeEmpId = String(matched.user_id || '').trim();
         }
         if (closeEmpId || closeName) {
             handoverOp = { empId: closeEmpId, name: closeName };
-        }
-    } else if (normalizedShift === '交接班' || normalizedShift === '關門班') {
-        const prevRec = getLatestValidHandoverReceiver();
-        if (prevRec && (prevRec.empId || prevRec.name)) {
-            handoverOp = prevRec;
         }
     }
 
