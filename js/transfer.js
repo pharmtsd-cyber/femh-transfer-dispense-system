@@ -393,7 +393,7 @@
         return `
             <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td class="font-monospace" title="${API.escapeHtml(taipeiDt)}">${API.escapeHtml(timePart)}</td>
-                <td>${API.escapeHtml(r.out_dept || '-')} → ${API.escapeHtml(r.in_dept || '-')}</td>
+                <td>${window.renderUnitBadgeHtml ? `${window.renderUnitBadgeHtml(r.out_dept)} → ${window.renderUnitBadgeHtml(r.in_dept)}` : `${API.escapeHtml(r.out_dept || '-')} → ${API.escapeHtml(r.in_dept || '-')}`}</td>
                 <td class="text-start">
                     <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
                     <div>${API.escapeHtml(r.drug_name || '')}</div>
