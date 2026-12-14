@@ -408,10 +408,8 @@
         }
 
         const qtyInp = document.getElementById('ctrlRetManualQtyInput');
-        const barQtyInp = document.getElementById('ctrlRetBarcodeQty');
         isReturnSubmitting = true;
         if (qtyInp) qtyInp.disabled = true;
-        if (barQtyInp) barQtyInp.disabled = true;
         try {
             await API.post('createTransaction', {
                 record_category: '調劑',
@@ -438,7 +436,6 @@
         } finally {
             isReturnSubmitting = false;
             if (qtyInp) qtyInp.disabled = false;
-            if (barQtyInp) barQtyInp.disabled = false;
         }
     }
 
@@ -541,7 +538,7 @@
             resetRetBarcodeConfirm();
             const barInp = document.getElementById('ctrlRetBarcodeInput');
             if (barInp) barInp.value = '';
-            barInp?.focus();
+            setTimeout(() => { barInp?.focus(); }, 0);
         });
 
         document.getElementById('ctrlRetResetOperatorBtn')?.addEventListener('click', () => {
@@ -633,6 +630,7 @@
                     ? `此品項非管制藥（「${API.escapeHtml(raw)}」），1-3 級管藥退藥僅限管制藥品項。`
                     : `找不到管制藥條碼或代碼「${API.escapeHtml(raw)}」`;
                 await Swal.fire('非管制藥或查無品項', msg, 'warning');
+                setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 return;
             }
 
@@ -663,8 +661,10 @@
             if (qtyInp) qtyInp.value = String(defaultQty);
 
             document.getElementById('ctrlRetBarcodeConfirmSection')?.classList.remove('hidden');
-            qtyInp?.focus();
-            qtyInp?.select?.();
+            setTimeout(() => {
+                qtyInp?.focus();
+                qtyInp?.select?.();
+            }, 0);
         });
 
         document.getElementById('ctrlRetBarcodeQty')?.addEventListener('keydown', async (e) => {
@@ -688,8 +688,9 @@
                 });
                 resetRetBarcodeConfirm();
                 if (barInp) barInp.value = '';
-                barInp?.focus();
+                setTimeout(() => { barInp?.focus(); }, 0);
             } catch (err) {
+                setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 await Swal.fire('退藥失敗', err.message || '寫入失敗', 'error');
             }
         });
