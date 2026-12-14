@@ -918,11 +918,13 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
         rangeEl.innerText = `統計區間（台灣時間）：起 ${currentPeriodStartStr} ～ 迄 ${currentLockedEndStr}`;
     }
 
+    const startDateOnly = currentPeriodStartStr.substring(0, 10);
     const endDateOnly = currentLockedEndStr.substring(0, 10);
 
     let allTx = [];
     try {
         const rows = await API.get("getTransactions", {
+            startDate: startDateOnly,
             endDate: endDateOnly,
             category: "全部",
             isCtrl: "1"
@@ -980,6 +982,30 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
         const inv = (d.inv_code || '').toUpperCase();
         const savedSnap = activeSnapMap.get(inv);
 
+        const drugPeriodTx = stationNormalTx
+            .filter(t => {
+                if ((t.inv_code || '').toUpperCase() !== inv) return false;
+                const ts = toTaipeiTimeStr(t.created_at);
+                return ts > currentPeriodStartStr && ts <= currentLockedEndStr;
+            })
+            .map(t => {
+                const delta = calcTxDelta(t);
+                let directionLabel = t.action_type || t.record_category;
+                if (t.record_category === '調劑') {
+                    directionLabel = delta < 0 ? '調劑耗用' : '退藥回流';
+                } else if (t.record_category === '調撥') {
+                    directionLabel = delta >= 0
+                        ? `調撥撥入 (${t.out_dept || '-'} ➔ ${t.in_dept || '-'})`
+                        : `調撥撥出 (${t.out_dept || '-'} ➔ ${t.in_dept || '-'})`;
+                }
+                return {
+                    ...t,
+                    taipeiTime: toTaipeiTimeStr(t.created_at),
+                    delta,
+                    directionLabel
+                };
+            });
+
         if (useSavedSnapshotOnly && savedSnap) {
             return {
                 inv_code: d.inv_code,
@@ -992,7 +1018,7 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
                 current_balance: Number(savedSnap.theoretical_qty ?? 0),
                 actual_qty: Number(savedSnap.actual_qty ?? 0),
                 isArchivedSnapshot: true,
-                txList: []
+                txList: drugPeriodTx
             };
         }
 
@@ -1000,10 +1026,8 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
 
         let startPointBalance = 0;
         let endPointBalance = 0;
-
         let dispenseAdjQty = 0;
         let transferAdjQty = 0;
-        const enrichedTx = [];
 
         drugTxUpToEnd.forEach(t => {
             const ts = toTaipeiTimeStr(t.created_at);
@@ -1015,22 +1039,11 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
                 endPointBalance += delta;
             }
             if (ts > currentPeriodStartStr && ts <= currentLockedEndStr) {
-                let directionLabel = t.action_type || t.record_category;
                 if (t.record_category === '調劑') {
                     dispenseAdjQty += delta;
-                    directionLabel = delta < 0 ? '調劑耗用' : '退藥回流';
                 } else if (t.record_category === '調撥') {
                     transferAdjQty += delta;
-                    directionLabel = delta >= 0
-                        ? `調撥撥入 (${t.out_dept || '-'} ➔ ${t.in_dept || '-'})`
-                        : `調撥撥出 (${t.out_dept || '-'} ➔ ${t.in_dept || '-'})`;
                 }
-                enrichedTx.push({
-                    ...t,
-                    taipeiTime: ts,
-                    delta,
-                    directionLabel
-                });
             }
         });
 
@@ -1054,7 +1067,7 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
             current_balance: endPointBalance,
             actual_qty: actualQty,
             isArchivedSnapshot: false,
-            txList: enrichedTx
+            txList: drugPeriodTx
         };
     });
 
