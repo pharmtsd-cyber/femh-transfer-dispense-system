@@ -538,49 +538,105 @@
         const defaultCheckDate = getTaipeiTodayStr();
         const currentPharmacist = window.currentUser?.name || window.currentUser?.empId || '未登入藥師';
 
-        const history = ampNotesList
+        const allHistory = ampNotesList
             .filter(n => n.inv_code === invUpper)
             .sort((a, b) => String(b.created_at || b.work_date).localeCompare(String(a.created_at || a.work_date)));
 
-        const historyHtml = history.length
-            ? history.map(item => `
-                <div class="border rounded p-2 mb-2 bg-light">
-                    <div class="d-flex justify-content-between small text-muted mb-1">
-                        <span><strong>查核日期：</strong>${API.escapeHtml(item.work_date || '-')}</span>
-                        <span><strong>藥師：</strong>${API.escapeHtml(item.operator_name || item.operator_id || '-')}｜<strong>建立：</strong>${API.escapeHtml(item.created_at || '')}</span>
-                    </div>
-                    <div class="text-dark">${API.escapeHtml(item.note_content)}</div>
-                </div>
-            `).join('')
-            : '<div class="text-muted small py-2">尚無歷程註記紀錄</div>';
+        const uniqueDates = Array.from(new Set(allHistory.map(n => n.work_date).filter(Boolean)));
 
         const res = await Swal.fire({
             title: `📝 歷程註記｜${API.escapeHtml(invUpper)}`,
-            width: 620,
+            width: 640,
             html: `
                 <div class="text-start">
                     <div class="small text-secondary mb-2">${API.escapeHtml(drugName)}</div>
-                    <div class="mb-3" style="max-height: 220px; overflow-y: auto;">
-                        ${historyHtml}
-                    </div>
-                    <div class="row g-2 mb-2">
-                        <div class="col-sm-6">
-                            <label for="swalAmpNoteDate" class="form-label small fw-bold mb-1">查核日期（預設今天）</label>
-                            <input type="date" id="swalAmpNoteDate" class="form-control form-control-sm" value="${API.escapeHtml(defaultCheckDate)}">
+
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="small fw-bold">歷程（${allHistory.length} 筆）</span>
+                            <select id="swalAmpFilterDate" class="form-select form-select-sm" style="width: auto;">
+                                <option value="">全部日期</option>
+                                ${uniqueDates.map(d => `<option value="${API.escapeHtml(d)}">${API.escapeHtml(d)}</option>`).join('')}
+                            </select>
                         </div>
-                        <div class="col-sm-6">
-                            <label class="form-label small fw-bold mb-1">藥師</label>
-                            <input type="text" class="form-control form-control-sm bg-light" value="${API.escapeHtml(currentPharmacist)}" readonly>
-                        </div>
+                        <button type="button" id="swalAmpToggleAllBtn" class="btn btn-sm btn-outline-secondary py-0 px-2" ${allHistory.length <= 5 ? 'style="display:none;"' : ''}>
+                            顯示全部
+                        </button>
                     </div>
-                    <label for="swalAmpNoteText" class="form-label small fw-bold text-danger mb-1">NOTE 內容</label>
-                    <textarea id="swalAmpNoteText" class="form-control form-control-sm" rows="3" placeholder="輸入查核說明或註記..."></textarea>
+
+                    <div id="swalAmpHistoryList" class="border rounded p-2 mb-3 bg-light" style="max-height: 180px; overflow-y: auto;"></div>
+
+                    <div class="border-top pt-2">
+                        <div class="row g-2 mb-2">
+                            <div class="col-sm-6">
+                                <label for="swalAmpNoteDate" class="form-label small fw-bold mb-1">查核日期（預設今天）</label>
+                                <input type="date" id="swalAmpNoteDate" class="form-control form-control-sm" value="${API.escapeHtml(defaultCheckDate)}">
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label small fw-bold mb-1">藥師</label>
+                                <input type="text" class="form-control form-control-sm bg-white" value="${API.escapeHtml(currentPharmacist)}" readonly>
+                            </div>
+                        </div>
+                        <label for="swalAmpNoteText" class="form-label small fw-bold text-danger mb-1">新增 NOTE</label>
+                        <textarea id="swalAmpNoteText" class="form-control form-control-sm" rows="2" placeholder="輸入查核說明或交接註記..."></textarea>
+                    </div>
                 </div>
             `,
             showCancelButton: true,
             confirmButtonText: '新增註記',
             cancelButtonText: '關閉',
             confirmButtonColor: '#dc3545',
+            didOpen: () => {
+                const filterSel = document.getElementById('swalAmpFilterDate');
+                const toggleBtn = document.getElementById('swalAmpToggleAllBtn');
+                const listBox = document.getElementById('swalAmpHistoryList');
+                let showAll = false;
+
+                const renderList = () => {
+                    const pickedDate = filterSel?.value || '';
+                    const filtered = pickedDate
+                        ? allHistory.filter(item => item.work_date === pickedDate)
+                        : allHistory;
+
+                    const visibleItems = (!showAll && !pickedDate) ? filtered.slice(0, 5) : filtered;
+
+                    if (toggleBtn) {
+                        if (!pickedDate && filtered.length > 5) {
+                            toggleBtn.style.display = '';
+                            toggleBtn.textContent = showAll ? '只看最新 5 筆' : `顯示全部（${filtered.length}）`;
+                        } else {
+                            toggleBtn.style.display = 'none';
+                        }
+                    }
+
+                    if (!visibleItems.length) {
+                        listBox.innerHTML = '<div class="text-muted small py-2 text-center">此條件下尚無歷程註記</div>';
+                        return;
+                    }
+
+                    listBox.innerHTML = visibleItems.map(item => `
+                        <div class="py-1 px-2 mb-1 bg-white border rounded small">
+                            <div class="d-flex justify-content-between text-muted" style="font-size: 0.78rem;">
+                                <span><strong>${API.escapeHtml(item.work_date || '-')}</strong>｜${API.escapeHtml(item.operator_name || item.operator_id || '-')}</span>
+                                <span class="font-monospace">${API.escapeHtml(item.created_at || '')}</span>
+                            </div>
+                            <div class="text-dark mt-1" style="white-space: pre-wrap; word-break: break-word;">${API.escapeHtml(item.note_content)}</div>
+                        </div>
+                    `).join('');
+                };
+
+                filterSel?.addEventListener('change', () => {
+                    showAll = false;
+                    renderList();
+                });
+
+                toggleBtn?.addEventListener('click', () => {
+                    showAll = !showAll;
+                    renderList();
+                });
+
+                renderList();
+            },
             preConfirm: () => {
                 const checkDate = (document.getElementById('swalAmpNoteDate')?.value || '').trim();
                 const content = (document.getElementById('swalAmpNoteText')?.value || '').trim();
