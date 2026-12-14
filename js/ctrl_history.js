@@ -324,10 +324,16 @@
         if (selectedFilterDrug) {
             const targetInv = String(selectedFilterDrug.inv_code || '').trim().toUpperCase();
             const targetPc = String(selectedFilterDrug.price_code || '').trim().toUpperCase();
+            const targetName = String(selectedFilterDrug.drug_name || '').trim().toUpperCase();
+
             const rowInv = String(r.inv_code || '').trim().toUpperCase();
             const rowPc = String(r.price_code || '').trim().toUpperCase();
-            const matchByCode = (targetInv && rowInv === targetInv) || (targetPc && rowPc === targetPc);
-            if (!matchByCode) return false;
+            const rowName = String(r.drug_name || '').trim().toUpperCase();
+
+            const byInv = targetInv && rowInv === targetInv;
+            const byPc = targetPc && rowPc === targetPc;
+            const byName = !targetInv && !targetPc && targetName && rowName.includes(targetName);
+            return Boolean(byInv || byPc || byName);
         }
 
         if (!kwUpper) return true;
@@ -706,6 +712,27 @@
         });
     }
 
+function matchesSelectedOrKeywordDrug(r, kwUpper) {
+        if (selectedFilterDrug) {
+            const targetInv = String(selectedFilterDrug.inv_code || '').trim().toUpperCase();
+            const targetPc = String(selectedFilterDrug.price_code || '').trim().toUpperCase();
+            const targetName = String(selectedFilterDrug.drug_name || '').trim().toUpperCase();
+
+            const rowInv = String(r.inv_code || '').trim().toUpperCase();
+            const rowPc = String(r.price_code || '').trim().toUpperCase();
+            const rowName = String(r.drug_name || '').trim().toUpperCase();
+
+            const byInv = targetInv && rowInv === targetInv;
+            const byPc = targetPc && rowPc === targetPc;
+            const byName = !targetInv && !targetPc && targetName && rowName.includes(targetName);
+            return Boolean(byInv || byPc || byName);
+        }
+
+        if (!kwUpper) return true;
+        const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.patient_no || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.operator_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.action_type || ''}`.toUpperCase();
+        return hay.includes(kwUpper);
+    }
+
     function bindCtrlDrugFuzzyFilter() {
         const { kwInput, dropdown } = ensureDrugFuzzyDropdown();
         if (!kwInput || !dropdown || kwInput.dataset.fuzzyBound === '1') return;
@@ -717,11 +744,8 @@
 
         kwInput.addEventListener('input', () => {
             const curVal = kwInput.value.trim();
-            if (selectedFilterDrug) {
-                const expectedLabel = `${selectedFilterDrug.inv_code}${selectedFilterDrug.drug_name ? ` - ${selectedFilterDrug.drug_name}` : ''}`;
-                if (curVal !== expectedLabel) {
-                    selectedFilterDrug = null;
-                }
+            if (!curVal) {
+                selectedFilterDrug = null;
             }
             renderDrugFuzzyDropdown(curVal);
             renderCtrlHistoryView();
