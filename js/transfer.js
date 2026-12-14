@@ -467,13 +467,6 @@
 
         isTransferVoiding = true;
         try {
-            if (typeof window.voidTransactionWithAuth === 'function') {
-                await window.voidTransactionWithAuth(id, async () => {
-                    await window.loadRecentTwoDaysTransfers();
-                });
-                return;
-            }
-
             const ask = await Swal.fire({
                 title: '作廢調撥紀錄',
                 input: 'text',
