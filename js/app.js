@@ -169,7 +169,12 @@ async function fetchSystemData() {
     }
 
     try {
-        const [users, drugs, ctrlDrugs, sysParams, units] = await Promise.all([            API.get("getUsers"),            API.get("getDrugs"),            API.get("getCtrlDrugs"),            API.get("getSysParams"),            API.get("getTransferUnits").catch(() => [])
+        const [users, drugs, ctrlDrugs, sysParams, units] = await Promise.all([
+            API.get("getUsers"),
+            API.get("getDrugs"),
+            API.get("getCtrlDrugs"),
+            API.get("getSysParams"),
+            API.get("getTransferUnits").catch(() => [])
         ]);
 
         const ctrlPayload = Array.isArray(ctrlDrugs)
@@ -236,7 +241,10 @@ window.populateStationAndTransferSelects = function() {
 
     const catOrder = ['藥學部', '護理部', '其他單位'];
     const dynamicCats = Array.from(new Set(allUnits.map(u => u.unit_category).filter(Boolean)));
-    const orderedCats = [        ...catOrder.filter(c => dynamicCats.includes(c)),        ...dynamicCats.filter(c => !catOrder.includes(c))    ];
+    const orderedCats = [
+        ...catOrder.filter(c => dynamicCats.includes(c)),
+        ...dynamicCats.filter(c => !catOrder.includes(c))
+    ];
 
     const buildOptGroupHtml = (includeAll = false) => {
         let html = includeAll ? '<option value="全部">全部單位</option>' : '';
@@ -402,6 +410,7 @@ async function handleLogin() {
         document.querySelector('#mainTabs .nav-link[data-tab="ctrl-return"]')?.classList.toggle('hidden', hideForStoreOnly);
 
         document.getElementById('navKeyHandoverTab')?.classList.toggle('hidden', station !== '急診藥局');
+        document.getElementById('navCtrlAmpPreSapTab')?.classList.toggle('hidden', station !== '住院藥局' && !isAdmin);
         document.querySelector('#mainTabs .nav-link[data-tab="sap-summary"]')?.classList.toggle('hidden', !canManageSap);
         document.querySelector('#mainTabs .nav-link[data-tab="ctrl-store-transfer"]')?.classList.toggle('hidden', !canManageSap);
         document.getElementById('navCtrlListSetupTab')?.classList.toggle('hidden', !isAdmin);
@@ -455,6 +464,9 @@ window.switchTab = async function(tabName) {
     if (targetTab === 'ctrl-key-handover' && station !== '急診藥局') {
         targetTab = 'transfer';
     }
+    if (targetTab === 'ctrl-amp-pre-sap' && station !== '住院藥局' && !isAdmin) {
+        targetTab = 'transfer';
+    }
     if ((targetTab === 'sap-summary' || targetTab === 'ctrl-store-transfer') && !canManageSap) {
         targetTab = 'transfer';
     }
@@ -501,6 +513,10 @@ window.switchTab = async function(tabName) {
         await window.initCtrlKeyHandoverSection?.();
     }
 
+    if (targetTab === 'ctrl-amp-pre-sap') {
+        await window.initCtrlAmpPreSapView?.();
+    }
+
     if (targetTab === 'ctrl-history') {
         await window.fetchCtrlHistoryFromDB?.();
     }
@@ -533,3 +549,6 @@ window.switchTab = async function(tabName) {
         await window.initStorageLookupView?.();
     }
 };
+```[cite: 9]
+
+測試完若還有其他檔案要一起對齊或調整，直接告訴我即可。
