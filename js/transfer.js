@@ -322,7 +322,8 @@
             return;
         }
 
-        if (typeof window.validateTransferWithStorage === 'function') {
+        const isStoreToUnitTransfer = outDept === '藥品管理組' && inDept !== '藥品管理組';
+        if (!isStoreToUnitTransfer && typeof window.validateTransferWithStorage === 'function') {
             const allowed = await window.validateTransferWithStorage({
                 out_dept: outDept,
                 in_dept: inDept,
