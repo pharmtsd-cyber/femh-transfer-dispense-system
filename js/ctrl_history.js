@@ -22,6 +22,10 @@
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
     }
 
+    function getTaipeiNowDateTimeLocalStr() {
+        return new Date(Date.now() + 8 * 3600 * 1000).toISOString().substring(0, 19);
+    }
+
     function getCurrentStationName() {
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
     }
@@ -766,6 +770,13 @@
                 endStr: `${getTodayDateStr()} 23:59:59`
             };
             syncPeriodInputsFromBounds(defaultBounds);
+            await window.fetchCtrlHistoryFromDB();
+        });
+
+        document.getElementById('ctrlHistNowBtn')?.addEventListener('click', async () => {
+            const eInp = document.getElementById('ctrlHistEndDateTime');
+            if (!eInp) return;
+            eInp.value = getTaipeiNowDateTimeLocalStr();
             await window.fetchCtrlHistoryFromDB();
         });
 
