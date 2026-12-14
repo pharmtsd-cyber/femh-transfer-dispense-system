@@ -699,10 +699,11 @@
                     prescribeNo
                 });
                 e.target.value = '';
+                setTimeout(() => { e.target.focus(); }, 0);
             } catch (err) {
+                setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 await Swal.fire('調劑失敗', err.message || '寫入失敗', 'error');
             }
-        });
 
         document.getElementById('ctrlManualQtyInput')?.addEventListener('keydown', async (e) => {
             if (e.key !== 'Enter') return;
