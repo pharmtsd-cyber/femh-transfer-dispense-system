@@ -543,6 +543,10 @@
         document.getElementById('inDept')?.addEventListener('change', checkTransferDeptAlert);
         document.getElementById('transFilterInput')?.addEventListener('input', renderRecentTwoDaysTable);
 
+        document.getElementById('transRefreshBtn')?.addEventListener('click', () => {
+            window.loadRecentTwoDaysTransfers?.();
+        });
+        
         document.getElementById('transDayTodayBtn')?.addEventListener('click', () => {
             selectedTransDayOffset = 0;
             document.getElementById('transDayTodayBtn')?.classList.add('btn-primary', 'active');
