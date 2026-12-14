@@ -1,7 +1,7 @@
 // js/ctrl_amp_pre_sap.js
 (function () {
     let ampDailyMap = new Map(); // key: `${dateStr}__${invUpper}`
-    let ampNotesList = [];      // 該 PI 藥品的歷史註記清單
+    let ampNotesList = [];      // 該 PI 藥品的歷程註記清單
     let currentAmpReport = null;
     let isAmpLoading = false;
     let isAmpSaving = false;
@@ -10,6 +10,10 @@
     function getTaipeiDateStrByOffset(offsetDays = 0) {
         const ms = Date.now() + 8 * 3600 * 1000 - offsetDays * 86400 * 1000;
         return new Date(ms).toISOString().split('T')[0];
+    }
+
+    function getTaipeiTodayStr() {
+        return getTaipeiDateStrByOffset(0);
     }
 
     function getTaipeiYesterdayStr() {
@@ -166,10 +170,42 @@
         }));
     }
 
-    function getNotesForDrug(invUpper, dayStr = '') {
-        const list = ampNotesList.filter(n => n.inv_code === invUpper);
-        if (!dayStr) return list;
-        return list.filter(n => n.work_date === dayStr);
+    function getNotesForDrug(invUpper) {
+        return ampNotesList.filter(n => n.inv_code === invUpper);
+    }
+
+    // 取得該管制藥針劑在該日「最終的即時結存量」
+    function resolveDayFinalBalance(invUpper, dayStr, station, allValidTx, fallbackRunningBal) {
+        const dayEndBoundary = `${dayStr} 23:59:59`;
+        const dayTx = (allValidTx || [])
+            .filter(t => {
+                if (String(t.inv_code || '').trim().toUpperCase() !== invUpper) return false;
+                const ts = toTaipeiTimeStr(t.created_at);
+                return ts.substring(0, 10) === dayStr && ts <= dayEndBoundary;
+            })
+            .sort((a, b) => {
+                const ta = toTaipeiTimeStr(a.created_at);
+                const tb = toTaipeiTimeStr(b.created_at);
+                if (ta !== tb) return ta.localeCompare(tb);
+                return Number(a.id || 0) - Number(b.id || 0);
+            });
+
+        let calcBal = fallbackRunningBal;
+        let lastRowBalanceAfter = null;
+
+        dayTx.forEach(t => {
+            const io = classifyTxInOut(t, station);
+            calcBal = calcBal + io.inQty - io.outQty;
+            if (t.balance_after !== null && t.balance_after !== undefined && t.balance_after !== '') {
+                const parsedBal = Number(t.balance_after);
+                if (!isNaN(parsedBal)) {
+                    lastRowBalanceAfter = parsedBal;
+                }
+            }
+        });
+
+        // 該日有異動紀錄且帶 balance_after 時，直接取當天最後一筆的即時結存量；否則用推算結存
+        return lastRowBalanceAfter !== null ? lastRowBalanceAfter : calcBal;
     }
 
     async function collectAmpReport(startDate, endDate, station = '住院藥局', keepLocalDrafts = false) {
@@ -224,42 +260,25 @@
             const invUpper = inv.toUpperCase();
             const openingBalance = resolveOpeningBalanceBeforeDate(invUpper, dates[0], handovers);
             let runningBal = openingBalance;
+            const drugNotes = getNotesForDrug(invUpper);
 
             const dayCols = dates.map(dayStr => {
-                const dayEndBoundary = `${dayStr} 23:59:59`;
-                const dayTx = validTx.filter(t => {
-                    const ts = toTaipeiTimeStr(t.created_at);
-                    return ts.substring(0, 10) === dayStr && ts <= dayEndBoundary;
-                });
+                const actualQty = resolveDayFinalBalance(invUpper, dayStr, station, validTx, runningBal);
+                runningBal = actualQty;
 
-                let inSum = 0;
-                let outSum = 0;
-                dayTx.forEach(t => {
-                    if (String(t.inv_code || '').trim().toUpperCase() !== invUpper) return;
-                    const io = classifyTxInOut(t, station);
-                    inSum += io.inQty;
-                    outSum += io.outQty;
-                });
-
-                runningBal = runningBal + inSum - outSum;
-                const actualQty = runningBal;
                 const key = `${dayStr}__${invUpper}`;
                 const persisted = ampDailyMap.get(key);
                 const sapQty = persisted && persisted.sap_qty !== null && !isNaN(persisted.sap_qty)
                     ? persisted.sap_qty
                     : null;
                 const diffQty = sapQty !== null ? (actualQty - sapQty) : null;
-                const dayNotes = getNotesForDrug(invUpper, dayStr);
-                const allNotes = getNotesForDrug(invUpper);
 
                 return {
                     date: dayStr,
                     actualQty,
                     sapQty,
                     diffQty,
-                    isDirty: dirtySapKeys.has(key),
-                    dayNoteCount: dayNotes.length,
-                    totalNoteCount: allNotes.length
+                    isDirty: dirtySapKeys.has(key)
                 };
             });
 
@@ -267,6 +286,7 @@
                 inv_code: inv,
                 price_code: d.price_code || '',
                 drug_name: d.drug_name || '',
+                noteCount: drugNotes.length,
                 dayCols
             };
         });
@@ -298,6 +318,10 @@
 
         const bodyHtml = filtered.length
             ? filtered.map((r, idx) => {
+                const noteBadge = r.noteCount > 0
+                    ? `<span class="badge bg-warning text-dark ms-1">📝 ${r.noteCount}</span>`
+                    : '';
+
                 const dayCells = r.dayCols.map(c => {
                     const sapValText = c.sapQty !== null ? String(c.sapQty) : '';
                     const hasDiff = c.diffQty !== null;
@@ -305,13 +329,6 @@
                     const diffCls = !hasDiff
                         ? 'text-muted'
                         : (c.diffQty === 0 ? 'text-success fw-bold' : 'text-danger fw-bold');
-
-                    const noteBadgeHtml = c.dayNoteCount > 0
-                        ? `<span class="badge bg-warning text-dark ms-1" title="當日 ${c.dayNoteCount} 則／累計 ${c.totalNoteCount} 則註記">📝 ${c.dayNoteCount}</span>`
-                        : (c.totalNoteCount > 0
-                            ? `<span class="badge bg-light text-dark border ms-1" title="有歷史註記（累計 ${c.totalNoteCount} 則）">📝 ${c.totalNoteCount}</span>`
-                            : '');
-
                     const dirtyBorderCls = c.isDirty ? 'border-warning bg-warning bg-opacity-10' : '';
 
                     return `
@@ -326,15 +343,7 @@
                                 value="${API.escapeHtml(sapValText)}"
                                 placeholder="SAP">
                         </td>
-                        <td class="text-end font-monospace ${diffCls}">
-                            <span>${API.escapeHtml(diffText)}</span>
-                            <button type="button"
-                                class="btn btn-link btn-sm p-0 ms-1 text-decoration-none amp-note-btn"
-                                data-date="${API.escapeHtml(c.date)}"
-                                data-inv="${API.escapeHtml(r.inv_code)}"
-                                data-name="${API.escapeHtml(r.drug_name)}"
-                                title="查看歷史註記／新增註記">📝${noteBadgeHtml}</button>
-                        </td>
+                        <td class="text-end font-monospace ${diffCls}">${API.escapeHtml(diffText)}</td>
                     `;
                 }).join('');
 
@@ -342,7 +351,16 @@
                     <tr>
                         <td>${idx + 1}</td>
                         <td class="font-monospace fw-bold">${API.escapeHtml(r.inv_code)}</td>
-                        <td class="text-start">${API.escapeHtml(r.drug_name)}</td>
+                        <td class="text-start">
+                            <div class="d-flex justify-content-between align-items-center gap-2">
+                                <span>${API.escapeHtml(r.drug_name)}</span>
+                                <button type="button"
+                                    class="btn btn-sm btn-outline-secondary py-0 px-2 flex-shrink-0 amp-row-note-btn"
+                                    data-inv="${API.escapeHtml(r.inv_code)}"
+                                    data-name="${API.escapeHtml(r.drug_name)}"
+                                    title="查看歷程註記／新增註記">NOTE${noteBadge}</button>
+                            </div>
+                        </td>
                         ${dayCells}
                     </tr>
                 `;
@@ -355,7 +373,7 @@
                     <tr>
                         <th rowspan="2" style="width:45px;">#</th>
                         <th rowspan="2" style="width:110px;">藥品代碼</th>
-                        <th rowspan="2" class="text-start" style="min-width:180px;">管制藥針劑名稱</th>
+                        <th rowspan="2" class="text-start" style="min-width:220px;">管制藥針劑名稱</th>
                         ${dayGroupHeaders}
                     </tr>
                     <tr>
@@ -507,60 +525,73 @@
             });
         });
 
-        container.querySelectorAll('.amp-note-btn').forEach(btn => {
+        container.querySelectorAll('.amp-row-note-btn').forEach(btn => {
             btn.addEventListener('click', async () => {
-                const dayStr = btn.getAttribute('data-date') || getTaipeiYesterdayStr();
                 const invCode = (btn.getAttribute('data-inv') || '').toUpperCase();
                 const drugName = btn.getAttribute('data-name') || '';
-                await openAmpNoteDiaryModal(invCode, drugName, dayStr);
+                await openAmpNoteDiaryModal(invCode, drugName);
             });
         });
     }
 
-    async function openAmpNoteDiaryModal(invUpper, drugName, targetDate) {
+    async function openAmpNoteDiaryModal(invUpper, drugName) {
+        const defaultCheckDate = getTaipeiTodayStr();
+        const currentPharmacist = window.currentUser?.name || window.currentUser?.empId || '未登入藥師';
+
         const history = ampNotesList
             .filter(n => n.inv_code === invUpper)
             .sort((a, b) => String(b.created_at || b.work_date).localeCompare(String(a.created_at || a.work_date)));
 
         const historyHtml = history.length
             ? history.map(item => `
-                <div class="border rounded p-2 mb-2 bg-light ${item.work_date === targetDate ? 'border-danger' : ''}">
+                <div class="border rounded p-2 mb-2 bg-light">
                     <div class="d-flex justify-content-between small text-muted mb-1">
-                        <span><strong>日期：</strong>${API.escapeHtml(item.work_date || '-')}</span>
-                        <span>${API.escapeHtml(item.operator_name || item.operator_id || '-')}｜${API.escapeHtml(item.created_at || '')}</span>
+                        <span><strong>查核日期：</strong>${API.escapeHtml(item.work_date || '-')}</span>
+                        <span><strong>藥師：</strong>${API.escapeHtml(item.operator_name || item.operator_id || '-')}｜<strong>建立：</strong>${API.escapeHtml(item.created_at || '')}</span>
                     </div>
                     <div class="text-dark">${API.escapeHtml(item.note_content)}</div>
                 </div>
             `).join('')
-            : '<div class="text-muted small py-2">尚無歷史註記紀錄</div>';
+            : '<div class="text-muted small py-2">尚無歷程註記紀錄</div>';
 
         const res = await Swal.fire({
-            title: `📝 註記軌跡｜${API.escapeHtml(invUpper)}`,
-            width: 600,
+            title: `📝 歷程註記｜${API.escapeHtml(invUpper)}`,
+            width: 620,
             html: `
                 <div class="text-start">
                     <div class="small text-secondary mb-2">${API.escapeHtml(drugName)}</div>
-                    <div class="mb-3" style="max-height: 240px; overflow-y: auto;">
+                    <div class="mb-3" style="max-height: 220px; overflow-y: auto;">
                         ${historyHtml}
                     </div>
-                    <label for="swalAmpNoteDate" class="form-label small fw-bold mb-1">註記日期</label>
-                    <input type="date" id="swalAmpNoteDate" class="form-control form-control-sm mb-2" value="${API.escapeHtml(targetDate)}">
-                    <label for="swalAmpNoteText" class="form-label small fw-bold text-danger mb-1">新增交接／帳差註記</label>
-                    <textarea id="swalAmpNoteText" class="form-control form-control-sm" rows="3" placeholder="輸入帳差原因或交接說明..."></textarea>
+                    <div class="row g-2 mb-2">
+                        <div class="col-sm-6">
+                            <label for="swalAmpNoteDate" class="form-label small fw-bold mb-1">查核日期（預設今天）</label>
+                            <input type="date" id="swalAmpNoteDate" class="form-control form-control-sm" value="${API.escapeHtml(defaultCheckDate)}">
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label small fw-bold mb-1">藥師</label>
+                            <input type="text" class="form-control form-control-sm bg-light" value="${API.escapeHtml(currentPharmacist)}" readonly>
+                        </div>
+                    </div>
+                    <label for="swalAmpNoteText" class="form-label small fw-bold text-danger mb-1">NOTE 內容</label>
+                    <textarea id="swalAmpNoteText" class="form-control form-control-sm" rows="3" placeholder="輸入查核說明或註記..."></textarea>
                 </div>
             `,
             showCancelButton: true,
-            confirmButtonText: '儲存新註記',
+            confirmButtonText: '新增註記',
             cancelButtonText: '關閉',
             confirmButtonColor: '#dc3545',
             preConfirm: () => {
-                const nDate = (document.getElementById('swalAmpNoteDate')?.value || '').trim();
+                const checkDate = (document.getElementById('swalAmpNoteDate')?.value || '').trim();
                 const content = (document.getElementById('swalAmpNoteText')?.value || '').trim();
                 if (!content) {
-                    Swal.showValidationMessage('請輸入註記內容');
+                    Swal.showValidationMessage('請輸入 NOTE 內容');
                     return false;
                 }
-                return { work_date: nDate || targetDate, note_content: content };
+                return {
+                    work_date: checkDate || defaultCheckDate,
+                    note_content: content
+                };
             }
         });
 
