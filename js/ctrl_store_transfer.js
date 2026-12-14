@@ -8,6 +8,7 @@
     let isLoadingBalances = false;
     let isStLoading = false;
     let isStBatchUpdating = false;
+    let activePanelSnapshotTime = '';
 
     function compareDrugCode(a, b) {
         const codeA = String(a?.inv_code || a?.drug_code || a?.price_code || '').trim().toUpperCase();
@@ -17,6 +18,13 @@
 
     function getTaipeiTodayStr() {
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
+    }
+
+    function getTaipeiNowStr() {
+        return new Date(Date.now() + 8 * 3600 * 1000)
+            .toISOString()
+            .replace('T', ' ')
+            .substring(0, 19);
     }
 
     function toTaipeiTimeStr(raw) {
@@ -87,26 +95,66 @@
         };
     }
 
-    function normalizeBalanceMap(rawBalances) {
-        const normalized = {};
-        if (!rawBalances || typeof rawBalances !== 'object') return normalized;
-        Object.entries(rawBalances).forEach(([k, v]) => {
-            const key = String(k || '').trim().toUpperCase();
-            if (key) normalized[key] = Number(v ?? 0);
-        });
-        return normalized;
+    function getTxDeltaForStation(tx, station) {
+        const st = String(station || '').trim();
+        const cat = String(tx.record_category || '').trim();
+        const qty = Number(tx.quantity || 0);
+        if (!st) return 0;
+
+        if (cat === '調劑') {
+            return String(tx.station || '').trim() === st ? qty : 0;
+        }
+        if (cat === '調撥') {
+            const absQty = Math.abs(qty);
+            const outDept = String(tx.out_dept || '').trim();
+            const inDept = String(tx.in_dept || '').trim();
+            if (inDept === st && outDept !== st) return absQty;
+            if (outDept === st && inDept !== st) return -absQty;
+        }
+        return 0;
     }
 
-    async function loadTargetStationBalances() {
+    async function loadTargetStationBalances(snapshotTimeStr = '') {
         if (isLoadingBalances) return;
         const targetSt = getTargetStation();
+        const cutoffTime = toTaipeiTimeStr(snapshotTimeStr) || activePanelSnapshotTime || getTaipeiNowStr();
+        activePanelSnapshotTime = cutoffTime;
+        const endDate = cutoffTime.substring(0, 10);
+
         storeTransferQtyMap = {};
         targetBalanceMap = {};
 
         isLoadingBalances = true;
         try {
-            const targetRes = await API.get('getCtrlRealtimeBalances', { station: targetSt }).catch(() => null);
-            targetBalanceMap = normalizeBalanceMap(targetRes?.balances);
+            const rows = await API.get('getTransactions', {
+                endDate,
+                category: '全部',
+                isCtrl: '1'
+            }).catch(() => []);
+
+            const validRows = (Array.isArray(rows) ? rows : [])
+                .filter(r => {
+                    if (!r || r.record_status === '已作廢') return false;
+                    const ts = toTaipeiTimeStr(r.created_at);
+                    return ts && ts <= cutoffTime;
+                })
+                .sort((a, b) => {
+                    const ta = toTaipeiTimeStr(a.created_at);
+                    const tb = toTaipeiTimeStr(b.created_at);
+                    if (ta !== tb) return ta.localeCompare(tb);
+                    return Number(a.id || 0) - Number(b.id || 0);
+                });
+
+            const computed = {};
+            for (const tx of validRows) {
+                const invUpper = String(tx.inv_code || '').trim().toUpperCase();
+                if (!invUpper) continue;
+                const delta = getTxDeltaForStation(tx, targetSt);
+                if (delta !== 0) {
+                    computed[invUpper] = Number(computed[invUpper] ?? 0) + delta;
+                }
+            }
+            targetBalanceMap = computed;
         } finally {
             isLoadingBalances = false;
         }
@@ -641,7 +689,7 @@
                 operator_name: op.name,
                 items
             });
-            await loadTargetStationBalances();
+            await loadTargetStationBalances(getTaipeiNowStr());
             renderStoreTransferTable();
             await fetchStoreCtrlTransfers();
             await Swal.fire({
@@ -659,25 +707,29 @@
     }
 
     window.initCtrlStoreTransferView = async function () {
-        await Promise.all([
-            loadTargetStationBalances(),
-            fetchStoreCtrlTransfers()
-        ]);
-        renderStoreTransferTable();
+        await fetchStoreCtrlTransfers();
     };
 
     document.addEventListener('DOMContentLoaded', () => {
-        document.getElementById('storeToggleCreatePanelBtn')?.addEventListener('click', () => {
+        document.getElementById('storeToggleCreatePanelBtn')?.addEventListener('click', async () => {
             const panel = document.getElementById('storeCreateBatchPanel');
-            panel?.classList.toggle('hidden');
-            if (panel && !panel.classList.contains('hidden')) {
+            if (!panel) return;
+            panel.classList.toggle('hidden');
+            if (!panel.classList.contains('hidden')) {
+                const clickNow = getTaipeiNowStr();
+                await loadTargetStationBalances(clickNow);
                 renderStoreTransferTable();
+            } else {
+                activePanelSnapshotTime = '';
             }
         });
 
         document.getElementById('storeTargetStationSelect')?.addEventListener('change', async () => {
-            await loadTargetStationBalances();
-            renderStoreTransferTable();
+            const panel = document.getElementById('storeCreateBatchPanel');
+            if (panel && !panel.classList.contains('hidden')) {
+                await loadTargetStationBalances(activePanelSnapshotTime || getTaipeiNowStr());
+                renderStoreTransferTable();
+            }
         });
         document.getElementById('storeSubmitBatchTransferBtn')?.addEventListener('click', submitBatchTransfer);
 
