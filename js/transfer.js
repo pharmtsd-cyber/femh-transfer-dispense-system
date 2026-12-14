@@ -540,7 +540,7 @@
         document.getElementById('transRefreshBtn')?.addEventListener('click', () => {
             window.loadRecentTwoDaysTransfers?.();
         });
-        
+
         document.getElementById('transDayTodayBtn')?.addEventListener('click', () => {
             selectedTransDayOffset = 0;
             document.getElementById('transDayTodayBtn')?.classList.add('btn-primary', 'active');
@@ -735,6 +735,7 @@
             const found = findDrugFromAllMaster(raw);
             if (!found) {
                 await Swal.fire('查無藥品', `找不到條碼或代碼「${API.escapeHtml(raw)}」`, 'warning');
+                setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 return;
             }
 
@@ -744,6 +745,7 @@
                     `此品項為管制藥（${API.escapeHtml(found.inv_code)} - ${API.escapeHtml(found.drug_name || '')}），目前為預設不可刷入狀態；若需調撥請先開啟「開放管制藥」開關。`,
                     'warning'
                 );
+                setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 return;
             }
 
