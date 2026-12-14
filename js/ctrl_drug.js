@@ -158,7 +158,7 @@
             return `<span class="badge bg-primary">調撥</span><div class="small mt-1">${outHtml} → ${inHtml}</div>`;
         }
         return API.escapeHtml(r.action_type || '調劑');
-    }
+    } 
 
     function formatOrderNo(r) {
         const isReturn = String(r.action_type || '').includes('退藥') || Number(r.quantity) > 0;
