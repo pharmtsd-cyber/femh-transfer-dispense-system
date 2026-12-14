@@ -66,7 +66,8 @@
                     <a class="nav-link text-danger" data-tab="ctrl-drug" href="#">💊 1-3級管藥/調劑(出庫)</a>
                     <a class="nav-link text-danger" data-tab="ctrl-return" href="#">🔙 1-3級管藥/退藥(入庫)</a>
                     <a class="nav-link text-danger" data-tab="ctrl-query-only" href="#">🔎 管制藥紀錄查詢</a>
-                    <a class="nav-link text-danger" id="navCtrlPrintReportTab" data-tab="ctrl-print-report" href="#">🖨️ 管制藥報表列印</a>
+                    <a class="nav-link text-danger hidden" id="navCtrlPrintReportTab" data-tab="ctrl-print-report" href="#">🖨️ 管制藥報表列印</a>
+                    <a class="nav-link text-danger hidden" id="navCtrlAmpPreSapTab" data-tab="ctrl-amp-pre-sap" href="#">💉 管針預入帳</a>
                     <hr class="my-2">
                     <a class="nav-link" id="navDrugMasterTab" data-tab="drug-master-add" href="#">➕ 藥品主檔臨時維護</a>
                     <a class="nav-link" id="navStorageLookupTab" data-tab="storage-lookup" href="#">📍 查儲位／盤點表</a>
@@ -1449,6 +1450,50 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- 管針預入帳（住院藥局：PI 開頭管制藥針劑） -->
+                <div id="content-ctrl-amp-pre-sap" class="hidden">
+                    <div class="card academic-card p-3 p-md-4 bg-white border-danger border-2">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+                            <div>
+                                <h5 class="text-danger fw-bold mb-0">💉 管針預入帳</h5>
+                                <small class="text-muted" id="ctrlAmpStationLabel">單位：住院藥局（僅限管制藥代碼 PI 開頭）</small>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="badge bg-info text-dark" id="ctrlAmpDaysBadge">1 天</span>
+                                <button type="button" class="btn btn-sm btn-danger fw-bold" id="ctrlAmpSearchBtn">🔍 查詢／結算</button>
+                            </div>
+                        </div>
+                
+                        <div class="p-3 bg-light border rounded mb-3">
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-3">
+                                    <label for="ctrlAmpStartDate" class="small fw-bold">起始日期</label>
+                                    <input type="date" class="form-control form-control-sm" id="ctrlAmpStartDate">
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="ctrlAmpEndDate" class="small fw-bold">結束日期（最多 7 天）</label>
+                                    <input type="date" class="form-control form-control-sm" id="ctrlAmpEndDate">
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="ctrlAmpKeyword" class="small fw-bold">PI 藥品篩選</label>
+                                    <input type="text" class="form-control form-control-sm" id="ctrlAmpKeyword" placeholder="輸入代碼或藥名...">
+                                </div>
+                                <div class="col-md-3 d-flex gap-2">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm fw-bold flex-fill" id="ctrlAmpTodayBtn">今日</button>
+                                    <button type="button" class="btn btn-outline-primary btn-sm fw-bold flex-fill" id="ctrlAmpWeekBtn">近一週</button>
+                                </div>
+                            </div>
+                            <div class="small text-muted mt-2">
+                                💡 每日以 <strong>23:59:59</strong> 計算即時結存量為「實際」，帳差公式為 <strong>實際 − 藥庫 SAP 帳</strong>；點選列上 <strong>NOTE</strong> 可檢視歷史註記軌跡並新增註記。
+                            </div>
+                        </div>
+                
+                        <div id="ctrlAmpPreSapContainer" class="table-responsive">
+                            <div class="text-center text-muted py-4">載入中...</div>
+                        </div>
+                    </div>
+                </div>                
             </div>
         </div>
     </div>
@@ -1497,6 +1542,7 @@
 <script src="js/modules_extra.js"></script>
 <script src="js/print_reports.js"></script>
 <script src="js/ctrl_realtime_balance.js"></script>
+<script src="js/ctrl_amp_pre_sap.js"></script>
 
 </body>
 </html>
