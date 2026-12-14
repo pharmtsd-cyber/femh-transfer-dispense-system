@@ -341,16 +341,16 @@ async function handleLogin() {
         const res = await API.post("login", { userId: empId, password });
         const user = res.user;
 
+        const isAdmin = user.is_admin === '是';
         const isDrugMgmtDept = String(user.department || '').includes('藥品管理組');
-        if (station === '藥品管理組' && !isDrugMgmtDept) {
-            alert("❌ 權限不足：僅限「藥品管理組」人員可選擇「藥品管理組」登入");
+        if (station === '藥品管理組' && !isDrugMgmtDept && !isAdmin) {
+            alert("❌ 權限不足：僅限「藥品管理組」人員或系統管理員可選擇「藥品管理組」登入");
             resetLoginInputsAndFocus();
             return;
         }
 
         localStorage.setItem('workStation', station);
 
-        const isAdmin = user.is_admin === '是';
         const isDrugMgmtStation = station === '藥品管理組';
         const isDrugMgmt = isDrugMgmtStation || isDrugMgmtDept;
         const isSpecial = (user.mgmt_role === '單位主管' || isAdmin);
