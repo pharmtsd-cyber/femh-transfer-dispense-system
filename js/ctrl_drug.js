@@ -153,9 +153,9 @@
 
     function formatWorkItemCell(r) {
         if (isTransferRecord(r)) {
-            const outD = r.out_dept || '-';
-            const inD = r.in_dept || '-';
-            return `<span class="badge bg-primary">調撥</span><div class="small text-muted mt-1">${API.escapeHtml(outD)} → ${API.escapeHtml(inD)}</div>`;
+            const outHtml = window.renderUnitBadgeHtml ? window.renderUnitBadgeHtml(r.out_dept) : API.escapeHtml(r.out_dept || '-');
+            const inHtml = window.renderUnitBadgeHtml ? window.renderUnitBadgeHtml(r.in_dept) : API.escapeHtml(r.in_dept || '-');
+            return `<span class="badge bg-primary">調撥</span><div class="small mt-1">${outHtml} → ${inHtml}</div>`;
         }
         return API.escapeHtml(r.action_type || '調劑');
     }
