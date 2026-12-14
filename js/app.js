@@ -14,6 +14,34 @@ window.keyCustodyLocked = false;
 let isLoggingIn = false;
 let isFetchingSystemData = false;
 
+window.getUnitThemeClass = function (unitName) {
+    const u = String(unitName || '').trim();
+    if (!u) return '';
+    if (u.includes('門診')) return 'unit-badge-opd';
+    if (u.includes('急診')) return 'unit-badge-er';
+    if (u.includes('住院')) return 'unit-badge-ipd';
+    if (u.includes('調配')) return 'unit-badge-prep';
+    if (u.includes('藥品管理組') || u.includes('藥庫')) return 'unit-badge-store';
+    return '';
+};
+
+window.renderUnitBadgeHtml = function (unitName) {
+    const u = String(unitName || '').trim();
+    if (!u || u === '-') return '-';
+    const themeCls = window.getUnitThemeClass(u);
+    return `<span class="unit-badge ${themeCls}" data-unit="${API.escapeHtml(u)}">${API.escapeHtml(u)}</span>`;
+};
+
+function applyStationAccentToBadges(station) {
+    const cls = window.getUnitThemeClass(station);
+    ['userStationBadge', 'transferStationBadge', 'ctrlStationDisplay', 'ctrlRetStationDisplay'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.remove('unit-badge-opd', 'unit-badge-er', 'unit-badge-ipd', 'unit-badge-prep', 'unit-badge-store');
+        if (cls) el.classList.add(cls);
+    });
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
     bindBaseUIEvents();
     await fetchSystemData();
@@ -127,6 +155,7 @@ function applyTheme(station) {
     else if (st.includes('住院')) document.body.classList.add('theme-ipd');
     else if (st.includes('調配')) document.body.classList.add('theme-prep');
     else document.body.classList.add('theme-store');
+    applyStationAccentToBadges(st);
 }
 
 async function fetchSystemData() {
@@ -140,12 +169,7 @@ async function fetchSystemData() {
     }
 
     try {
-        const [users, drugs, ctrlDrugs, sysParams, units] = await Promise.all([
-            API.get("getUsers"),
-            API.get("getDrugs"),
-            API.get("getCtrlDrugs"),
-            API.get("getSysParams"),
-            API.get("getTransferUnits").catch(() => [])
+        const [users, drugs, ctrlDrugs, sysParams, units] = await Promise.all([            API.get("getUsers"),            API.get("getDrugs"),            API.get("getCtrlDrugs"),            API.get("getSysParams"),            API.get("getTransferUnits").catch(() => [])
         ]);
 
         const ctrlPayload = Array.isArray(ctrlDrugs)
@@ -212,10 +236,7 @@ window.populateStationAndTransferSelects = function() {
 
     const catOrder = ['藥學部', '護理部', '其他單位'];
     const dynamicCats = Array.from(new Set(allUnits.map(u => u.unit_category).filter(Boolean)));
-    const orderedCats = [
-        ...catOrder.filter(c => dynamicCats.includes(c)),
-        ...dynamicCats.filter(c => !catOrder.includes(c))
-    ];
+    const orderedCats = [        ...catOrder.filter(c => dynamicCats.includes(c)),        ...dynamicCats.filter(c => !catOrder.includes(c))    ];
 
     const buildOptGroupHtml = (includeAll = false) => {
         let html = includeAll ? '<option value="全部">全部單位</option>' : '';
@@ -371,6 +392,7 @@ async function handleLogin() {
         document.getElementById('userDeptDisplay').innerText = window.currentUser.dept;
         document.getElementById('userRoleBadge').innerText = isSpecial ? "管理員" : "藥師";
         document.getElementById('userStationBadge').innerText = `📍 ${station}`;
+        applyStationAccentToBadges(station);
 
         const hideForStoreOnly = isDrugMgmtStation && !isAdmin;
         document.querySelector('#mainTabs .nav-link[data-tab="ctrl-handover-history"]')?.classList.toggle('hidden', hideForStoreOnly);
