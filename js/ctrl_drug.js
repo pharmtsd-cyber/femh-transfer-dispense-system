@@ -495,6 +495,10 @@
         document.getElementById('ctrlActionType')?.addEventListener('change', checkCtrlWorkItemAlert);
         document.getElementById('ctrlFilterInput')?.addEventListener('input', renderCtrlDispenseTable);
 
+        document.getElementById('ctrlRefreshBtn')?.addEventListener('click', () => {
+            window.loadTodayCtrlList?.();
+        });
+
         document.getElementById('ctrlDayTodayBtn')?.addEventListener('click', () => {
             selectedCtrlDayOffset = 0;
             document.getElementById('ctrlDayTodayBtn')?.classList.add('btn-danger', 'active');
