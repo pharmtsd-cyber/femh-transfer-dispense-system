@@ -1,4 +1,4 @@
-// js/ctrl_history.js
+// js/ctrl_history.js 
 (function () {
     let ctrlHistMode = 'review'; // 'review' (項目模式) | 'list' (時間模式)
     let ctrlHistRowsCache = [];
