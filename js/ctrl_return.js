@@ -506,6 +506,10 @@
         document.getElementById('ctrlRetActionType')?.addEventListener('change', checkCtrlRetWorkItemAlert);
         document.getElementById('ctrlRetFilterInput')?.addEventListener('input', renderCtrlReturnTable);
 
+        document.getElementById('ctrlRetRefreshBtn')?.addEventListener('click', () => {
+            window.loadTodayCtrlRetList?.();
+        });
+
         document.getElementById('ctrlRetDayTodayBtn')?.addEventListener('click', () => {
             selectedRetDayOffset = 0;
             document.getElementById('ctrlRetDayTodayBtn')?.classList.add('active');
