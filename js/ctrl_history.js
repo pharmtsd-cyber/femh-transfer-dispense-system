@@ -320,27 +320,6 @@
         return Array.from(map.values()).sort(compareDrugCode);
     }
 
-    function matchesSelectedOrKeywordDrug(r, kwUpper) {
-        if (selectedFilterDrug) {
-            const targetInv = String(selectedFilterDrug.inv_code || '').trim().toUpperCase();
-            const targetPc = String(selectedFilterDrug.price_code || '').trim().toUpperCase();
-            const targetName = String(selectedFilterDrug.drug_name || '').trim().toUpperCase();
-
-            const rowInv = String(r.inv_code || '').trim().toUpperCase();
-            const rowPc = String(r.price_code || '').trim().toUpperCase();
-            const rowName = String(r.drug_name || '').trim().toUpperCase();
-
-            const byInv = targetInv && rowInv === targetInv;
-            const byPc = targetPc && rowPc === targetPc;
-            const byName = !targetInv && !targetPc && targetName && rowName.includes(targetName);
-            return Boolean(byInv || byPc || byName);
-        }
-
-        if (!kwUpper) return true;
-        const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.patient_no || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.operator_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.action_type || ''}`.toUpperCase();
-        return hay.includes(kwUpper);
-    }
-
     function filterRows(rows) {
         const station = getCurrentStationName();
         const typeFilter = document.getElementById('ctrlHistTypeFilter')?.value || '全部';
