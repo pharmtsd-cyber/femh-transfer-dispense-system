@@ -549,6 +549,3 @@ window.switchTab = async function(tabName) {
         await window.initStorageLookupView?.();
     }
 };
-```[cite: 9]
-
-測試完若還有其他檔案要一起對齊或調整，直接告訴我即可。
