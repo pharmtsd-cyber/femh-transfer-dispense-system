@@ -25,6 +25,11 @@ function escapeJsSingleQuote(val) {
         .replace(/'/g, "\\'");
 }
 
+function getTaipeiDateStrByOffset(offsetDays = 0) {
+    const ms = Date.now() + 8 * 3600 * 1000 - offsetDays * 86400 * 1000;
+    return new Date(ms).toISOString().split('T')[0];
+}
+
 function setHandoverButtonsDisabled(disabled) {
     ['createHandoverFromListBtn', 'updateToNowHandoverBtn', 'confirmHandoverBtn', 'unlockRehandoverBtn'].forEach(id => {
         const el = document.getElementById(id);
@@ -87,6 +92,34 @@ function bindHandoverFormEvents() {
         });
     }
 
+    ['hoHistStartDate', 'hoHistEndDate', 'hoHistStatusFilter'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.dataset.bound !== '1') {
+            el.dataset.bound = '1';
+            el.addEventListener('change', () => renderHandoverHistory());
+        }
+    });
+
+    const defRangeBtn = document.getElementById('hoHistDefaultRangeBtn');
+    if (defRangeBtn && defRangeBtn.dataset.bound !== '1') {
+        defRangeBtn.dataset.bound = '1';
+        defRangeBtn.addEventListener('click', () => {
+            const sEl = document.getElementById('hoHistStartDate');
+            const eEl = document.getElementById('hoHistEndDate');
+            const stEl = document.getElementById('hoHistStatusFilter');
+            if (sEl) sEl.value = getTaipeiDateStrByOffset(1);
+            if (eEl) eEl.value = getTaipeiDateStrByOffset(0);
+            if (stEl) stEl.value = '非已作廢';
+            renderHandoverHistory();
+        });
+    }
+
+    const refreshHistBtn = document.getElementById('hoHistRefreshBtn');
+    if (refreshHistBtn && refreshHistBtn.dataset.bound !== '1') {
+        refreshHistBtn.dataset.bound = '1';
+        refreshHistBtn.addEventListener('click', () => window.fetchHandoverHistoryFromDB());
+    }
+
     bindPharmacistSelector({
         roleType: 'handover',
         inputId: 'handoverOpSearchInput',
@@ -120,6 +153,15 @@ function bindHandoverFormEvents() {
             verifiedReceiverUser = null;
         }
     });
+}
+
+function ensureHandoverHistoryFilterDefaults() {
+    const sEl = document.getElementById('hoHistStartDate');
+    const eEl = document.getElementById('hoHistEndDate');
+    const stEl = document.getElementById('hoHistStatusFilter');
+    if (sEl && !sEl.value) sEl.value = getTaipeiDateStrByOffset(1);
+    if (eEl && !eEl.value) eEl.value = getTaipeiDateStrByOffset(0);
+    if (stEl && !stEl.value) stEl.value = '非已作廢';
 }
 
 function normalizeShiftLabel(rawShift) {
@@ -438,6 +480,7 @@ function getLastCompletedHandover() {
 window.initCtrlHandoverSection = async function() {
     if (!window.currentUser) return;
     bindHandoverFormEvents();
+    ensureHandoverHistoryFilterDefaults();
 
     const station = getCurrentStationName();
     const badge = document.getElementById('handoverStationBadge');
@@ -456,6 +499,7 @@ window.initCtrlHandoverSection = async function() {
 window.fetchHandoverHistoryFromDB = async function() {
     const station = getCurrentStationName();
     if (!station) return;
+    ensureHandoverHistoryFilterDefaults();
     try {
         window.handoverList = await API.get("getHandovers", { station });
         updateHandoverListDefaultShift();
@@ -496,9 +540,6 @@ function evaluateHandoverCycleState() {
     );
 
     const isKeyStation = station === '門診藥局' || station === '住院藥局';
-    const keyList = station === '門診藥局' ? (window.keyHandoverOpdList || []) : (window.keyHandoverIpdList || []);
-    const latestKeyRec = keyList[0] || null;
-    const hasKeyCustodianDone = Boolean(latestKeyRec && latestKeyRec.custodian_done);
     const isKeyLocked = isKeyStation && typeof window.evaluateKeyLockForStation === 'function'
         ? Boolean(window.evaluateKeyLockForStation(station))
         : false;
@@ -517,16 +558,12 @@ function evaluateHandoverCycleState() {
 
     if (!latestValid) {
         recommendedShift = '開門班';
-        if (isKeyStation && keyList.length > 0 && !hasKeyCustodianDone) {
-            canCreate = false;
-            blockReason = '⚠️ 尚未完成鑰匙交接，暫不可新增「開門班」。';
-        }
         statusHint = '尚無有效交接紀錄，預設班別為「開門班」（每日各班別最多 1 次）。';
         if (isIpd) {
-            stepperHtml = `<span class="text-danger">● 待執行開門班（需先完成鑰匙交接／開門班）</span> ➔ 關門班 ➔ 鑰匙交接 ➔ 隔日開門班`;
+            stepperHtml = `<span class="text-danger">● 待執行開門班</span> ➔ 關門班 ➔ 鑰匙交接 ➔ 隔日開門班`;
         } else {
             stepperHtml = isKeyStation
-                ? `<span class="text-danger">● 待執行開門班（需先完成鑰匙交接／開門班）</span> ➔ 交接班（選填） ➔ 關門班 ➔ 鑰匙交接 ➔ 隔日開門班`
+                ? `<span class="text-danger">● 待執行開門班</span> ➔ 交接班（選填） ➔ 關門班 ➔ 鑰匙交接 ➔ 隔日開門班`
                 : `<span class="text-danger">● 待執行開門班</span> ➔ 交接班（選填） ➔ 關門班 ➔ 隔日開門班`;
         }
     } else if (latestPending) {
@@ -555,19 +592,12 @@ function evaluateHandoverCycleState() {
             canCreate = false;
             blockReason = `今日（${todayPrefix}）已完成「關門班」交接；若需重新調整請先將該筆關門班作廢，否則請於明日再執行開門班。`;
             statusHint = blockReason;
-        } else if (isKeyStation && !hasKeyCustodianDone) {
-            canCreate = false;
-            blockReason = '⚠️ 前次已完成關門班，需先由急診完成「鑰匙交接」才能新增「開門班」。';
-            statusHint = blockReason;
+            stepperHtml = isKeyStation && isKeyLocked
+                ? `開門班 ➔ 關門班 ➔ 鑰匙交接 (已完成／鎖定中) ➔ <span class="text-primary">● 待隔日開門班解鎖</span>`
+                : `開門班 ➔ 關門班 (已完成) ➔ <span class="text-primary">● 待隔日執行開門班</span>`;
         } else {
-            statusHint = '前次已完成「關門班」，目前可新增「開門班」展開新循環。';
-        }
-
-        if (isKeyStation && !hasKeyCustodianDone) {
-            stepperHtml = `開門班 ➔ 關門班 (已完成) ➔ <span class="text-danger">● 待急診完成鑰匙交接（調劑／退藥鎖定）</span> ➔ 隔日開門班`;
-        } else if (isKeyStation && isKeyLocked && latestDate === todayPrefix) {
-            stepperHtml = `開門班 ➔ 關門班 ➔ 鑰匙交接 (已完成／鎖定中) ➔ <span class="text-primary">● 待隔日開門班解鎖</span>`;
-        } else {
+            canCreate = true;
+            statusHint = `前次（${latestDate}）已完成「關門班」，目前可新增「開門班」展開新循環。`;
             stepperHtml = `開門班 ➔ 關門班 (已完成) ➔ <span class="text-primary">● 可執行開門班（新循環）</span>`;
         }
     }
@@ -861,6 +891,130 @@ function calcUnitSignedTransferQty(tx, stationName) {
     return 0;
 }
 
+function normalizeCalendarDateStr(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const mDash = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (mDash) {
+        return `${mDash[1]}-${mDash[2].padStart(2, '0')}-${mDash[3].padStart(2, '0')}`;
+    }
+    const mCompact = s.match(/^(\d{4})(\d{2})(\d{2})/);
+    if (mCompact) {
+        return `${mCompact[1]}-${mCompact[2]}-${mCompact[3]}`;
+    }
+    return '';
+}
+
+function isValidCalendarYMD(yStr, mStr, dStr) {
+    const y = Number(yStr);
+    const m = Number(mStr);
+    const d = Number(dStr);
+    if (y < 1990 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === m && dt.getUTCDate() === d;
+}
+
+function extractHandoverPrescriptionDate(t) {
+    const direct = normalizeCalendarDateStr(t?.prescribe_date);
+    if (direct) return direct;
+
+    const rawBc = String(t?.raw_barcode || '').trim();
+    if (!rawBc) return '';
+    const segs = rawBc.split(';').map(x => x.trim());
+    for (const seg of segs.slice(1)) {
+        const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
+        if (mTs && isValidCalendarYMD(mTs[1], mTs[2], mTs[3])) {
+            return `${mTs[1]}-${mTs[2]}-${mTs[3]}`;
+        }
+    }
+    for (const seg of segs.slice(1)) {
+        const mDate = seg.match(/^S(\d{4})(\d{2})(\d{2})$/i);
+        if (mDate && isValidCalendarYMD(mDate[1], mDate[2], mDate[3])) {
+            return `${mDate[1]}-${mDate[2]}-${mDate[3]}`;
+        }
+    }
+    return '';
+}
+
+function isHandoverNonSameDayOpdReturn(t, station) {
+    if (station !== '門診藥局') return false;
+    const isReturn = String(t?.action_type || '').includes('退藥') || Number(t?.quantity) > 0;
+    if (!isReturn) return false;
+
+    const mode = String(t?.input_mode || '').trim();
+    if (mode === '手動') return false;
+    const isBarcode = mode === '條碼' || mode.includes('QR') || mode.includes('條碼') || Boolean(String(t?.raw_barcode || '').trim());
+    if (!isBarcode) return false;
+
+    const prescDate = extractHandoverPrescriptionDate(t);
+    if (!prescDate) return false;
+
+    const execDate = toTaipeiTimeStr(t?.taipeiTime || t?.created_at).substring(0, 10) || nowTaipeiStr().substring(0, 10);
+    return prescDate !== execDate;
+}
+
+function classifyHandoverItemModeSegment(t, station) {
+    if (isHandoverNonSameDayOpdReturn(t, station)) {
+        return '非當日退藥';
+    }
+    const act = String(t?.action_type || '').trim();
+    if (act) return act;
+    const cat = String(t?.record_category || '').trim();
+    if (cat === '調撥') return '一般調撥';
+    if (Number(t?.quantity) > 0) return '退藥';
+    return '調劑';
+}
+
+function getHandoverOrderNo(t) {
+    const isReturn = String(t?.action_type || '').includes('退藥') || Number(t?.quantity) > 0;
+    const val = isReturn
+        ? (t?.return_no || t?.prescribe_no || '')
+        : (t?.prescribe_no || t?.return_no || '');
+    return String(val || '').trim() || '-';
+}
+
+function compareHandoverOrderNoAsc(a, b) {
+    const noA = getHandoverOrderNo(a);
+    const noB = getHandoverOrderNo(b);
+    if (noA === '-' && noB === '-') return 0;
+    if (noA === '-') return 1;
+    if (noB === '-') return -1;
+    return noA.localeCompare(noB, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function computeDrugPeriodBreakdown(txList, station) {
+    let totalChange = 0;
+    let transferQty = 0;
+    let usageExclTransferQty = 0;
+    let nonSameDayReturnQty = 0;
+
+    (txList || []).forEach(t => {
+        const delta = Number(t.delta ?? 0);
+        totalChange += delta;
+        if (String(t.record_category || '').trim() === '調撥') {
+            transferQty += delta;
+        } else {
+            // 耗用量（排除調撥）：涵蓋調劑耗用（負數）與一般退藥（正數）之淨異動
+            usageExclTransferQty += delta;
+            if (isHandoverNonSameDayOpdReturn(t, station)) {
+                nonSameDayReturnQty += delta;
+            }
+        }
+    });
+
+    return {
+        totalChange,
+        transferQty,
+        usageExclTransferQty,
+        nonSameDayReturnQty
+    };
+}
+
+function formatSignedNum(val) {
+    const n = Number(val ?? 0);
+    return n > 0 ? `+${n}` : `${n}`;
+}
+
 async function recalculateHandoverInventory(lockNow = false) {
     const station = getCurrentStationName();
     if (!station) return;
@@ -1006,15 +1160,18 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
                 };
             });
 
+        const breakdown = computeDrugPeriodBreakdown(drugPeriodTx, station);
+
         if (useSavedSnapshotOnly && savedSnap) {
             return {
                 inv_code: d.inv_code,
                 price_code: d.price_code || '',
                 drug_name: d.drug_name || '',
                 prev_balance: Number(savedSnap.prev_balance ?? 0),
-                dispense_qty: 0,
-                transfer_qty: 0,
-                period_net_change: Number(savedSnap.period_net_change ?? 0),
+                dispense_qty: breakdown.usageExclTransferQty,
+                transfer_qty: breakdown.transferQty,
+                non_same_day_return_qty: Number(savedSnap.non_same_day_return_qty ?? breakdown.nonSameDayReturnQty),
+                period_net_change: Number(savedSnap.period_net_change ?? breakdown.totalChange),
                 current_balance: Number(savedSnap.theoretical_qty ?? 0),
                 actual_qty: Number(savedSnap.actual_qty ?? 0),
                 isArchivedSnapshot: true,
@@ -1026,8 +1183,6 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
 
         let startPointBalance = 0;
         let endPointBalance = 0;
-        let dispenseAdjQty = 0;
-        let transferAdjQty = 0;
 
         drugTxUpToEnd.forEach(t => {
             const ts = toTaipeiTimeStr(t.created_at);
@@ -1038,16 +1193,8 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
             if (ts <= currentLockedEndStr) {
                 endPointBalance += delta;
             }
-            if (ts > currentPeriodStartStr && ts <= currentLockedEndStr) {
-                if (t.record_category === '調劑') {
-                    dispenseAdjQty += delta;
-                } else if (t.record_category === '調撥') {
-                    transferAdjQty += delta;
-                }
-            }
         });
 
-        const periodNetChange = dispenseAdjQty + transferAdjQty;
         const actualQty = syncActualWithBalance
             ? endPointBalance
             : (actualQtyDraftMap[inv] !== undefined
@@ -1061,9 +1208,10 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
             price_code: d.price_code || '',
             drug_name: d.drug_name || '',
             prev_balance: startPointBalance,
-            dispense_qty: dispenseAdjQty,
-            transfer_qty: transferAdjQty,
-            period_net_change: periodNetChange,
+            dispense_qty: breakdown.usageExclTransferQty,
+            transfer_qty: breakdown.transferQty,
+            non_same_day_return_qty: breakdown.nonSameDayReturnQty,
+            period_net_change: breakdown.totalChange,
             current_balance: endPointBalance,
             actual_qty: actualQty,
             isArchivedSnapshot: false,
@@ -1074,97 +1222,6 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
     renderHandoverInventoryTable(canEditLatest);
 }
 
-function normalizeCalendarDateStr(raw) {
-    const s = String(raw || '').trim();
-    if (!s) return '';
-    const mDash = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-    if (mDash) {
-        return `${mDash[1]}-${mDash[2].padStart(2, '0')}-${mDash[3].padStart(2, '0')}`;
-    }
-    const mCompact = s.match(/^(\d{4})(\d{2})(\d{2})/);
-    if (mCompact) {
-        return `${mCompact[1]}-${mCompact[2]}-${mCompact[3]}`;
-    }
-    return '';
-}
-
-function isValidCalendarYMD(yStr, mStr, dStr) {
-    const y = Number(yStr);
-    const m = Number(mStr);
-    const d = Number(dStr);
-    if (y < 1990 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
-    const dt = new Date(Date.UTC(y, m - 1, d));
-    return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === m && dt.getUTCDate() === d;
-}
-
-function extractHandoverPrescriptionDate(t) {
-    const direct = normalizeCalendarDateStr(t?.prescribe_date);
-    if (direct) return direct;
-
-    const rawBc = String(t?.raw_barcode || '').trim();
-    if (!rawBc) return '';
-    const segs = rawBc.split(';').map(x => x.trim());
-    for (const seg of segs.slice(1)) {
-        const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
-        if (mTs && isValidCalendarYMD(mTs[1], mTs[2], mTs[3])) {
-            return `${mTs[1]}-${mTs[2]}-${mTs[3]}`;
-        }
-    }
-    for (const seg of segs.slice(1)) {
-        const mDate = seg.match(/^S(\d{4})(\d{2})(\d{2})$/i);
-        if (mDate && isValidCalendarYMD(mDate[1], mDate[2], mDate[3])) {
-            return `${mDate[1]}-${mDate[2]}-${mDate[3]}`;
-        }
-    }
-    return '';
-}
-
-function isHandoverNonSameDayOpdReturn(t, station) {
-    if (station !== '門診藥局') return false;
-    const isReturn = String(t?.action_type || '').includes('退藥') || Number(t?.quantity) > 0;
-    if (!isReturn) return false;
-
-    const mode = String(t?.input_mode || '').trim();
-    if (mode === '手動') return false;
-    const isBarcode = mode === '條碼' || mode.includes('QR') || mode.includes('條碼') || Boolean(String(t?.raw_barcode || '').trim());
-    if (!isBarcode) return false;
-
-    const prescDate = extractHandoverPrescriptionDate(t);
-    if (!prescDate) return false;
-
-    const execDate = toTaipeiTimeStr(t?.taipeiTime || t?.created_at).substring(0, 10) || nowTaipeiStr().substring(0, 10);
-    return prescDate !== execDate;
-}
-
-function classifyHandoverItemModeSegment(t, station) {
-    if (isHandoverNonSameDayOpdReturn(t, station)) {
-        return '非當日退藥';
-    }
-    const act = String(t?.action_type || '').trim();
-    if (act) return act;
-    const cat = String(t?.record_category || '').trim();
-    if (cat === '調撥') return '一般調撥';
-    if (Number(t?.quantity) > 0) return '退藥';
-    return '調劑';
-}
-
-function getHandoverOrderNo(t) {
-    const isReturn = String(t?.action_type || '').includes('退藥') || Number(t?.quantity) > 0;
-    const val = isReturn
-        ? (t?.return_no || t?.prescribe_no || '')
-        : (t?.prescribe_no || t?.return_no || '');
-    return String(val || '').trim() || '-';
-}
-
-function compareHandoverOrderNoAsc(a, b) {
-    const noA = getHandoverOrderNo(a);
-    const noB = getHandoverOrderNo(b);
-    if (noA === '-' && noB === '-') return 0;
-    if (noA === '-') return 1;
-    if (noB === '-') return -1;
-    return noA.localeCompare(noB, undefined, { numeric: true, sensitivity: 'base' });
-}
-
 window.openHandoverDrugDetailModal = async function(invCode) {
     const targetInv = String(invCode || '').trim().toUpperCase();
     const row = currentHandoverCalcRows.find(r => String(r.inv_code || '').trim().toUpperCase() === targetInv);
@@ -1173,13 +1230,48 @@ window.openHandoverDrugDetailModal = async function(invCode) {
     const station = getCurrentStationName();
     const txList = Array.isArray(row.txList) ? row.txList : [];
 
+    const totalVal = Number(row.period_net_change ?? 0);
+    const transferVal = Number(row.transfer_qty ?? 0);
+    const usageVal = Number(row.dispense_qty ?? 0);
+    const nonSameDayRetVal = Number(row.non_same_day_return_qty ?? 0);
+
+    const summaryCardsHtml = `
+        <div class="row g-2 mb-3 text-center">
+            <div class="col-6 col-md-3">
+                <div class="border rounded p-2 bg-light">
+                    <div class="small text-muted">總合計</div>
+                    <div class="fw-bold font-monospace ${totalVal < 0 ? 'text-danger' : (totalVal > 0 ? 'text-success' : 'text-dark')}">${API.escapeHtml(formatSignedNum(totalVal))}</div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="border rounded p-2 bg-light">
+                    <div class="small text-muted">調撥量</div>
+                    <div class="fw-bold font-monospace text-primary">${API.escapeHtml(formatSignedNum(transferVal))}</div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="border rounded p-2 bg-light">
+                    <div class="small text-muted">耗用量（排除調撥）</div>
+                    <div class="fw-bold font-monospace ${usageVal < 0 ? 'text-danger' : (usageVal > 0 ? 'text-success' : 'text-dark')}">${API.escapeHtml(formatSignedNum(usageVal))}</div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="border rounded p-2 bg-light">
+                    <div class="small text-muted">非當日退藥</div>
+                    <div class="fw-bold font-monospace text-info text-dark">${API.escapeHtml(formatSignedNum(nonSameDayRetVal))}</div>
+                </div>
+            </div>
+        </div>
+    `;
+
     if (!txList.length) {
         await Swal.fire({
-            title: `${row.inv_code} - ${row.drug_name}`,
-            width: 780,
+            title: `📋 ${API.escapeHtml(row.inv_code)} - ${API.escapeHtml(row.drug_name)}`,
+            width: 860,
             html: `
                 <div class="text-start small">
-                    <div class="text-muted mb-2">統計區間：${API.escapeHtml(currentPeriodStartStr)} ～ ${API.escapeHtml(currentLockedEndStr)}</div>
+                    <div class="text-muted mb-2">統計區間（台灣時間）：<span class="font-monospace">${API.escapeHtml(currentPeriodStartStr)} ～ ${API.escapeHtml(currentLockedEndStr)}</span></div>
+                    ${summaryCardsHtml}
                     <div class="text-center text-muted py-4 border rounded bg-light">此區間無異動紀錄或為已封存快照</div>
                 </div>
             `,
@@ -1209,12 +1301,12 @@ window.openHandoverDrugDetailModal = async function(invCode) {
         });
 
         const segQtySum = segItems.reduce((sum, item) => sum + Number(item.delta ?? item.quantity ?? 0), 0);
-        const segSumSign = segQtySum > 0 ? `+${segQtySum}` : `${segQtySum}`;
+        const segSumSign = formatSignedNum(segQtySum);
         const hdrCls = segName === '非當日退藥' ? 'bg-info bg-opacity-25 text-dark' : 'bg-danger bg-opacity-10';
 
         const rowsHtml = segItems.map(t => {
             const deltaVal = Number(t.delta ?? t.quantity ?? 0);
-            const dSign = deltaVal > 0 ? `+${deltaVal}` : `${deltaVal}`;
+            const dSign = formatSignedNum(deltaVal);
             const dCls = deltaVal < 0 ? 'text-danger fw-bold' : (deltaVal > 0 ? 'text-success fw-bold' : 'text-muted');
             const prescDate = extractHandoverPrescriptionDate(t);
             const execDate = toTaipeiTimeStr(t.taipeiTime || t.created_at).substring(0, 10);
@@ -1280,7 +1372,8 @@ window.openHandoverDrugDetailModal = async function(invCode) {
                     統計區間（台灣時間）：<span class="font-monospace">${API.escapeHtml(currentPeriodStartStr)} ～ ${API.escapeHtml(currentLockedEndStr)}</span>
                     ｜項目模式（依領藥號由小到大）
                 </div>
-                <div style="max-height: 62vh; overflow-y: auto; padding-right: 2px;">
+                ${summaryCardsHtml}
+                <div style="max-height: 58vh; overflow-y: auto; padding-right: 2px;">
                     ${segmentsHtml}
                 </div>
             </div>
@@ -1306,11 +1399,18 @@ function renderHandoverInventoryTable(editable = true) {
         const diff = act - theo;
         const hasDiff = diff !== 0;
 
-        const netCls = row.period_net_change < 0 ? 'text-danger' : (row.period_net_change > 0 ? 'text-success' : 'text-secondary');
-        const netSign = row.period_net_change > 0 ? `+${row.period_net_change}` : `${row.period_net_change}`;
-        const subChangeHtml = row.isArchivedSnapshot
-            ? `<div class="text-muted" style="font-size:0.72rem;">已封存快照</div>`
-            : `<div class="text-muted" style="font-size:0.72rem;">調劑/退：${row.dispense_qty}｜調撥：${row.transfer_qty >= 0 ? '+' + row.transfer_qty : row.transfer_qty}</div>`;
+        const totalVal = Number(row.period_net_change ?? 0);
+        const transferVal = Number(row.transfer_qty ?? 0);
+        const usageVal = Number(row.dispense_qty ?? 0);
+        const nonSameDayRetVal = Number(row.non_same_day_return_qty ?? 0);
+
+        const netCls = totalVal < 0 ? 'text-danger' : (totalVal > 0 ? 'text-success' : 'text-secondary');
+        const subBreakdownHtml = `
+            <div class="text-muted" style="font-size:0.72rem; line-height:1.35;">
+                調撥量：<strong>${API.escapeHtml(formatSignedNum(transferVal))}</strong>｜耗用量(排除調撥)：<strong>${API.escapeHtml(formatSignedNum(usageVal))}</strong><br>
+                非當日退藥：<strong>${API.escapeHtml(formatSignedNum(nonSameDayRetVal))}</strong>
+            </div>
+        `;
 
         const diffText = hasDiff ? `差 ${diff > 0 ? '+' + diff : diff}` : '';
         const diffBadgeHtml = `<div id="${API.escapeHtml(diffId)}" class="mt-1 ${hasDiff ? '' : 'hidden'}"><span class="badge bg-warning text-dark">${API.escapeHtml(diffText)}</span></div>`;
@@ -1321,8 +1421,8 @@ function renderHandoverInventoryTable(editable = true) {
                 <td class="text-start fw-bold">${API.escapeHtml(row.drug_name)}</td>
                 <td class="fw-bold text-secondary">${row.prev_balance}</td>
                 <td>
-                    <div class="fw-bold ${netCls}">合計 ${netSign}</div>
-                    ${subChangeHtml}
+                    <div class="fw-bold ${netCls}">總合計 ${API.escapeHtml(formatSignedNum(totalVal))}</div>
+                    ${subBreakdownHtml}
                 </td>
                 <td class="fw-bold text-primary fs-6">${theo}</td>
                 <td>
@@ -1414,6 +1514,9 @@ function buildSnapshotPayload() {
         drug_name: r.drug_name,
         prev_balance: r.prev_balance,
         period_net_change: r.period_net_change,
+        transfer_qty: r.transfer_qty,
+        dispense_qty: r.dispense_qty,
+        non_same_day_return_qty: r.non_same_day_return_qty,
         theoretical_qty: r.current_balance,
         actual_qty: r.actual_qty
     }));
@@ -1589,78 +1692,136 @@ function getShiftBadgeStyleClass(shiftLabel) {
     return 'badge bg-secondary';
 }
 
+function buildHandoverHistoryRowHtml(item, latestValidId) {
+    const lockedAt = toTaipeiTimeStr(item.locked_end || item.created_at);
+    const startAt = toTaipeiTimeStr(item.period_start || item.created_at);
+    const endAt = toTaipeiTimeStr(item.locked_end || item.created_at);
+    const shiftLabel = normalizeShiftLabel(item.shift_type);
+    const shiftBadgeCls = getShiftBadgeStyleClass(shiftLabel);
+
+    const isLatestValidRow = Boolean(latestValidId && String(item.id) === latestValidId);
+    const isCompleted = item.check_status === '已完成';
+    const isVoid = item.check_status === '已作廢';
+
+    const voidReasonText = isVoid
+        ? (item.void_reason || item.cancel_reason || item.remark || '-')
+        : '-';
+
+    const updatedAtText = (item.updated_at || item.edited_at || item.completed_at)
+        ? toTaipeiTimeStr(item.updated_at || item.edited_at || item.completed_at)
+        : lockedAt;
+
+    const cachedVoidOp = isVoid ? lastVoidOperatorMap[String(item.id)] : '';
+    const updatedByText = cachedVoidOp
+        || item.updated_by_name
+        || item.void_by_name
+        || item.operator_name
+        || (isCompleted ? item.receiver_name : item.handover_name)
+        || '-';
+
+    const badgeCls = isCompleted
+        ? 'bg-success'
+        : (isVoid ? 'bg-secondary' : 'bg-warning text-dark');
+
+    const safeIdJs = escapeJsSingleQuote(item.id);
+    let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="openHandoverDetailById('${safeIdJs}')">詳細</button>`;
+
+    if (shiftLabel === '關門班' && isCompleted && !isVoid) {
+        const closeDate = (toTaipeiTimeStr(item.locked_end || item.period_start || item.created_at) || nowTaipeiStr()).substring(0, 10);
+        actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-dark me-1" onclick="openCtrlPrintReportByDate('${escapeJsSingleQuote(closeDate)}')">列印報表</button>`;
+    }
+
+    if (isLatestValidRow && !isVoid && !isCompleted) {
+        actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${safeIdJs}')">作廢</button>`;
+    }
+
+    return `
+        <tr class="${isVoid ? 'table-secondary text-muted' : ''}">
+            <td class="font-monospace small">${API.escapeHtml(lockedAt)}</td>
+            <td class="font-monospace small">${API.escapeHtml(startAt)}</td>
+            <td class="font-monospace small">${API.escapeHtml(endAt)}</td>
+            <td><span class="${shiftBadgeCls}">${API.escapeHtml(shiftLabel)}</span></td>
+            <td>${API.escapeHtml(item.handover_name || '-')}</td>
+            <td>${API.escapeHtml(item.receiver_name || '-')}</td>
+            <td class="text-start small">${API.escapeHtml(item.remark || '-')}</td>
+            <td class="text-start small text-danger">${API.escapeHtml(voidReasonText)}</td>
+            <td class="font-monospace small">${API.escapeHtml(updatedAtText)}</td>
+            <td class="small">${API.escapeHtml(updatedByText)}</td>
+            <td><span class="badge ${badgeCls}">${API.escapeHtml(item.check_status)}</span></td>
+            <td>${actionButtonsHtml}</td>
+        </tr>
+    `;
+}
+
 function renderHandoverHistory() {
     const tbody = document.getElementById('handoverHistTableBody');
     if (!tbody) return;
+
+    ensureHandoverHistoryFilterDefaults();
+    const startDate = (document.getElementById('hoHistStartDate')?.value || '').trim();
+    const endDate = (document.getElementById('hoHistEndDate')?.value || '').trim();
+    const statusFilter = (document.getElementById('hoHistStatusFilter')?.value || '非已作廢').trim();
 
     if (!window.handoverList || !window.handoverList.length) {
         tbody.innerHTML = '<tr><td colspan="12" class="text-muted py-4">尚無交接紀錄</td></tr>';
         return;
     }
 
+    const filtered = (window.handoverList || []).filter(item => {
+        if (!item) return false;
+        const st = String(item.check_status || '').trim();
+        if (statusFilter === '非已作廢' && st === '已作廢') return false;
+        if (statusFilter === '已作廢' && st !== '已作廢') return false;
+        if (statusFilter === '待核對' && st !== '待核對') return false;
+        if (statusFilter === '已完成' && st !== '已完成') return false;
+
+        const dateStr = toTaipeiTimeStr(item.locked_end || item.period_start || item.created_at || '').substring(0, 10);
+        if (startDate && dateStr && dateStr < startDate) return false;
+        if (endDate && dateStr && dateStr > endDate) return false;
+        return true;
+    });
+
+    if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="12" class="text-muted py-4">此篩選條件下尚無交接紀錄</td></tr>';
+        return;
+    }
+
+    // 依時間序遞增排列（由早到晚）
+    const sortedAsc = [...filtered].sort((a, b) => {
+        const ta = toTaipeiTimeStr(a.locked_end || a.created_at || '');
+        const tb = toTaipeiTimeStr(b.locked_end || b.created_at || '');
+        if (ta !== tb) return ta.localeCompare(tb);
+        return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+
     const latestValid = getLatestValidHandover();
     const latestValidId = latestValid ? String(latestValid.id) : '';
 
-    tbody.innerHTML = window.handoverList.map((item) => {
-        const lockedAt = toTaipeiTimeStr(item.locked_end || item.created_at);
-        const startAt = toTaipeiTimeStr(item.period_start || item.created_at);
-        const endAt = toTaipeiTimeStr(item.locked_end || item.created_at);
-        const shiftLabel = normalizeShiftLabel(item.shift_type);
-        const shiftBadgeCls = getShiftBadgeStyleClass(shiftLabel);
+    // 依日期分組（日期也依遞增順序）
+    const dateGroups = new Map();
+    sortedAsc.forEach(item => {
+        const dKey = toTaipeiTimeStr(item.locked_end || item.period_start || item.created_at || '').substring(0, 10) || '未指定日期';
+        if (!dateGroups.has(dKey)) dateGroups.set(dKey, []);
+        dateGroups.get(dKey).push(item);
+    });
 
-        const isLatestValidRow = Boolean(latestValidId && String(item.id) === latestValidId);
-        const isCompleted = item.check_status === '已完成';
-        const isVoid = item.check_status === '已作廢';
+    const isMultiDay = dateGroups.size > 1 || (startDate && endDate && startDate !== endDate);
+    let html = '';
 
-        const voidReasonText = isVoid
-            ? (item.void_reason || item.cancel_reason || item.remark || '-')
-            : '-';
-
-        const updatedAtText = (item.updated_at || item.edited_at || item.completed_at)
-            ? toTaipeiTimeStr(item.updated_at || item.edited_at || item.completed_at)
-            : lockedAt;
-
-        const cachedVoidOp = isVoid ? lastVoidOperatorMap[String(item.id)] : '';
-        const updatedByText = cachedVoidOp
-            || item.updated_by_name
-            || item.void_by_name
-            || item.operator_name
-            || (isCompleted ? item.receiver_name : item.handover_name)
-            || '-';
-
-        const badgeCls = isCompleted
-            ? 'bg-success'
-            : (isVoid ? 'bg-secondary' : 'bg-warning text-dark');
-
-        const safeIdJs = escapeJsSingleQuote(item.id);
-        let actionButtonsHtml = `<button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="openHandoverDetailById('${safeIdJs}')">詳細</button>`;
-
-        if (shiftLabel === '關門班' && isCompleted && !isVoid) {
-            const closeDate = (toTaipeiTimeStr(item.locked_end || item.period_start || item.created_at) || nowTaipeiStr()).substring(0, 10);
-            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-dark me-1" onclick="openCtrlPrintReportByDate('${escapeJsSingleQuote(closeDate)}')">列印報表</button>`;
+    dateGroups.forEach((items, dKey) => {
+        if (isMultiDay) {
+            html += `
+                <tr class="table-secondary">
+                    <td colspan="12" class="text-start fw-bold py-1 px-3">
+                        📅 日期：${API.escapeHtml(dKey)}（共 ${items.length} 筆，依時間序遞增）
+                    </td>
+                </tr>
+            `;
         }
+        html += items.map(item => buildHandoverHistoryRowHtml(item, latestValidId)).join('');
+    });
 
-        if (isLatestValidRow && !isVoid && !isCompleted) {
-            actionButtonsHtml += `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidHandover('${safeIdJs}')">作廢</button>`;
-        }
-
-        return `
-            <tr class="${isVoid ? 'table-secondary text-muted' : ''}">
-                <td class="font-monospace small">${API.escapeHtml(lockedAt)}</td>
-                <td class="font-monospace small">${API.escapeHtml(startAt)}</td>
-                <td class="font-monospace small">${API.escapeHtml(endAt)}</td>
-                <td><span class="${shiftBadgeCls}">${API.escapeHtml(shiftLabel)}</span></td>
-                <td>${API.escapeHtml(item.handover_name || '-')}</td>
-                <td>${API.escapeHtml(item.receiver_name || '-')}</td>
-                <td class="text-start small">${API.escapeHtml(item.remark || '-')}</td>
-                <td class="text-start small text-danger">${API.escapeHtml(voidReasonText)}</td>
-                <td class="font-monospace small">${API.escapeHtml(updatedAtText)}</td>
-                <td class="small">${API.escapeHtml(updatedByText)}</td>
-                <td><span class="badge ${badgeCls}">${API.escapeHtml(item.check_status)}</span></td>
-                <td>${actionButtonsHtml}</td>
-            </tr>
-        `;
-    }).join('');
+    tbody.innerHTML = html;
 }
 
 window.voidHandover = async function(id) {
