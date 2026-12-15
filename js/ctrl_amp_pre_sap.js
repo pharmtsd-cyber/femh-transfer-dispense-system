@@ -1,6 +1,6 @@
 // js/ctrl_amp_pre_sap.js
 (function () {
-    let ampDailyMap = new Map(); // key: `${dateStr}__${invUpper}`
+    let ampDailyMap = new Map(); // key: `${dateStr}__${invUpper}` -> { sap_qty, pre_sap_qty, updated_by_name, updated_at }
     let ampNotesList = [];      // 該 PI 藥品的歷程註記清單
     let currentAmpReport = null;
     let isAmpLoading = false;
@@ -142,6 +142,23 @@
         badge.textContent = dates.length ? `${dates.length} 天` : '待查詢';
     }
 
+    function parseNullableQty(raw) {
+        if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+        const n = Number(raw);
+        return isNaN(n) ? NaN : n;
+    }
+
+    function calcAmpPreSapDiff(actualVal, sapVal, preSapVal) {
+        const act = Number(actualVal ?? 0);
+        const sapNum = parseNullableQty(sapVal);
+        const preNum = parseNullableQty(preSapVal);
+        if ((sapNum !== null && isNaN(sapNum)) || (preNum !== null && isNaN(preNum))) {
+            return NaN;
+        }
+        if (sapNum === null && preNum === null) return null;
+        return act - (sapNum ?? 0) - (preNum ?? 0);
+    }
+
     async function loadPersistedAmpData(station, startDate, endDate) {
         ampDailyMap = new Map();
         ampNotesList = [];
@@ -159,10 +176,11 @@
             const d = String(item.work_date || '').trim().substring(0, 10);
             const inv = String(item.inv_code || '').trim().toUpperCase();
             if (!d || !inv) return;
+            const parsedSap = parseNullableQty(item.sap_qty);
+            const parsedPreSap = parseNullableQty(item.pre_sap_qty);
             ampDailyMap.set(`${d}__${inv}`, {
-                sap_qty: item.sap_qty === null || item.sap_qty === undefined || item.sap_qty === ''
-                    ? null
-                    : Number(item.sap_qty),
+                sap_qty: parsedSap !== null && !isNaN(parsedSap) ? parsedSap : null,
+                pre_sap_qty: parsedPreSap !== null && !isNaN(parsedPreSap) ? parsedPreSap : null,
                 updated_by_name: item.updated_by_name || '',
                 updated_at: item.updated_at || ''
             });
@@ -268,12 +286,16 @@
                 const sapQty = persisted && persisted.sap_qty !== null && !isNaN(persisted.sap_qty)
                     ? persisted.sap_qty
                     : null;
-                const diffQty = sapQty !== null ? (actualQty - sapQty) : null;
+                const preSapQty = persisted && persisted.pre_sap_qty !== null && !isNaN(persisted.pre_sap_qty)
+                    ? persisted.pre_sap_qty
+                    : null;
+                const diffQty = calcAmpPreSapDiff(actualQty, sapQty, preSapQty);
 
                 return {
                     date: dayStr,
                     actualQty,
                     sapQty,
+                    preSapQty,
                     diffQty,
                     isDirty: dirtySapKeys.has(key)
                 };
@@ -291,11 +313,11 @@
         return { station, dates, rows };
     }
 
-    function formatDiffDisplay(actualQty, sapQty) {
-        if (sapQty === null || sapQty === undefined || isNaN(sapQty)) {
+    function formatDiffDisplay(actualQty, sapQty, preSapQty) {
+        const diff = calcAmpPreSapDiff(actualQty, sapQty, preSapQty);
+        if (diff === null || diff === undefined || isNaN(diff)) {
             return { text: '-', cls: 'text-muted' };
         }
-        const diff = actualQty - sapQty;
         const text = diff > 0 ? `+${diff}` : String(diff);
         const cls = diff === 0 ? 'text-success fw-bold' : 'text-danger fw-bold';
         return { text, cls };
@@ -316,11 +338,11 @@
         });
 
         const dayGroupHeaders = dates
-            .map(d => `<th colspan="3" class="table-dark">${API.escapeHtml(d.substring(5))}</th>`)
+            .map(d => `<th colspan="4" class="table-dark">${API.escapeHtml(d.substring(5))}</th>`)
             .join('');
 
         const daySubHeaders = dates
-            .map(() => `<th>實際</th><th>SAP</th><th>帳差</th>`)
+            .map(() => `<th>實際</th><th>SAP</th><th>預入帳</th><th>帳差</th>`)
             .join('');
 
         const bodyHtml = filtered.length
@@ -332,7 +354,8 @@
                 const dayCells = r.dayCols.map(c => {
                     const key = `${c.date}__${String(r.inv_code).toUpperCase()}`;
                     const sapValText = c.sapQty !== null ? String(c.sapQty) : '';
-                    const diffInfo = formatDiffDisplay(c.actualQty, c.sapQty);
+                    const preSapValText = c.preSapQty !== null ? String(c.preSapQty) : '';
+                    const diffInfo = formatDiffDisplay(c.actualQty, c.sapQty, c.preSapQty);
                     const dirtyBorderCls = dirtySapKeys.has(key) ? 'border-warning bg-warning bg-opacity-10' : '';
 
                     return `
@@ -340,13 +363,26 @@
                         <td class="p-1">
                             <input type="number"
                                 class="form-control form-control-sm text-end font-monospace amp-sap-input ${dirtyBorderCls}"
-                                style="min-width: 68px;"
+                                style="min-width: 66px;"
+                                data-field="sap"
                                 data-key="${API.escapeHtml(key)}"
                                 data-date="${API.escapeHtml(c.date)}"
                                 data-inv="${API.escapeHtml(r.inv_code)}"
                                 data-actual="${c.actualQty}"
                                 value="${API.escapeHtml(sapValText)}"
                                 placeholder="SAP">
+                        </td>
+                        <td class="p-1">
+                            <input type="number"
+                                class="form-control form-control-sm text-end font-monospace amp-presap-input ${dirtyBorderCls}"
+                                style="min-width: 66px;"
+                                data-field="pre_sap"
+                                data-key="${API.escapeHtml(key)}"
+                                data-date="${API.escapeHtml(c.date)}"
+                                data-inv="${API.escapeHtml(r.inv_code)}"
+                                data-actual="${c.actualQty}"
+                                value="${API.escapeHtml(preSapValText)}"
+                                placeholder="預入帳">
                         </td>
                         <td class="text-end font-monospace amp-diff-cell ${diffInfo.cls}" data-key="${API.escapeHtml(key)}">${API.escapeHtml(diffInfo.text)}</td>
                     `;
@@ -370,7 +406,7 @@
                     </tr>
                 `;
             }).join('')
-            : `<tr><td colspan="${3 + dates.length * 3}" class="text-muted py-4">查無管制藥針劑品項</td></tr>`;
+            : `<tr><td colspan="${3 + dates.length * 4}" class="text-muted py-4">查無管制藥針劑品項</td></tr>`;
 
         container.innerHTML = `
             <table class="table table-bordered table-hover table-sm text-center align-middle small mb-0 bg-white">
@@ -393,30 +429,41 @@
         bindAmpTableEvents();
     }
 
-    // 僅更新記憶體暫存與該格帳差顯示，不重繪整張表、不打 API
+    // 僅更新記憶體暫存與該格帳差顯示（實際 - SAP - 預入帳），不重繪整張表、不打 API
     function stageSapDraftInMemory(inp) {
         const container = document.getElementById('ctrlAmpPreSapContainer');
         const key = inp.getAttribute('data-key');
         const dayStr = inp.getAttribute('data-date');
         const invUpper = String(inp.getAttribute('data-inv') || '').trim().toUpperCase();
         const actualQty = Number(inp.getAttribute('data-actual') || 0);
-        const rawVal = String(inp.value ?? '').trim();
-        const sapQty = rawVal === '' ? null : Number(rawVal);
+        const field = inp.getAttribute('data-field');
 
-        if (sapQty !== null && isNaN(sapQty)) {
+        const parsedNum = parseNullableQty(inp.value);
+        if (parsedNum !== null && isNaN(parsedNum)) {
             return { ok: false, message: '請輸入有效數字' };
         }
 
-        const prev = ampDailyMap.get(key);
-        const prevQty = prev ? prev.sap_qty : null;
-        if (prevQty !== sapQty) {
+        const prevEntry = ampDailyMap.get(key) || {
+            sap_qty: null,
+            pre_sap_qty: null,
+            updated_by_name: '',
+            updated_at: ''
+        };
+
+        const nextSap = field === 'sap' ? parsedNum : prevEntry.sap_qty;
+        const nextPreSap = field === 'pre_sap' ? parsedNum : prevEntry.pre_sap_qty;
+
+        if (prevEntry.sap_qty !== nextSap || prevEntry.pre_sap_qty !== nextPreSap) {
             ampDailyMap.set(key, {
-                sap_qty: sapQty,
+                sap_qty: nextSap,
+                pre_sap_qty: nextPreSap,
                 updated_by_name: window.currentUser?.name || window.currentUser?.empId || '',
                 updated_at: new Date().toISOString()
             });
             dirtySapKeys.add(key);
-            inp.classList.add('border-warning', 'bg-warning', 'bg-opacity-10');
+            container?.querySelectorAll(`input[data-key="${CSS.escape(key)}"]`).forEach(el => {
+                el.classList.add('border-warning', 'bg-warning', 'bg-opacity-10');
+            });
             updateSaveBtnState();
         }
 
@@ -424,14 +471,15 @@
             const row = currentAmpReport.rows.find(r => String(r.inv_code).toUpperCase() === invUpper);
             const col = row?.dayCols.find(c => c.date === dayStr);
             if (col) {
-                col.sapQty = sapQty;
-                col.diffQty = sapQty !== null ? (actualQty - sapQty) : null;
+                col.sapQty = nextSap;
+                col.preSapQty = nextPreSap;
+                col.diffQty = calcAmpPreSapDiff(actualQty, nextSap, nextPreSap);
             }
         }
 
         const diffCell = container?.querySelector(`.amp-diff-cell[data-key="${CSS.escape(key)}"]`);
         if (diffCell) {
-            const diffInfo = formatDiffDisplay(actualQty, sapQty);
+            const diffInfo = formatDiffDisplay(actualQty, nextSap, nextPreSap);
             diffCell.className = `text-end font-monospace amp-diff-cell ${diffInfo.cls}`;
             diffCell.textContent = diffInfo.text;
         }
@@ -439,18 +487,17 @@
         return { ok: true };
     }
 
-    // 按下「💾 儲存 SAP」時，才將所有暫存的 SAP 變更批次寫入後端
+    // 按下「💾 儲存 SAP」時，才將所有暫存的 SAP 與預入帳變更批次寫入後端
     async function persistDirtySapRecords() {
         if (isAmpSaving) return;
 
-        // 先把目前焦點所在欄位尚未觸發 input 的最新值也納入暫存
         const container = document.getElementById('ctrlAmpPreSapContainer');
-        container?.querySelectorAll('.amp-sap-input').forEach(inp => {
+        container?.querySelectorAll('.amp-sap-input, .amp-presap-input').forEach(inp => {
             stageSapDraftInMemory(inp);
         });
 
         if (!dirtySapKeys.size || !currentAmpReport) {
-            await Swal.fire({ icon: 'info', title: '沒有待儲存的 SAP 變更', timer: 1000, showConfirmButton: false });
+            await Swal.fire({ icon: 'info', title: '沒有待儲存的 SAP／預入帳變更', timer: 1000, showConfirmButton: false });
             return;
         }
 
@@ -470,6 +517,7 @@
                 const entry = ampDailyMap.get(key);
                 const actualQty = actualLookup.get(key) ?? 0;
                 const sapQty = entry ? entry.sap_qty : null;
+                const preSapQty = entry ? entry.pre_sap_qty : null;
 
                 await API.post('saveAmpPreSapDaily', {
                     station: '住院藥局',
@@ -477,6 +525,7 @@
                     inv_code: invUpper,
                     actual_qty: actualQty,
                     sap_qty: sapQty,
+                    pre_sap_qty: preSapQty,
                     operator_id: window.currentUser?.empId || '',
                     operator_name: window.currentUser?.name || ''
                 });
@@ -485,9 +534,9 @@
 
             updateSaveBtnState();
             await runAmpQueryAndSettle(false);
-            await Swal.fire({ icon: 'success', title: '已批次儲存 SAP 數量', timer: 1100, showConfirmButton: false });
+            await Swal.fire({ icon: 'success', title: '已批次儲存 SAP 與預入帳數量', timer: 1100, showConfirmButton: false });
         } catch (err) {
-            await Swal.fire('儲存失敗', err.message || '無法儲存 SAP 數量', 'error');
+            await Swal.fire('儲存失敗', err.message || '無法儲存 SAP 與預入帳數量', 'error');
         } finally {
             isAmpSaving = false;
         }
@@ -497,7 +546,7 @@
         const container = document.getElementById('ctrlAmpPreSapContainer');
         if (!container) return;
 
-        container.querySelectorAll('.amp-sap-input').forEach(inp => {
+        container.querySelectorAll('.amp-sap-input, .amp-presap-input').forEach(inp => {
             inp.addEventListener('input', () => {
                 stageSapDraftInMemory(inp);
             });
@@ -513,9 +562,11 @@
                 }
 
                 const dayStr = inp.getAttribute('data-date');
-                const sameDayInputs = Array.from(
-                    container.querySelectorAll(`.amp-sap-input[data-date="${CSS.escape(dayStr)}"]`)
-                );
+                const field = inp.getAttribute('data-field');
+                const selector = field === 'pre_sap'
+                    ? `.amp-presap-input[data-date="${CSS.escape(dayStr)}"]`
+                    : `.amp-sap-input[data-date="${CSS.escape(dayStr)}"]`;
+                const sameDayInputs = Array.from(container.querySelectorAll(selector));
                 const curIdx = sameDayInputs.indexOf(inp);
                 if (curIdx >= 0 && curIdx + 1 < sameDayInputs.length) {
                     const nextInp = sameDayInputs[curIdx + 1];
