@@ -62,7 +62,6 @@
         if (!clean) return '';
         const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
 
-        // 跳過第 0 段病歷號，比對 SYYYYMMDDHHmmss... 或 SYYYYMMDD
         for (const seg of parts.slice(1)) {
             const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
             if (mTs && isValidCalendarDate(mTs[1], mTs[2], mTs[3])) {
@@ -320,7 +319,7 @@
         const actHtml = renderActionCellWithSapGuard(r, 'voidCtrlReturnRecord');
 
         return `
-            <tr class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
+            <tr data-id="${API.escapeHtml(String(r.id ?? ''))}" data-raw-barcode="${API.escapeHtml(String(r.raw_barcode || ''))}" data-inv-code="${API.escapeHtml(String(r.inv_code || ''))}" data-drug-name="${API.escapeHtml(String(r.drug_name || ''))}" data-record-status="${API.escapeHtml(String(r.record_status || '正常'))}" class="${isVoid ? 'table-light text-muted text-decoration-line-through' : ''}">
                 <td class="font-monospace" title="${API.escapeHtml(tpDt)}">${API.escapeHtml(timePart)}</td>
                 <td>${formatWorkItemCell(r)}</td>
                 <td class="text-start">
@@ -365,6 +364,8 @@
             || `<tr><td colspan="10" class="text-muted py-3">${targetDate === todayStr ? '今日' : '昨日'}（${targetDate}）尚無管藥退藥或相關調撥紀錄</td></tr>`;
     }
 
+    window.ctrlRetRecentList = [];
+
     window.loadTodayCtrlRetList = async function () {
         const station = getCurrentStation();
         const startDate = getTaipeiDateStr(1);
@@ -383,6 +384,7 @@
                     && (String(r.action_type || '').includes('退藥') || Number(r.quantity || 0) > 0);
                 return isReturn || isRelatedCtrlTransfer(r, station);
             });
+            window.ctrlRetRecentList = ctrlRetRowsCache;
             renderCtrlReturnTable();
         } catch (err) {
             console.warn('載入管藥退藥紀錄失敗:', err);
@@ -401,6 +403,8 @@
         try {
             if (typeof window.voidTransactionWithAuth === 'function') {
                 await window.voidTransactionWithAuth(id, async () => {
+                    window.markBarcodeRecordVoided?.(id);
+                    if (target?.raw_barcode) window.markBarcodeRecordVoided?.(target.raw_barcode);
                     await window.loadTodayCtrlRetList();
                 });
                 return;
@@ -425,6 +429,8 @@
                 operator_id: window.currentUser?.empId || '',
                 operator_name: window.currentUser?.name || ''
             });
+            window.markBarcodeRecordVoided?.(id);
+            if (target?.raw_barcode) window.markBarcodeRecordVoided?.(target.raw_barcode);
             await window.loadTodayCtrlRetList();
             await Swal.fire({ icon: 'success', title: '已作廢', timer: 1100, showConfirmButton: false });
         } catch (err) {
@@ -460,7 +466,7 @@
 
         let succeeded = false;
         try {
-            await API.post('createTransaction', {
+            const createdRes = await API.post('createTransaction', {
                 record_category: '調劑',
                 station,
                 action_type: actionType,
@@ -479,6 +485,15 @@
                 operator_name: selectedRetOperator.name,
                 remark
             });
+
+            if (inputMode === '條碼' && rawBarcode) {
+                window.recordDuplicateBarcodeSuccess?.('ctrl-return', {
+                    id: createdRes?.id ?? '',
+                    raw_barcode: rawBarcode,
+                    inv_code: drug.inv_code,
+                    drug_name: drug.drug_name || ''
+                });
+            }
 
             checkCtrlRetWorkItemAlert();
             await window.loadTodayCtrlRetList();
@@ -694,6 +709,16 @@
                     : `找不到管制藥條碼或代碼「${API.escapeHtml(raw)}」`;
                 await Swal.fire('非管制藥或查無品項', msg, 'warning');
                 setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
+                return;
+            }
+
+            const canProceed = await window.checkDuplicateBarcodeBeforeProceed?.('ctrl-return', raw, {
+                inv_code: found.inv_code,
+                drug_name: found.drug_name || ''
+            });
+            if (canProceed === false) {
+                e.target.value = '';
+                setTimeout(() => { e.target.focus(); }, 0);
                 return;
             }
 
