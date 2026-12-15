@@ -967,12 +967,12 @@
             const detailBodyHtml = drugDetails.map(d => renderRowHtml(d, grpToken)).join('');
 
             const detailSubRowHtml = detailCount > 0
-                ? `<tr class="hidden" id="${API.escapeHtml(detailRowId)}" style="background-color:#fff8f8;">
-                    <td colspan="7" class="p-2 ps-4 border-start border-4 border-info">
-                        <div class="p-2 rounded border border-info bg-white">
+                ? `<tr class="hidden bg-light" id="${API.escapeHtml(detailRowId)}">
+                    <td colspan="7" class="p-2">
+                        <div class="border border-primary rounded p-2 bg-white">
                             <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 px-1 gap-2">
-                                <div class="small fw-bold text-primary">
-                                    ↳ 子層明細：${API.escapeHtml(row.inv_code || '')} - ${API.escapeHtml(row.drug_name || '')}（共 ${detailCount} 筆）
+                                <div class="small fw-bold text-dark">
+                                    ${API.escapeHtml(row.inv_code || '')} - ${API.escapeHtml(row.drug_name || '')}（共 ${detailCount} 筆）
                                 </div>
                                 <div class="d-flex gap-1">
                                     <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此藥品</button>
@@ -989,9 +989,9 @@
                     </td>
                 </tr>`
                 : '';
-
+            
             return `
-                <tr id="shiftMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : 'bg-white'} border-start border-4 border-danger" style="min-height: 76px;">
+                <tr id="shiftMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : 'bg-white'}">
                     <td class="fw-bold font-monospace py-2">
                         <div class="d-flex align-items-center justify-content-center gap-1">
                             <input type="checkbox" class="form-check-input ctrl-shift-drug-chk" data-group="${API.escapeHtml(grpToken)}" ${detailCount === 0 ? 'disabled' : ''}>
