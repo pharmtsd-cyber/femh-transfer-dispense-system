@@ -572,9 +572,9 @@
     }
 
     function sortQuerySegmentRows(list) {
-        const field = document.getElementById('ctrlQuerySortFieldSelect')?.value || 'time';
+        const field = document.getElementById('ctrlQuerySortFieldSelect')?.value || 'order_no';
         const dir = (document.getElementById('ctrlQuerySortDirSelect')?.value || 'asc') === 'desc' ? -1 : 1;
-
+    
         return [...(list || [])].sort((a, b) => {
             if (field === 'order_no') {
                 const cmp = compareOrderNoAsc(a, b);
