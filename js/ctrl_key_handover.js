@@ -383,7 +383,7 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
     return filtered.map((row) => {
         const isLatestOverall = Boolean(rows[0] && String(rows[0].id) === String(row.id));
         const hasOpenOrPickupAfterCustody = Boolean(
-            (row.open_pharmacist && row.open_time && (!row.custodian_time || r.open_time >= row.custodian_time)) ||
+            (row.open_pharmacist && row.open_time && (!row.custodian_time || row.open_time >= row.custodian_time)) ||
             (row.pickup_pharmacist && row.pickup_time && (!row.custodian_time || row.pickup_time >= row.custodian_time))
         );
 
