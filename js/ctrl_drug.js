@@ -382,6 +382,48 @@
         });
     }
 
+    function setCtrlStandardInputControlsHidden(hidden) {
+        const modeBarRadio = document.getElementById('ctrlModeBarcode');
+        const modeManRadio = document.getElementById('ctrlModeManual');
+
+        [modeBarRadio, modeManRadio].forEach((el) => {
+            if (!el) return;
+            const group = el.closest('.btn-group, .form-check-inline, [role="group"], label');
+            if (group) {
+                group.classList.toggle('hidden', hidden);
+            } else {
+                el.classList.toggle('hidden', hidden);
+            }
+        });
+
+        if (modeBarRadio && modeManRadio) {
+            let cur = modeBarRadio.parentElement;
+            while (cur && cur !== document.body) {
+                if (cur.contains(modeManRadio) && cur.tagName !== 'FORM') {
+                    const hasOtherMainForm = cur.querySelector('#ctrlActionType, #ctrlOperatorSearchInput');
+                    if (!hasOtherMainForm && cur.children.length <= 4) {
+                        cur.classList.toggle('hidden', hidden);
+                        break;
+                    }
+                }
+                cur = cur.parentElement;
+            }
+        }
+    }
+
+    function setCtrlReturnExtraFieldsHidden(hidden) {
+        ['ctrlManualPatientNo', 'ctrlManualPrescribeNo', 'ctrlManualPrescribeDate'].forEach((id) => {
+            const inp = document.getElementById(id);
+            if (!inp) return;
+            const wrap = inp.closest('.col-md-3, .col-md-4, .col-sm-6, .col, .mb-2, .mb-3, .form-group');
+            if (wrap) {
+                wrap.classList.toggle('hidden', hidden);
+            } else {
+                inp.classList.toggle('hidden', hidden);
+            }
+        });
+    }
+
     function syncWorkItemFormLayout() {
         const mode = getIpdSpecialMode();
         const batchSec = document.getElementById('ctrlIpdBatchSection');
@@ -394,6 +436,8 @@
         const subHintEl = document.getElementById('ctrlIpdBatchSubHint');
 
         if (mode === 'BATCH_PO' || mode === 'BATCH_PI') {
+            setCtrlStandardInputControlsHidden(true);
+            setCtrlReturnExtraFieldsHidden(false);
             batchSec?.classList.remove('hidden');
             piReturnBox?.classList.add('hidden');
             barcodeSec?.classList.add('hidden');
@@ -414,9 +458,11 @@
             return;
         }
 
-        // 非批次項目：自動還原標準刷條碼／手動表單
+        // 非批次項目：自動還原標準表單
         batchSec?.classList.add('hidden');
         if (mode === 'PI_RETURN_MANUAL') {
+            setCtrlStandardInputControlsHidden(true);
+            setCtrlReturnExtraFieldsHidden(true);
             if (modeManualRadio) modeManualRadio.checked = true;
             if (modeBarcodeRadio) modeBarcodeRadio.checked = false;
             barcodeSec?.classList.add('hidden');
@@ -426,6 +472,8 @@
             const pDateEl = document.getElementById('ctrlManualPrescribeDate');
             if (pDateEl && !pDateEl.value) pDateEl.value = getTaipeiDateStr(0);
         } else {
+            setCtrlStandardInputControlsHidden(false);
+            setCtrlReturnExtraFieldsHidden(false);
             piReturnBox?.classList.add('hidden');
             if (modeManualRadio?.checked) {
                 barcodeSec?.classList.add('hidden');
@@ -823,7 +871,12 @@
         const pDateEl = document.getElementById('ctrlManualPrescribeDate');
         if (pDateEl && !pDateEl.value) pDateEl.value = getTaipeiDateStr(0);
         document.getElementById('ctrlManualQtySection')?.classList.remove('hidden');
-        document.getElementById('ctrlManualPatientNo')?.focus();
+
+        if (getIpdSpecialMode() === 'PI_RETURN_MANUAL') {
+            document.getElementById('ctrlManualQtyInput')?.focus();
+        } else {
+            document.getElementById('ctrlManualPatientNo')?.focus();
+        }
     }
 
     window.initCtrlDrugSection = function () {
