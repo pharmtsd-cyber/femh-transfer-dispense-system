@@ -268,6 +268,41 @@
         return true;
     }
 
+    // 公用機台操作藥師選取完成後，接上與個人鎖定模式一致的游標切換
+    function advanceFocusAfterPublicOperatorPicked() {
+        if (window.workMode !== 'public') return;
+        const mode = getIpdSpecialMode();
+        if (mode === 'BATCH_PO' || mode === 'BATCH_PI') {
+            const filterInp = document.getElementById('ctrlIpdBatchFilterInput');
+            const firstQtyInp = document.querySelector('#ctrlIpdBatchListBody .ipd-batch-qty-input');
+            setTimeout(() => {
+                if (filterInp && !filterInp.closest('.hidden')) {
+                    filterInp.focus();
+                } else {
+                    firstQtyInp?.focus();
+                }
+            }, 0);
+            return;
+        }
+
+        const isManual = mode === 'PI_RETURN_MANUAL' || Boolean(document.getElementById('ctrlModeManual')?.checked);
+        if (isManual) {
+            const drugInp = document.getElementById('ctrlDrugSearchInput');
+            setTimeout(() => {
+                drugInp?.focus();
+                if (mode === 'PI_RETURN_MANUAL') {
+                    renderPiReturnMatches(drugInp?.value || '');
+                }
+            }, 0);
+        } else {
+            const barInp = document.getElementById('ctrlBarcodeInput');
+            setTimeout(() => {
+                barInp?.focus();
+                barInp?.select?.();
+            }, 0);
+        }
+    }
+
     let defaultCtrlActionType = '';
 
     function ensureCtrlWorkItemAlertEl() {
@@ -451,7 +486,6 @@
         const subHintEl = document.getElementById('ctrlIpdBatchSubHint');
         const drugInp = document.getElementById('ctrlDrugSearchInput');
 
-        // 永遠隱藏額外藍字下拉框，維持與線上調劑一致的版面
         piReturnBox?.classList.add('hidden');
 
         if (mode === 'BATCH_PO' || mode === 'BATCH_PI') {
@@ -479,7 +513,6 @@
         batchSec?.classList.add('hidden');
 
         if (mode === 'PI_RETURN_MANUAL') {
-            // 管針調還：強制手動搜尋，範圍僅限管制藥針劑（PI 開頭）
             setCtrlStandardInputControlsHidden(true);
             setCtrlReturnExtraFieldsHidden(true);
             if (modeManualRadio) modeManualRadio.checked = true;
@@ -496,7 +529,6 @@
             const pDateEl = document.getElementById('ctrlManualPrescribeDate');
             if (pDateEl && !pDateEl.value) pDateEl.value = getTaipeiDateStr(0);
         } else {
-            // 切回線上調劑或其他一般項目：還原切換按鈕並預設「刷條碼輸入」
             setCtrlStandardInputControlsHidden(false);
             setCtrlReturnExtraFieldsHidden(false);
             if (drugInp) {
@@ -684,6 +716,17 @@
         if (preInp) preInp.value = '';
         if (dateInp) dateInp.value = getTaipeiDateStr(0);
         document.getElementById('ctrlManualQtySection')?.classList.add('hidden');
+    }
+
+    function resetDrugSearchInputAndFocus() {
+        resetManualDispenseFields();
+        const drugInp = document.getElementById('ctrlDrugSearchInput');
+        setTimeout(() => {
+            drugInp?.focus();
+            if (getIpdSpecialMode() === 'PI_RETURN_MANUAL') {
+                renderPiReturnMatches('');
+            }
+        }, 0);
     }
 
     async function submitCtrlDispense({ drug, qty, inputMode, rawBarcode = '', prescribeDate = '', patientNo = '', prescribeNo = '' }) {
@@ -913,6 +956,13 @@
             syncWorkItemFormLayout();
         });
 
+        // 手動搜尋藥品輸入框旁的重置按鈕：清空並把游標放回輸入框
+        document.getElementById('ctrlResetDrugBtn')?.addEventListener('click', resetDrugSearchInputAndFocus);
+        if (drugInp && !document.getElementById('ctrlResetDrugBtn')) {
+            const adjReset = drugInp.parentElement?.querySelector('button[id*="ResetDrug"], button[id*="ClearDrug"]');
+            adjReset?.addEventListener('click', resetDrugSearchInputAndFocus);
+        }
+
         document.getElementById('ctrlIpdBatchFilterInput')?.addEventListener('input', () => {
             const mode = getIpdSpecialMode();
             if (mode === 'BATCH_PO') renderIpdBatchTable('PO');
@@ -960,6 +1010,7 @@
             }
             document.getElementById('ctrlBarcodeSection')?.classList.remove('hidden');
             document.getElementById('ctrlManualSection')?.classList.add('hidden');
+            setTimeout(() => { document.getElementById('ctrlBarcodeInput')?.focus(); }, 0);
         });
 
         document.getElementById('ctrlModeManual')?.addEventListener('change', () => {
@@ -967,6 +1018,12 @@
             document.getElementById('ctrlManualSection')?.classList.remove('hidden');
             const pDateEl = document.getElementById('ctrlManualPrescribeDate');
             if (pDateEl && !pDateEl.value) pDateEl.value = getTaipeiDateStr(0);
+            setTimeout(() => {
+                drugInp?.focus();
+                if (getIpdSpecialMode() === 'PI_RETURN_MANUAL') {
+                    renderPiReturnMatches(drugInp?.value || '');
+                }
+            }, 0);
         });
 
         document.getElementById('ctrlResetOperatorBtn')?.addEventListener('click', () => {
@@ -1005,6 +1062,7 @@
                     if (disp) disp.textContent = `已選藥師：${u.name} (${u.user_id})`;
                     opList.innerHTML = '';
                     opActiveIdx = -1;
+                    advanceFocusAfterPublicOperatorPicked();
                 });
                 div.addEventListener('mouseenter', () => {
                     opActiveIdx = idx;
@@ -1037,7 +1095,6 @@
             }
         });
 
-        // 管針調還模式下，點選搜尋框即展開所有 PI 針劑管制藥清單供直接點選
         drugInp?.addEventListener('focus', () => {
             if (getIpdSpecialMode() === 'PI_RETURN_MANUAL') {
                 renderPiReturnMatches(drugInp.value);
