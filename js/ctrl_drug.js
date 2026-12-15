@@ -299,28 +299,6 @@
         }
     }
 
-    function populateIpdPiReturnSelect(filterQuery = '') {
-        const sel = document.getElementById('ctrlIpdPiSelect');
-        if (!sel) return;
-        const q = String(filterQuery || '').trim().toUpperCase();
-        const piList = getIpdScopedCtrlDrugs('PI').filter(d => {
-            if (!q) return true;
-            return (d.inv_code || '').toUpperCase().includes(q) ||
-                (d.price_code || '').toUpperCase().includes(q) ||
-                (d.drug_name || '').toUpperCase().includes(q);
-        });
-
-        const prevVal = selectedCtrlDrug?.inv_code || sel.value;
-        sel.innerHTML = `<option value="">-- 請選擇針劑管制藥（PI 開頭，共 ${piList.length} 項）--</option>` +
-            piList.map(d => `<option value="${API.escapeHtml(d.inv_code)}">${API.escapeHtml(d.inv_code)}｜${API.escapeHtml(d.drug_name)}</option>`).join('');
-
-        if (prevVal && piList.some(d => String(d.inv_code).toUpperCase() === String(prevVal).toUpperCase())) {
-            sel.value = prevVal;
-        } else {
-            sel.value = '';
-        }
-    }
-
     async function renderIpdBatchTable(prefix) {
         const tbody = document.getElementById('ctrlIpdBatchListBody');
         if (!tbody) return;
@@ -424,6 +402,43 @@
         });
     }
 
+    function renderPiReturnMatches(queryStr = '') {
+        const drugInp = document.getElementById('ctrlDrugSearchInput');
+        const drugList = document.getElementById('ctrl-autocomplete-list');
+        if (!drugInp || !drugList) return;
+
+        const q = String(queryStr || '').trim().toUpperCase();
+        const pool = getIpdScopedCtrlDrugs('PI');
+        const matches = q
+            ? pool.filter(d =>
+                (d.price_code || '').toUpperCase().includes(q) ||
+                (d.inv_code || '').toUpperCase().includes(q) ||
+                (d.drug_name || '').toUpperCase().includes(q)
+            )
+            : pool;
+
+        drugList.innerHTML = '';
+        drugActiveIdx = -1;
+
+        matches.slice(0, 30).forEach((d, idx) => {
+            const div = document.createElement('div');
+            div.className = 'autocomplete-item p-2 border-bottom';
+            div.style.cursor = 'pointer';
+            div.innerHTML = `<strong>${API.escapeHtml(d.inv_code)}</strong>｜${API.escapeHtml(d.drug_name)}`;
+            div.addEventListener('click', () => selectCtrlDrugItem(d, drugInp, drugList));
+            div.addEventListener('mouseenter', () => {
+                drugActiveIdx = idx;
+                highlightAutocomplete(drugList, drugActiveIdx);
+            });
+            drugList.appendChild(div);
+        });
+
+        if (matches.length) {
+            drugActiveIdx = 0;
+            highlightAutocomplete(drugList, 0);
+        }
+    }
+
     function syncWorkItemFormLayout() {
         const mode = getIpdSpecialMode();
         const batchSec = document.getElementById('ctrlIpdBatchSection');
@@ -434,12 +449,15 @@
         const modeManualRadio = document.getElementById('ctrlModeManual');
         const titleEl = document.getElementById('ctrlIpdBatchTitle');
         const subHintEl = document.getElementById('ctrlIpdBatchSubHint');
+        const drugInp = document.getElementById('ctrlDrugSearchInput');
+
+        // 永遠隱藏額外藍字下拉框，維持與線上調劑一致的版面
+        piReturnBox?.classList.add('hidden');
 
         if (mode === 'BATCH_PO' || mode === 'BATCH_PI') {
             setCtrlStandardInputControlsHidden(true);
             setCtrlReturnExtraFieldsHidden(false);
             batchSec?.classList.remove('hidden');
-            piReturnBox?.classList.add('hidden');
             barcodeSec?.classList.add('hidden');
             manualSec?.classList.add('hidden');
 
@@ -458,31 +476,36 @@
             return;
         }
 
-        // 非批次項目：自動還原標準表單
         batchSec?.classList.add('hidden');
+
         if (mode === 'PI_RETURN_MANUAL') {
+            // 管針調還：強制手動搜尋，範圍僅限管制藥針劑（PI 開頭）
             setCtrlStandardInputControlsHidden(true);
             setCtrlReturnExtraFieldsHidden(true);
             if (modeManualRadio) modeManualRadio.checked = true;
             if (modeBarcodeRadio) modeBarcodeRadio.checked = false;
             barcodeSec?.classList.add('hidden');
             manualSec?.classList.remove('hidden');
-            piReturnBox?.classList.remove('hidden');
-            populateIpdPiReturnSelect(document.getElementById('ctrlDrugSearchInput')?.value || '');
+
+            if (selectedCtrlDrug && !String(selectedCtrlDrug.inv_code || '').toUpperCase().startsWith('PI')) {
+                resetManualDispenseFields();
+            }
+            if (drugInp) {
+                drugInp.placeholder = '僅限管制藥針劑 (PI開頭)，點選或輸入關鍵字篩選...';
+            }
             const pDateEl = document.getElementById('ctrlManualPrescribeDate');
             if (pDateEl && !pDateEl.value) pDateEl.value = getTaipeiDateStr(0);
         } else {
+            // 切回線上調劑或其他一般項目：還原切換按鈕並預設「刷條碼輸入」
             setCtrlStandardInputControlsHidden(false);
             setCtrlReturnExtraFieldsHidden(false);
-            piReturnBox?.classList.add('hidden');
-            if (modeManualRadio?.checked) {
-                barcodeSec?.classList.add('hidden');
-                manualSec?.classList.remove('hidden');
-            } else {
-                if (modeBarcodeRadio) modeBarcodeRadio.checked = true;
-                barcodeSec?.classList.remove('hidden');
-                manualSec?.classList.add('hidden');
+            if (drugInp) {
+                drugInp.placeholder = '輸入批價碼、藥品代碼或藥品名稱...';
             }
+            if (modeBarcodeRadio) modeBarcodeRadio.checked = true;
+            if (modeManualRadio) modeManualRadio.checked = false;
+            barcodeSec?.classList.remove('hidden');
+            manualSec?.classList.add('hidden');
         }
     }
 
@@ -650,14 +673,12 @@
         drugActiveIdx = -1;
         const drugInp = document.getElementById('ctrlDrugSearchInput');
         const drugList = document.getElementById('ctrl-autocomplete-list');
-        const piSel = document.getElementById('ctrlIpdPiSelect');
         const qtyInp = document.getElementById('ctrlManualQtyInput');
         const patInp = document.getElementById('ctrlManualPatientNo');
         const preInp = document.getElementById('ctrlManualPrescribeNo');
         const dateInp = document.getElementById('ctrlManualPrescribeDate');
         if (drugInp) drugInp.value = '';
         if (drugList) drugList.innerHTML = '';
-        if (piSel) piSel.value = '';
         if (qtyInp) qtyInp.value = '';
         if (patInp) patInp.value = '';
         if (preInp) preInp.value = '';
@@ -753,7 +774,6 @@
             return;
         }
 
-        // 先完整檢查所有輸入與結存
         const selectedItems = [];
         for (const d of scopedDrugs) {
             const invKey = String(d.inv_code || '').trim().toUpperCase();
@@ -862,10 +882,6 @@
         drugActiveIdx = -1;
         if (drugInp) drugInp.value = `${d.inv_code} - ${d.drug_name}`;
         if (drugList) drugList.innerHTML = '';
-        const piSel = document.getElementById('ctrlIpdPiSelect');
-        if (piSel && String(d.inv_code || '').toUpperCase().startsWith('PI')) {
-            piSel.value = d.inv_code;
-        }
         const sel = document.getElementById('ctrlManualSelectedDrug');
         if (sel) sel.textContent = `${d.inv_code} - ${d.drug_name}`;
         const pDateEl = document.getElementById('ctrlManualPrescribeDate');
@@ -895,19 +911,6 @@
         document.getElementById('ctrlActionType')?.addEventListener('change', () => {
             checkCtrlWorkItemAlert();
             syncWorkItemFormLayout();
-        });
-
-        document.getElementById('ctrlIpdPiSelect')?.addEventListener('change', (e) => {
-            const code = String(e.target.value || '').trim().toUpperCase();
-            if (!code) {
-                selectedCtrlDrug = null;
-                document.getElementById('ctrlManualQtySection')?.classList.add('hidden');
-                return;
-            }
-            const found = getIpdScopedCtrlDrugs('PI').find(d => String(d.inv_code || '').toUpperCase() === code);
-            if (found) {
-                selectCtrlDrugItem(found, drugInp, drugList);
-            }
         });
 
         document.getElementById('ctrlIpdBatchFilterInput')?.addEventListener('input', () => {
@@ -950,6 +953,11 @@
         });
 
         document.getElementById('ctrlModeBarcode')?.addEventListener('change', () => {
+            if (getIpdSpecialMode() === 'PI_RETURN_MANUAL') {
+                const modeManualRadio = document.getElementById('ctrlModeManual');
+                if (modeManualRadio) modeManualRadio.checked = true;
+                return;
+            }
             document.getElementById('ctrlBarcodeSection')?.classList.remove('hidden');
             document.getElementById('ctrlManualSection')?.classList.add('hidden');
         });
@@ -957,10 +965,6 @@
         document.getElementById('ctrlModeManual')?.addEventListener('change', () => {
             document.getElementById('ctrlBarcodeSection')?.classList.add('hidden');
             document.getElementById('ctrlManualSection')?.classList.remove('hidden');
-            if (getIpdSpecialMode() === 'PI_RETURN_MANUAL') {
-                document.getElementById('ctrlIpdPiReturnScopeBox')?.classList.remove('hidden');
-                populateIpdPiReturnSelect(drugInp?.value || '');
-            }
             const pDateEl = document.getElementById('ctrlManualPrescribeDate');
             if (pDateEl && !pDateEl.value) pDateEl.value = getTaipeiDateStr(0);
         });
@@ -1033,6 +1037,13 @@
             }
         });
 
+        // 管針調還模式下，點選搜尋框即展開所有 PI 針劑管制藥清單供直接點選
+        drugInp?.addEventListener('focus', () => {
+            if (getIpdSpecialMode() === 'PI_RETURN_MANUAL') {
+                renderPiReturnMatches(drugInp.value);
+            }
+        });
+
         drugInp?.addEventListener('input', () => {
             const q = drugInp.value.trim().toUpperCase();
             drugActiveIdx = -1;
@@ -1041,12 +1052,12 @@
 
             const isPiReturnOnly = getIpdSpecialMode() === 'PI_RETURN_MANUAL';
             if (isPiReturnOnly) {
-                populateIpdPiReturnSelect(q);
+                renderPiReturnMatches(q);
+                return;
             }
 
             if (!q) return;
-            const pool = isPiReturnOnly ? getIpdScopedCtrlDrugs('PI') : getActiveCtrlDrugsOnly();
-            const matches = pool.filter(d =>
+            const matches = getActiveCtrlDrugsOnly().filter(d =>
                 (d.price_code || '').toUpperCase().includes(q) ||
                 (d.inv_code || '').toUpperCase().includes(q) ||
                 (d.drug_name || '').toUpperCase().includes(q)
