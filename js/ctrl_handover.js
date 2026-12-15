@@ -1400,17 +1400,7 @@ function renderHandoverInventoryTable(editable = true) {
         const hasDiff = diff !== 0;
 
         const totalVal = Number(row.period_net_change ?? 0);
-        const transferVal = Number(row.transfer_qty ?? 0);
-        const usageVal = Number(row.dispense_qty ?? 0);
-        const nonSameDayRetVal = Number(row.non_same_day_return_qty ?? 0);
-
         const netCls = totalVal < 0 ? 'text-danger' : (totalVal > 0 ? 'text-success' : 'text-secondary');
-        const subBreakdownHtml = `
-            <div class="text-muted" style="font-size:0.72rem; line-height:1.35;">
-                調撥量：<strong>${API.escapeHtml(formatSignedNum(transferVal))}</strong>｜耗用量(排除調撥)：<strong>${API.escapeHtml(formatSignedNum(usageVal))}</strong><br>
-                非當日退藥：<strong>${API.escapeHtml(formatSignedNum(nonSameDayRetVal))}</strong>
-            </div>
-        `;
 
         const diffText = hasDiff ? `差 ${diff > 0 ? '+' + diff : diff}` : '';
         const diffBadgeHtml = `<div id="${API.escapeHtml(diffId)}" class="mt-1 ${hasDiff ? '' : 'hidden'}"><span class="badge bg-warning text-dark">${API.escapeHtml(diffText)}</span></div>`;
@@ -1422,7 +1412,6 @@ function renderHandoverInventoryTable(editable = true) {
                 <td class="fw-bold text-secondary">${row.prev_balance}</td>
                 <td>
                     <div class="fw-bold ${netCls}">總合計 ${API.escapeHtml(formatSignedNum(totalVal))}</div>
-                    ${subBreakdownHtml}
                 </td>
                 <td class="fw-bold text-primary fs-6">${theo}</td>
                 <td>
