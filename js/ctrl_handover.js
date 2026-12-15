@@ -2095,6 +2095,18 @@ async function handleConfirmHandoverClick() {
             snapshot
         });
 
+        if (shiftType === '開門班' && (station === '門診藥局' || station === '住院藥局')) {
+            const pickupTime = nowTaipeiStr();
+            const openDate = (toTaipeiTimeStr(lockedEnd || periodStart) || pickupTime).substring(0, 10);
+            await window.recordKeyPickupFromOpenShift?.({
+                station,
+                date: openDate,
+                pickupPharmacist: receiverName || receiverEmpId,
+                pickupEmpId: receiverEmpId,
+                pickupTime
+            });
+        }
+
         actualQtyDraftMap = {};
         activeViewingHandoverId = targetId;
         lastRenderedRemarkHandoverId = null;
