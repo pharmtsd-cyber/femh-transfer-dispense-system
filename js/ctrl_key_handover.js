@@ -158,7 +158,6 @@ function buildStationKeyRowsFromHandovers(station, handoverList, dbStationRows =
         prev.close_pharmacist = closeRec ? closeRec.pharmacist : '';
         prev.close_time = closeRec ? closeRec.time : '';
 
-        // 若開門班已完成但尚未寫入取走鑰匙紀錄，自動帶入開門班接班人與時間
         if (openRec && !prev.pickup_pharmacist && !prev.pickup_time) {
             prev.pickup_pharmacist = openRec.pharmacist;
             prev.pickup_emp_id = openRec.empId || '';
@@ -384,7 +383,7 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
     return filtered.map((row) => {
         const isLatestOverall = Boolean(rows[0] && String(rows[0].id) === String(row.id));
         const hasOpenOrPickupAfterCustody = Boolean(
-            (row.open_pharmacist && row.open_time && (!row.custodian_time || row.open_time >= row.custodian_time)) ||
+            (row.open_pharmacist && row.open_time && (!row.custodian_time || r.open_time >= row.custodian_time)) ||
             (row.pickup_pharmacist && row.pickup_time && (!row.custodian_time || row.pickup_time >= row.custodian_time))
         );
 
@@ -394,10 +393,6 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
         } else if (hasOpenOrPickupAfterCustody) {
             statusBadge = '<span class="badge bg-success">已取走鑰匙／開門啟用</span>';
         }
-
-        const pickupInfoHtml = (row.pickup_pharmacist || row.pickup_time)
-            ? `<div class="small text-success mt-1 fw-bold">取走鑰匙：${API.escapeHtml(row.pickup_pharmacist || '-')}（${API.escapeHtml(row.pickup_time || '-')}）</div>`
-            : '';
 
         const safeIdJs = escapeJsSingleQuote(row.id);
         let actionBtn = '';
@@ -422,7 +417,7 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
                 <td class="font-monospace small">${API.escapeHtml(row.close_time || '-')}</td>
                 <td class="fw-bold text-primary">${API.escapeHtml(row.custodian_pharmacist || '-')}</td>
                 <td class="font-monospace small">${API.escapeHtml(row.custodian_time || '-')}</td>
-                <td>${statusBadge}${pickupInfoHtml}</td>
+                <td>${statusBadge}</td>
                 <td>${actionBtn}</td>
             </tr>
         `;
