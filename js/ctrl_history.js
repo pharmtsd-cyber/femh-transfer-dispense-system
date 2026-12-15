@@ -1,11 +1,12 @@
-// js/ctrl_history.js 
+// js/ctrl_history.js
 (function () {
-    let ctrlHistMode = 'review'; // 'review' (項目模式) | 'list' (時間模式)
+    let ctrlHistMode = 'shift'; // 'shift' (交班模式) | 'review' (項目模式) | 'list' (時間模式)
     let ctrlHistRowsCache = [];
+    let shiftCalcRowsCache = [];
     let selectedCtrlHistIds = new Set();
     let overridePeriodBounds = null;
     let isBatchReviewBusy = false;
-    let selectedFilterDrug = null; // { inv_code, price_code, drug_name }
+    let selectedFilterDrug = null;
     let drugDropdownActiveIdx = -1;
 
     function compareDrugCode(a, b) {
@@ -26,115 +27,6 @@
 
     function getCurrentStationName() {
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
-    }
-
-    function isReturnRecord(r) {
-        return String(r?.action_type || '').includes('退藥') || Number(r?.quantity) > 0;
-    }
-
-    function getOrderNoText(r) {
-        const isReturn = isReturnRecord(r);
-        const val = isReturn
-            ? (r.return_no || r.prescribe_no || '')
-            : (r.prescribe_no || r.return_no || '');
-        return String(val || '').trim() || '-';
-    }
-
-    function compareOrderNoAsc(a, b) {
-        const noA = getOrderNoText(a);
-        const noB = getOrderNoText(b);
-        if (noA === '-' && noB === '-') return 0;
-        if (noA === '-') return 1;
-        if (noB === '-') return -1;
-        return noA.localeCompare(noB, undefined, { numeric: true, sensitivity: 'base' });
-    }
-
-    function getPatientNoText(r) {
-        return String(r.patient_no || '').trim() || '-';
-    }
-
-    function normalizeDateStr(raw) {
-        const s = String(raw || '').trim();
-        if (!s) return '';
-        const mDash = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-        if (mDash) {
-            return `${mDash[1]}-${mDash[2].padStart(2, '0')}-${mDash[3].padStart(2, '0')}`;
-        }
-        const mCompact = s.match(/^(\d{4})(\d{2})(\d{2})/);
-        if (mCompact) {
-            return `${mCompact[1]}-${mCompact[2]}-${mCompact[3]}`;
-        }
-        return '';
-    }
-
-    function isValidCalendarDate(yStr, mStr, dStr) {
-        const y = Number(yStr);
-        const m = Number(mStr);
-        const d = Number(dStr);
-        if (y < 1990 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
-        const dt = new Date(Date.UTC(y, m - 1, d));
-        return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === m && dt.getUTCDate() === d;
-    }
-
-    function extractPrescriptionDateFromRow(r) {
-        const direct = normalizeDateStr(r?.prescribe_date);
-        if (direct) return direct;
-
-        const rawBc = String(r?.raw_barcode || '').trim();
-        if (!rawBc) return '';
-
-        const segs = rawBc.split(';').map(x => x.trim());
-        const candidates = segs.slice(1);
-        for (const seg of candidates) {
-            const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
-            if (mTs && isValidCalendarDate(mTs[1], mTs[2], mTs[3])) {
-                return `${mTs[1]}-${mTs[2]}-${mTs[3]}`;
-            }
-        }
-        for (const seg of candidates) {
-            const mDate = seg.match(/^S(\d{4})(\d{2})(\d{2})$/i);
-            if (mDate && isValidCalendarDate(mDate[1], mDate[2], mDate[3])) {
-                return `${mDate[1]}-${mDate[2]}-${mDate[3]}`;
-            }
-        }
-        return '';
-    }
-
-    function isBarcodeReturnRow(r) {
-        if (!isReturnRecord(r)) return false;
-        const mode = String(r?.input_mode || '').trim();
-        if (mode === '手動') return false;
-        if (mode === '條碼' || mode.includes('QR') || mode.includes('條碼')) return true;
-        return Boolean(String(r?.raw_barcode || '').trim());
-    }
-
-    function isNonSameDayOpdBarcodeReturn(r) {
-        const station = getCurrentStationName();
-        if (station !== '門診藥局') return false;
-        if (!isBarcodeReturnRow(r)) return false;
-
-        const prescDate = extractPrescriptionDateFromRow(r);
-        if (!prescDate) return false;
-
-        const execDate = toTaipeiStr(r?.created_at).substring(0, 10) || getTodayDateStr();
-        return prescDate !== execDate;
-    }
-
-    function getDisplayPrescribeDateText(r) {
-        const pDate = extractPrescriptionDateFromRow(r);
-        if (pDate) return pDate;
-        return toTaipeiStr(r?.created_at).substring(0, 10) || getTodayDateStr() || '-';
-    }
-
-    function renderPrescribeDateCellHtml(r) {
-        const displayDate = getDisplayPrescribeDateText(r);
-        if (!displayDate || displayDate === '-') return '-';
-        const pDate = extractPrescriptionDateFromRow(r);
-        const execDate = toTaipeiStr(r?.created_at).substring(0, 10) || getTodayDateStr();
-        if (pDate && pDate !== execDate) {
-            return `<span class="badge bg-info text-dark">${API.escapeHtml(displayDate)}</span>`;
-        }
-        return API.escapeHtml(displayDate);
     }
 
     function toTaipeiStr(raw) {
@@ -179,23 +71,14 @@
     }
 
     function extractBoundsFromHandoverDom(opts = {}) {
-        const rangeEl = document.getElementById('handoverPeriodRangeText');
-        const txt = (rangeEl?.textContent || '').trim();
-        const matches = txt.match(/\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2})?/g) || [];
-
-        if (matches.length >= 2) {
-            const s = toTaipeiStr(matches[0]);
-            const e = toTaipeiStr(matches[1]);
-            const startStr = /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s} 00:00:00` : s.substring(0, 19);
-            const endStr = /^\d{4}-\d{2}-\d{2}$/.test(e) ? `${e} 23:59:59` : e.substring(0, 19);
+        if (opts.startStr && opts.endStr) {
             return {
-                startStr,
-                endStr,
-                startDate: startStr.substring(0, 10),
-                endDate: endStr.substring(0, 10)
+                startStr: toTaipeiStr(opts.startStr),
+                endStr: toTaipeiStr(opts.endStr),
+                startDate: toTaipeiStr(opts.startStr).substring(0, 10),
+                endDate: toTaipeiStr(opts.endStr).substring(0, 10)
             };
         }
-
         if (opts.startDate || opts.endDate) {
             const sDate = opts.startDate || opts.endDate || getTodayDateStr();
             const eDate = opts.endDate || opts.startDate || getTodayDateStr();
@@ -206,8 +89,13 @@
                 endDate: eDate
             };
         }
-
-        return null;
+        const today = getTodayDateStr();
+        return {
+            startStr: `${today} 00:00:00`,
+            endStr: `${today} 23:59:59`,
+            startDate: today,
+            endDate: today
+        };
     }
 
     function syncPeriodInputsFromBounds(bounds) {
@@ -233,12 +121,9 @@
             };
         }
 
-        if (overridePeriodBounds && overridePeriodBounds.startStr && overridePeriodBounds.endStr) {
+        if (overridePeriodBounds?.startStr && overridePeriodBounds?.endStr) {
             return { ...overridePeriodBounds };
         }
-
-        const domBounds = extractBoundsFromHandoverDom();
-        if (domBounds) return domBounds;
 
         const today = getTodayDateStr();
         return {
@@ -253,6 +138,100 @@
         return r.record_status === '已作廢';
     }
 
+    function isReturnRecord(r) {
+        return String(r?.action_type || '').includes('退藥') || Number(r?.quantity) > 0;
+    }
+
+    function getOrderNoText(r) {
+        const val = isReturnRecord(r)
+            ? (r.return_no || r.prescribe_no || '')
+            : (r.prescribe_no || r.return_no || '');
+        return String(val || '').trim() || '-';
+    }
+
+    function compareOrderNoAsc(a, b) {
+        const noA = getOrderNoText(a);
+        const noB = getOrderNoText(b);
+        if (noA === '-' && noB === '-') return 0;
+        if (noA === '-') return 1;
+        if (noB === '-') return -1;
+        return noA.localeCompare(noB, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
+    function getPatientNoText(r) {
+        return String(r.patient_no || '').trim() || '-';
+    }
+
+    function normalizeDateStr(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return '';
+        const mDash = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+        if (mDash) return `${mDash[1]}-${mDash[2].padStart(2, '0')}-${mDash[3].padStart(2, '0')}`;
+        const mCompact = s.match(/^(\d{4})(\d{2})(\d{2})/);
+        if (mCompact) return `${mCompact[1]}-${mCompact[2]}-${mCompact[3]}`;
+        return '';
+    }
+
+    function isValidCalendarDate(yStr, mStr, dStr) {
+        const y = Number(yStr);
+        const m = Number(mStr);
+        const d = Number(dStr);
+        if (y < 1990 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === m && dt.getUTCDate() === d;
+    }
+
+    function extractPrescriptionDateFromRow(r) {
+        const direct = normalizeDateStr(r?.prescribe_date);
+        if (direct) return direct;
+        const rawBc = String(r?.raw_barcode || '').trim();
+        if (!rawBc) return '';
+        const segs = rawBc.split(';').map(x => x.trim());
+        for (const seg of segs.slice(1)) {
+            const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
+            if (mTs && isValidCalendarDate(mTs[1], mTs[2], mTs[3])) return `${mTs[1]}-${mTs[2]}-${mTs[3]}`;
+        }
+        for (const seg of segs.slice(1)) {
+            const mDate = seg.match(/^S(\d{4})(\d{2})(\d{2})$/i);
+            if (mDate && isValidCalendarDate(mDate[1], mDate[2], mDate[3])) return `${mDate[1]}-${mDate[2]}-${mDate[3]}`;
+        }
+        return '';
+    }
+
+    function isBarcodeReturnRow(r) {
+        if (!isReturnRecord(r)) return false;
+        const mode = String(r?.input_mode || '').trim();
+        if (mode === '手動') return false;
+        if (mode === '條碼' || mode.includes('QR') || mode.includes('條碼')) return true;
+        return Boolean(String(r?.raw_barcode || '').trim());
+    }
+
+    function isNonSameDayOpdBarcodeReturn(r) {
+        if (getCurrentStationName() !== '門診藥局') return false;
+        if (!isBarcodeReturnRow(r)) return false;
+        const prescDate = extractPrescriptionDateFromRow(r);
+        if (!prescDate) return false;
+        const execDate = toTaipeiStr(r?.created_at).substring(0, 10) || getTodayDateStr();
+        return prescDate !== execDate;
+    }
+
+    function getDisplayPrescribeDateText(r) {
+        const pDate = extractPrescriptionDateFromRow(r);
+        if (pDate) return pDate;
+        return toTaipeiStr(r?.created_at).substring(0, 10) || getTodayDateStr() || '-';
+    }
+
+    function renderPrescribeDateCellHtml(r) {
+        const displayDate = getDisplayPrescribeDateText(r);
+        if (!displayDate || displayDate === '-') return '-';
+        const pDate = extractPrescriptionDateFromRow(r);
+        const execDate = toTaipeiStr(r?.created_at).substring(0, 10) || getTodayDateStr();
+        if (pDate && pDate !== execDate) {
+            return `<span class="badge bg-info text-dark">${API.escapeHtml(displayDate)}</span>`;
+        }
+        return API.escapeHtml(displayDate);
+    }
+
     function classifyCtrlCategory(r) {
         if (isNonSameDayOpdBarcodeReturn(r)) return '非當日退藥';
         const cat = String(r.record_category || '').trim();
@@ -263,9 +242,7 @@
     }
 
     function classifyItemModeSegment(r) {
-        if (isNonSameDayOpdBarcodeReturn(r)) {
-            return '非當日退藥';
-        }
+        if (isNonSameDayOpdBarcodeReturn(r)) return '非當日退藥';
         const act = String(r.action_type || '').trim();
         if (act) return act;
         const cat = String(r.record_category || '').trim();
@@ -286,9 +263,9 @@
     }
 
     function compareItemModeSegment(a, b, station) {
-        const rankA = getSegmentSortRank(a, station);
-        const rankB = getSegmentSortRank(b, station);
-        if (rankA !== rankB) return rankA - rankB;
+        const rA = getSegmentSortRank(a, station);
+        const rB = getSegmentSortRank(b, station);
+        if (rA !== rB) return rA - rB;
         return String(a || '').localeCompare(String(b || ''), 'zh-Hant');
     }
 
@@ -299,7 +276,6 @@
         const inD = String(r.in_dept || '').trim();
         const cat = String(r.record_category || '').trim();
         const act = String(r.action_type || '').trim();
-
         if (cat === '調撥' || act.includes('調撥')) {
             return outD === station || inD === station || st === station;
         }
@@ -316,6 +292,11 @@
     function isCtrlReviewedOrDone(r) {
         if (!r || isVoidRow(r)) return false;
         return getReviewStatusText(r) !== '待處理';
+    }
+
+    function formatSignedNum(val) {
+        const n = Number(val ?? 0);
+        return n > 0 ? `+${n}` : `${n}`;
     }
 
     function updateSelectedCountUI() {
@@ -339,7 +320,7 @@
             if (!map.has(key)) {
                 map.set(key, {
                     inv_code: String(d.inv_code || '').trim(),
-                    price_code: String(d.price_code || '').trim(),
+                    price_code: pc,
                     drug_name: name
                 });
             }
@@ -347,10 +328,32 @@
         return Array.from(map.values()).sort(compareDrugCode);
     }
 
+    function matchesSelectedOrKeywordDrug(r, kwUpper) {
+        if (selectedFilterDrug) {
+            const targetInv = String(selectedFilterDrug.inv_code || '').trim().toUpperCase();
+            const targetPc = String(selectedFilterDrug.price_code || '').trim().toUpperCase();
+            const targetName = String(selectedFilterDrug.drug_name || '').trim().toUpperCase();
+
+            const rowInv = String(r.inv_code || '').trim().toUpperCase();
+            const rowPc = String(r.price_code || '').trim().toUpperCase();
+            const rowName = String(r.drug_name || '').trim().toUpperCase();
+
+            return Boolean(
+                (targetInv && rowInv === targetInv) ||
+                (targetPc && rowPc === targetPc) ||
+                (!targetInv && !targetPc && targetName && rowName.includes(targetName))
+            );
+        }
+
+        if (!kwUpper) return true;
+        const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.patient_no || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.operator_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.action_type || ''}`.toUpperCase();
+        return hay.includes(kwUpper);
+    }
+
     function filterRows(rows) {
         const station = getCurrentStationName();
         const typeFilter = document.getElementById('ctrlHistTypeFilter')?.value || '全部';
-        const kw = (document.getElementById('ctrlHistKeyword')?.value || '').trim().toUpperCase();
+        const kw = String(document.getElementById('ctrlHistKeyword')?.value || '').trim().toUpperCase();
         const revFilter = document.getElementById('ctrlHistReviewStatus')?.value || '全部';
 
         return (rows || []).filter(r => {
@@ -385,9 +388,7 @@
     }
 
     function renderStatusBadge(r) {
-        if (isVoidRow(r)) {
-            return '<span class="badge bg-light text-muted border">免覆核（已作廢）</span>';
-        }
+        if (isVoidRow(r)) return '<span class="badge bg-light text-muted border">免覆核（已作廢）</span>';
         const st = getReviewStatusText(r);
         if (st === '已覆核') return '<span class="badge bg-success">已覆核</span>';
         if (st === '異常') {
@@ -402,26 +403,17 @@
         const catLabel = classifyCtrlCategory(r);
         const badgeClass = catLabel === '非當日退藥'
             ? 'bg-info text-dark'
-            : (catLabel === '調撥管制藥'
-                ? 'bg-primary'
-                : (catLabel === '退藥' ? 'bg-warning text-dark' : 'bg-danger'));
+            : (catLabel === '調撥管制藥' ? 'bg-primary' : (catLabel === '退藥' ? 'bg-warning text-dark' : 'bg-danger'));
 
         const detailInfo = String(r.record_category || '').trim() === '調撥'
             ? `<div class="small text-muted">${API.escapeHtml(r.out_dept || '-')} → ${API.escapeHtml(r.in_dept || '-')}</div>`
             : '';
 
-        const tpTime = toTaipeiStr(r.created_at);
         const balText = voided
             ? '-'
-            : (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== ''
-                ? String(r.balance_after)
-                : '-');
+            : (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== '' ? String(r.balance_after) : '-');
 
-        const orderNo = getOrderNoText(r);
-        const patientNo = getPatientNoText(r);
-        const prescribeDateHtml = renderPrescribeDateCellHtml(r);
         const safeIdJs = escapeJsSingleQuote(r.id);
-
         const actionBtn = voided
             ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${escapeJsSingleQuote(r.void_name || '')}','${escapeJsSingleQuote(r.void_emp_id || '')}','${escapeJsSingleQuote(toTaipeiStr(r.updated_at || ''))}','${escapeJsSingleQuote(r.void_reason || '')}')">詳細</button>`
             : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1" onclick="markCtrlSingleAbnormal('${safeIdJs}')">異常</button>`;
@@ -431,15 +423,15 @@
                 <td>
                     ${!voided ? `<input type="checkbox" class="form-check-input ctrl-hist-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(groupAttr)}" ${selectedCtrlHistIds.has(Number(r.id)) ? 'checked' : ''}>` : '-'}
                 </td>
-                <td class="font-monospace small">${API.escapeHtml(tpTime)}</td>
+                <td class="font-monospace small">${API.escapeHtml(toTaipeiStr(r.created_at))}</td>
                 <td>
                     <span class="badge ${badgeClass}">${API.escapeHtml(catLabel)}</span>
                     <div class="small mt-1">${API.escapeHtml(r.action_type || '')}</div>
                     ${detailInfo}
                 </td>
-                <td class="font-monospace small">${prescribeDateHtml}</td>
-                <td class="font-monospace small">${API.escapeHtml(orderNo)}</td>
-                <td class="font-monospace small">${API.escapeHtml(patientNo)}</td>
+                <td class="font-monospace small">${renderPrescribeDateCellHtml(r)}</td>
+                <td class="font-monospace small">${API.escapeHtml(getOrderNoText(r))}</td>
+                <td class="font-monospace small">${API.escapeHtml(getPatientNoText(r))}</td>
                 <td class="text-start">
                     <div class="fw-bold">${API.escapeHtml(r.inv_code || '')}</div>
                     <div class="small">${API.escapeHtml(r.drug_name || '')}</div>
@@ -490,43 +482,319 @@
         });
     }
 
-    function syncModeButtonsLabel() {
-        const itemBtn = document.getElementById('ctrlHistModeReviewBtn');
-        const listBtn = document.getElementById('ctrlHistModeListBtn');
-        if (itemBtn) {
-            itemBtn.textContent = '項目模式';
-            itemBtn.className = ctrlHistMode === 'review'
-                ? 'btn btn-danger active fw-bold'
-                : 'btn btn-outline-danger fw-bold';
+    function ensureShiftModeButton() {
+        const reviewBtn = document.getElementById('ctrlHistModeReviewBtn');
+        let shiftBtn = document.getElementById('ctrlHistModeShiftBtn');
+        if (!shiftBtn && reviewBtn?.parentElement) {
+            shiftBtn = document.createElement('button');
+            shiftBtn.type = 'button';
+            shiftBtn.id = 'ctrlHistModeShiftBtn';
+            shiftBtn.textContent = '交班模式';
+            reviewBtn.parentElement.prepend(shiftBtn);
         }
-        if (listBtn) {
-            listBtn.className = ctrlHistMode === 'list'
-                ? 'btn btn-danger active fw-bold'
-                : 'btn btn-outline-danger fw-bold';
+        if (shiftBtn && shiftBtn.dataset.boundShift !== '1') {
+            shiftBtn.dataset.boundShift = '1';
+            shiftBtn.addEventListener('click', async () => {
+                ctrlHistMode = 'shift';
+                syncModeButtonsLabel();
+                await refreshShiftCalcRowsForCurrentPeriod();
+                renderCtrlHistoryView();
+            });
         }
     }
 
-    function calcSelectedDrugSumInSegment(list) {
-        if (!selectedFilterDrug) return null;
-        const targetInv = String(selectedFilterDrug.inv_code || '').trim().toUpperCase();
-        const targetPc = String(selectedFilterDrug.price_code || '').trim().toUpperCase();
+    function syncModeButtonsLabel() {
+        ensureShiftModeButton();
+        const shiftBtn = document.getElementById('ctrlHistModeShiftBtn');
+        const itemBtn = document.getElementById('ctrlHistModeReviewBtn');
+        const listBtn = document.getElementById('ctrlHistModeListBtn');
 
-        const matchedRows = (list || []).filter(x => {
-            if (isVoidRow(x)) return false;
-            const rowInv = String(x.inv_code || '').trim().toUpperCase();
-            const rowPc = String(x.price_code || '').trim().toUpperCase();
-            return (targetInv && rowInv === targetInv) || (targetPc && rowPc === targetPc);
+        if (shiftBtn) {
+            shiftBtn.textContent = '交班模式';
+            shiftBtn.className = ctrlHistMode === 'shift' ? 'btn btn-danger active fw-bold' : 'btn btn-outline-danger fw-bold';
+        }
+        if (itemBtn) {
+            itemBtn.textContent = '項目模式';
+            itemBtn.className = ctrlHistMode === 'review' ? 'btn btn-danger active fw-bold' : 'btn btn-outline-danger fw-bold';
+        }
+        if (listBtn) {
+            listBtn.className = ctrlHistMode === 'list' ? 'btn btn-danger active fw-bold' : 'btn btn-outline-danger fw-bold';
+        }
+    }
+
+    window.copyShiftPriceCode = async function (priceCode, el) {
+        const text = String(priceCode || '').trim().toUpperCase();
+        if (!text) return;
+        let copied = false;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(text);
+                copied = true;
+            }
+        } catch (_) {}
+        if (!copied) {
+            const tmp = document.createElement('textarea');
+            tmp.value = text;
+            tmp.setAttribute('readonly', '');
+            tmp.style.position = 'fixed';
+            tmp.style.opacity = '0';
+            document.body.appendChild(tmp);
+            tmp.select();
+            try { copied = document.execCommand('copy'); } catch (_) {}
+            document.body.removeChild(tmp);
+        }
+        if (copied && el) {
+            const oldHtml = el.innerHTML;
+            el.innerHTML = `${API.escapeHtml(text)} <span class="badge bg-success">已複製</span>`;
+            setTimeout(() => { if (el.isConnected) el.innerHTML = oldHtml; }, 1100);
+        }
+    };
+
+    window.onShiftActualQtyInput = function (invCode, val) {
+        const cleanNum = typeof window.setHandoverActualQtyDraft === 'function'
+            ? window.setHandoverActualQtyDraft(invCode, val)
+            : (isNaN(parseInt(val, 10)) ? 0 : parseInt(val, 10));
+
+        const key = String(invCode || '').trim().toUpperCase();
+        const row = shiftCalcRowsCache.find(r => String(r.inv_code || '').trim().toUpperCase() === key);
+        if (row) row.actual_qty = cleanNum;
+
+        const theo = Number(row?.current_balance ?? 0);
+        const diff = cleanNum - theo;
+        const mainTr = document.getElementById(`shiftMainRow_${key}`);
+        const diffBox = document.getElementById(`shiftDiffBadge_${key}`);
+        const inpEl = mainTr?.querySelector('.shift-actual-qty-input');
+
+        if (mainTr) mainTr.classList.toggle('table-warning', diff !== 0);
+        if (inpEl) {
+            inpEl.classList.toggle('border-danger', diff !== 0);
+            inpEl.classList.toggle('fw-bold', diff !== 0);
+        }
+        if (diffBox) {
+            if (diff !== 0) {
+                const sign = diff > 0 ? `+${diff}` : `${diff}`;
+                diffBox.innerHTML = `<span class="badge bg-warning text-dark">差 ${API.escapeHtml(sign)}</span>`;
+                diffBox.classList.remove('hidden');
+            } else {
+                diffBox.innerHTML = '';
+                diffBox.classList.add('hidden');
+            }
+        }
+    };
+
+    function findMatchingHandoverForPeriod(startStr, endStr, station) {
+        const list = Array.isArray(window.handoverList) ? window.handoverList : [];
+        const matched = list.find(h => {
+            if (!h || String(h.check_status || '').trim() === '已作廢') return false;
+            if (station && h.station && String(h.station).trim() !== station) return false;
+            const hStart = toTaipeiStr(h.period_start || h.created_at);
+            const hEnd = toTaipeiStr(h.locked_end || h.created_at);
+            return hStart === startStr && hEnd === endStr;
+        });
+        if (matched) return matched;
+
+        return {
+            id: '',
+            station,
+            shift_type: '交接班',
+            check_status: '已封存',
+            period_start: startStr,
+            locked_end: endStr
+        };
+    }
+
+    async function refreshShiftCalcRowsForCurrentPeriod() {
+        const station = getCurrentStationName();
+        const { startStr, endStr } = getHandoverPeriodBounds();
+        const matchedHo = findMatchingHandoverForPeriod(startStr, endStr, station);
+        if (typeof window.computeHandoverShiftCalcRows === 'function') {
+            shiftCalcRowsCache = await window.computeHandoverShiftCalcRows(matchedHo, { syncActualWithBalance: false });
+        } else {
+            shiftCalcRowsCache = [];
+        }
+    }
+
+    function renderShiftModeView() {
+        const container = document.getElementById('ctrlHistContainer');
+        const groupBadge = document.getElementById('ctrlHistGroupCountBadge');
+        const totalBadge = document.getElementById('ctrlHistTotalBadge');
+        if (!container) return;
+
+        const kw = String(document.getElementById('ctrlHistKeyword')?.value || '').trim().toUpperCase();
+        const filteredCalcRows = (shiftCalcRowsCache || []).filter(row => {
+            if (selectedFilterDrug) {
+                const tInv = String(selectedFilterDrug.inv_code || '').trim().toUpperCase();
+                const tPc = String(selectedFilterDrug.price_code || '').trim().toUpperCase();
+                const rInv = String(row.inv_code || '').trim().toUpperCase();
+                const rPc = String(row.price_code || '').trim().toUpperCase();
+                return (tInv && rInv === tInv) || (tPc && rPc === tPc);
+            }
+            if (!kw) return true;
+            const hay = `${row.inv_code || ''} ${row.price_code || ''} ${row.drug_name || ''}`.toUpperCase();
+            return hay.includes(kw);
         });
 
-        const totalQty = matchedRows.reduce((acc, item) => acc + Number(item.quantity || 0), 0);
-        return {
-            label: selectedFilterDrug.inv_code || selectedFilterDrug.drug_name || '',
-            totalQty
-        };
+        const matchingDetailRows = filterRows(ctrlHistRowsCache);
+        if (groupBadge) groupBadge.textContent = '交班模式';
+        if (totalBadge) totalBadge.textContent = `${filteredCalcRows.length} 品項（符合篩選明細 ${matchingDetailRows.length} 筆）`;
+
+        if (!filteredCalcRows.length) {
+            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-white">查無符合條件的管制藥結存與當班異動資料</div>';
+            updateSelectedCountUI();
+            return;
+        }
+
+        const detailTableHead = `
+            <thead class="table-light">
+                <tr>
+                    <th style="width:36px;">選</th>
+                    <th>時間（台灣）</th>
+                    <th>作業／項目</th>
+                    <th>處方日期</th>
+                    <th>領藥號/退藥號</th>
+                    <th>病歷號</th>
+                    <th>藥品</th>
+                    <th>數量</th>
+                    <th>結存量</th>
+                    <th>藥師</th>
+                    <th>紀錄狀態</th>
+                    <th>覆核狀態</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+        `;
+
+        const rowsHtml = filteredCalcRows.map((row, idx) => {
+            const invUpper = String(row.inv_code || '').trim().toUpperCase();
+            const upperPc = String(row.price_code || '').trim().toUpperCase();
+            const theo = Number(row.current_balance ?? 0);
+            const act = Number(row.actual_qty ?? theo);
+            const diff = act - theo;
+            const hasDiff = diff !== 0;
+
+            const transferVal = Number(row.transfer_qty ?? 0);
+            const usageVal = Number(row.dispense_qty ?? 0);
+            const nonSameDayRetVal = Number(row.non_same_day_return_qty ?? 0);
+            const retCls = nonSameDayRetVal !== 0 ? 'text-info text-dark' : 'text-secondary';
+
+            const pcHtml = upperPc
+                ? `<div class="small text-muted font-monospace mt-1" style="cursor:pointer;user-select:all;" title="雙擊複製批價代碼" ondblclick="copyShiftPriceCode('${escapeJsSingleQuote(upperPc)}', this)">${API.escapeHtml(upperPc)}</div>`
+                : `<div class="small text-muted mt-1">-</div>`;
+
+            const diffBadgeHtml = `<div id="shiftDiffBadge_${API.escapeHtml(invUpper)}" class="mt-1 ${hasDiff ? '' : 'hidden'}"><span class="badge bg-warning text-dark">${API.escapeHtml(hasDiff ? `差 ${diff > 0 ? '+' + diff : diff}` : '')}</span></div>`;
+
+            const drugDetails = matchingDetailRows
+                .filter(r => {
+                    const rInv = String(r.inv_code || '').trim().toUpperCase();
+                    const rPc = String(r.price_code || '').trim().toUpperCase();
+                    return (invUpper && rInv === invUpper) || (upperPc && rPc === upperPc);
+                })
+                .sort((a, b) => {
+                    const oCmp = compareOrderNoAsc(a, b);
+                    if (oCmp !== 0) return oCmp;
+                    return toTaipeiStr(a.created_at).localeCompare(toTaipeiStr(b.created_at));
+                });
+
+            const detailRowId = `shiftDrugDetailRow_${idx}`;
+            const grpToken = `shift_grp_${idx}`;
+            const pendingCount = drugDetails.filter(d => !isVoidRow(d) && getReviewStatusText(d) === '待處理').length;
+
+            const detailBodyHtml = drugDetails.length
+                ? drugDetails.map(d => renderRowHtml(d, grpToken)).join('')
+                : '<tr><td colspan="13" class="text-muted py-3">此藥品在目前篩選條件下無符合的紀錄</td></tr>';
+
+            return `
+                <tr id="shiftMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : ''}" style="min-height: 76px;">
+                    <td class="fw-bold font-monospace py-2">
+                        <div>${API.escapeHtml(row.inv_code || '')}</div>
+                        ${pcHtml}
+                    </td>
+                    <td class="text-start fw-bold py-2">${API.escapeHtml(row.drug_name || '')}</td>
+                    <td class="fw-bold text-secondary py-2">${row.prev_balance}</td>
+                    <td class="py-2 lh-sm">
+                        <div class="fw-bold text-secondary">調撥量：${API.escapeHtml(formatSignedNum(transferVal))}</div>
+                        <div class="fw-bold text-primary mt-1">耗用量（排除調撥）：${API.escapeHtml(formatSignedNum(usageVal))}</div>
+                        <div class="fw-bold ${retCls} mt-1">非當日退藥：${API.escapeHtml(formatSignedNum(nonSameDayRetVal))}</div>
+                    </td>
+                    <td class="fw-bold text-primary fs-6 py-2">${theo}</td>
+                    <td class="py-2">
+                        <input type="number" class="form-control form-control-sm text-center shift-actual-qty-input ${hasDiff ? 'border-danger fw-bold' : ''}" style="width:76px;margin:0 auto;"
+                            value="${act}" ${row.editable ? '' : 'disabled'}
+                            onchange="onShiftActualQtyInput('${escapeJsSingleQuote(row.inv_code)}', this.value)">
+                        ${diffBadgeHtml}
+                    </td>
+                    <td class="py-2">
+                        <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 shift-toggle-detail-btn" data-target-id="${API.escapeHtml(detailRowId)}" data-count="${drugDetails.length}">
+                            展開明細 (${drugDetails.length})
+                        </button>
+                        ${pendingCount > 0 ? `<div class="small text-danger fw-bold mt-1">待覆核 ${pendingCount}</div>` : ''}
+                    </td>
+                </tr>
+                <tr class="hidden bg-light" id="${API.escapeHtml(detailRowId)}">
+                    <td colspan="7" class="p-2">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 px-1 gap-2">
+                            <div class="small fw-bold text-danger">
+                                ${API.escapeHtml(row.inv_code || '')} - ${API.escapeHtml(row.drug_name || '')}（依目前上方篩選器顯示 ${drugDetails.length} 筆）
+                            </div>
+                            <div class="d-flex gap-1">
+                                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此藥品</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 ctrl-group-deselect-all" data-group="${API.escapeHtml(grpToken)}">全取</button>
+                            </div>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 bg-white">
+                                ${detailTableHead}
+                                <tbody>${detailBodyHtml}</tbody>
+                            </table>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+
+        container.innerHTML = `
+            <div class="table-responsive border rounded bg-white">
+                <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
+                    <thead class="table-danger">
+                        <tr>
+                            <th style="width:12%;">藥品代碼</th>
+                            <th class="text-start">藥品名稱</th>
+                            <th style="width:10%;">前班結存</th>
+                            <th style="width:20%;">當班異動加總</th>
+                            <th style="width:11%;">當班結存</th>
+                            <th style="width:12%;">實體點交</th>
+                            <th style="width:13%;">明細</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rowsHtml}</tbody>
+                </table>
+            </div>
+        `;
+
+        container.querySelectorAll('.shift-toggle-detail-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const targetId = btn.getAttribute('data-target-id');
+                if (!targetId) return;
+                const detailTr = document.getElementById(targetId);
+                if (!detailTr) return;
+                const nextHidden = !detailTr.classList.contains('hidden');
+                detailTr.classList.toggle('hidden', nextHidden);
+                const cnt = btn.getAttribute('data-count') || '0';
+                btn.textContent = nextHidden ? `展開明細 (${cnt})` : `收合明細 (${cnt})`;
+            });
+        });
+
+        bindRowCheckboxes();
+        updateSelectedCountUI();
     }
 
     function renderCtrlHistoryView() {
         syncModeButtonsLabel();
+        if (ctrlHistMode === 'shift') {
+            renderShiftModeView();
+            return;
+        }
+
         const container = document.getElementById('ctrlHistContainer');
         const groupBadge = document.getElementById('ctrlHistGroupCountBadge');
         const totalBadge = document.getElementById('ctrlHistTotalBadge');
@@ -583,7 +851,6 @@
             });
 
             const orderedKeys = Array.from(groups.keys()).sort((a, b) => compareItemModeSegment(a, b, station));
-
             if (groupBadge) groupBadge.textContent = `${orderedKeys.length} 分段`;
 
             container.innerHTML = orderedKeys.map((segName, idx) => {
@@ -595,16 +862,9 @@
                 });
 
                 const normalList = sortedList.filter(x => !isVoidRow(x));
-                const unreviewedCount = normalList.filter(x => (x.sap_status || '').trim() !== '已覆核').length;
+                const unreviewedCount = normalList.filter(x => String(x.sap_status || '').trim() !== '已覆核').length;
                 const grpToken = `grp_${idx}`;
-                const drugSumInfo = calcSelectedDrugSumInSegment(sortedList);
-                const drugSumBadgeHtml = drugSumInfo
-                    ? `<span class="badge bg-warning text-dark ms-1">${API.escapeHtml(drugSumInfo.label)} 數量總和：${API.escapeHtml(String(drugSumInfo.totalQty))}</span>`
-                    : '';
-
-                const hdrCls = segName === '非當日退藥'
-                    ? 'bg-info bg-opacity-25 text-dark'
-                    : 'bg-danger bg-opacity-10';
+                const hdrCls = segName === '非當日退藥' ? 'bg-info bg-opacity-25 text-dark' : 'bg-danger bg-opacity-10';
 
                 return `
                     <div class="card mb-3 border-danger">
@@ -612,7 +872,6 @@
                             <div>
                                 <strong class="text-danger me-2">${API.escapeHtml(segName)}</strong>
                                 <span class="small fw-bold">正常筆數：${normalList.length} 筆（總 ${sortedList.length} 筆）｜待覆核：${unreviewedCount} 筆</span>
-                                ${drugSumBadgeHtml}
                             </div>
                             <div class="d-flex gap-1">
                                 <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此項目</button>
@@ -667,9 +926,7 @@
         const kwInput = document.getElementById('ctrlHistKeyword');
         if (!drug) return;
         selectedFilterDrug = drug;
-        if (kwInput) {
-            kwInput.value = `${drug.inv_code}${drug.drug_name ? ` - ${drug.drug_name}` : ''}`;
-        }
+        if (kwInput) kwInput.value = `${drug.inv_code}${drug.drug_name ? ` - ${drug.drug_name}` : ''}`;
         hideDrugFuzzyDropdown();
         renderCtrlHistoryView();
     }
@@ -715,60 +972,32 @@
         });
     }
 
-    function matchesSelectedOrKeywordDrug(r, kwUpper) {
-        if (selectedFilterDrug) {
-            const targetInv = String(selectedFilterDrug.inv_code || '').trim().toUpperCase();
-            const targetPc = String(selectedFilterDrug.price_code || '').trim().toUpperCase();
-            const targetName = String(selectedFilterDrug.drug_name || '').trim().toUpperCase();
-
-            const rowInv = String(r.inv_code || '').trim().toUpperCase();
-            const rowPc = String(r.price_code || '').trim().toUpperCase();
-            const rowName = String(r.drug_name || '').trim().toUpperCase();
-
-            const byInv = targetInv && rowInv === targetInv;
-            const byPc = targetPc && rowPc === targetPc;
-            const byName = !targetInv && !targetPc && targetName && rowName.includes(targetName);
-            return Boolean(byInv || byPc || byName);
-        }
-
-        if (!kwUpper) return true;
-        const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.patient_no || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.operator_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.action_type || ''}`.toUpperCase();
-        return hay.includes(kwUpper);
-    }
-
     function bindCtrlDrugFuzzyFilter() {
         const { kwInput, dropdown } = ensureDrugFuzzyDropdown();
         if (!kwInput || !dropdown || kwInput.dataset.fuzzyBound === '1') return;
         kwInput.dataset.fuzzyBound = '1';
 
-        kwInput.addEventListener('focus', () => {
-            renderDrugFuzzyDropdown(kwInput.value);
-        });
-
+        kwInput.addEventListener('focus', () => renderDrugFuzzyDropdown(kwInput.value));
         kwInput.addEventListener('input', () => {
-            const curVal = kwInput.value.trim();
-            if (!curVal) {
-                selectedFilterDrug = null;
-            }
-            renderDrugFuzzyDropdown(curVal);
+            if (!kwInput.value.trim()) selectedFilterDrug = null;
+            renderDrugFuzzyDropdown(kwInput.value.trim());
             renderCtrlHistoryView();
         });
 
         kwInput.addEventListener('keydown', (e) => {
             const btns = Array.from(dropdown.querySelectorAll('button[data-idx]'));
-            if (e.key === 'ArrowDown' && btns.length) {
+            if (!btns.length) return;
+            if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 dropdown.style.display = 'block';
                 drugDropdownActiveIdx = (drugDropdownActiveIdx + 1) % btns.length;
                 btns.forEach((b, i) => b.classList.toggle('active', i === drugDropdownActiveIdx));
-                btns[drugDropdownActiveIdx]?.scrollIntoView({ block: 'nearest' });
-            } else if (e.key === 'ArrowUp' && btns.length) {
+            } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
                 dropdown.style.display = 'block';
                 drugDropdownActiveIdx = (drugDropdownActiveIdx - 1 + btns.length) % btns.length;
                 btns.forEach((b, i) => b.classList.toggle('active', i === drugDropdownActiveIdx));
-                btns[drugDropdownActiveIdx]?.scrollIntoView({ block: 'nearest' });
-            } else if (e.key === 'Enter' && dropdown.style.display !== 'none' && btns.length) {
+            } else if (e.key === 'Enter' && dropdown.style.display !== 'none') {
                 e.preventDefault();
                 const q = kwInput.value.trim().toUpperCase();
                 const candidates = getCtrlDrugCandidates();
@@ -787,9 +1016,7 @@
         });
 
         document.addEventListener('click', (e) => {
-            if (e.target !== kwInput && !dropdown.contains(e.target)) {
-                hideDrugFuzzyDropdown();
-            }
+            if (e.target !== kwInput && !dropdown.contains(e.target)) hideDrugFuzzyDropdown();
         });
     }
 
@@ -838,22 +1065,21 @@
                 <div class="text-start small">
                     <div class="mb-2"><strong>藥品：</strong>${API.escapeHtml(row.inv_code || '')} - ${API.escapeHtml(row.drug_name || '')}</div>
                     <div class="mb-2 position-relative">
-                        <label for="swalAbnOpInput" class="form-label fw-bold mb-1">操作藥師（可輸入姓名／員編，↑↓ 選取，Enter 確認）：</label>
+                        <label for="swalAbnOpInput" class="form-label fw-bold mb-1">操作藥師：</label>
                         <input type="text" id="swalAbnOpInput" class="form-control form-control-sm" autocomplete="off"
-                            value="${defaultOp ? API.escapeHtml(`${defaultOp.name} (${defaultOp.empId})`) : ''}"
-                            placeholder="輸入員編或姓名...">
-                        <div id="swalAbnOpDropdown" class="list-group position-absolute w-100 shadow" style="z-index: 2050; max-height: 160px; overflow-y: auto; display: none;"></div>
+                            value="${defaultOp ? API.escapeHtml(`${defaultOp.name} (${defaultOp.empId})`) : ''}">
+                        <div id="swalAbnOpDropdown" class="list-group position-absolute w-100 shadow" style="z-index:2050;max-height:160px;overflow-y:auto;display:none;"></div>
                         <div id="swalAbnOpSelected" class="text-primary fw-bold mt-1">
                             ${defaultOp ? `已選：${API.escapeHtml(defaultOp.name)} (${API.escapeHtml(defaultOp.empId)})` : '尚未選擇藥師'}
                         </div>
                     </div>
                     <div class="mb-2">
                         <label for="swalAbnPwdInput" class="form-label fw-bold mb-1">藥師密碼：</label>
-                        <input type="password" id="swalAbnPwdInput" class="form-control form-control-sm" autocomplete="new-password" placeholder="請輸入登入密碼後按 Enter">
+                        <input type="password" id="swalAbnPwdInput" class="form-control form-control-sm" autocomplete="new-password">
                     </div>
                     <div>
                         <label for="swalAbnReasonInput" class="form-label fw-bold text-danger mb-1">異常原因說明（不可空白）：</label>
-                        <input type="text" id="swalAbnReasonInput" class="form-control form-control-sm" autocomplete="off" value="${API.escapeHtml(row.sap_reason || '')}" placeholder="請輸入異常原因">
+                        <input type="text" id="swalAbnReasonInput" class="form-control form-control-sm" autocomplete="off" value="${API.escapeHtml(row.sap_reason || '')}">
                     </div>
                 </div>
             `,
@@ -861,13 +1087,10 @@
             confirmButtonText: '確認標記異常',
             cancelButtonText: '取消',
             confirmButtonColor: '#f59e0b',
-            focusConfirm: false,
             didOpen: () => {
                 const opInput = document.getElementById('swalAbnOpInput');
                 const dropEl = document.getElementById('swalAbnOpDropdown');
                 const selEl = document.getElementById('swalAbnOpSelected');
-                const pwdInput = document.getElementById('swalAbnPwdInput');
-                const reasonInput = document.getElementById('swalAbnReasonInput');
                 let matches = [];
 
                 const chooseUser = (u) => {
@@ -876,16 +1099,14 @@
                     opInput.value = `${u.name} (${u.empId})`;
                     if (selEl) selEl.textContent = `已選：${u.name} (${u.empId})`;
                     dropEl.style.display = 'none';
-                    matches = [];
                     activeIdx = -1;
-                    setTimeout(() => {
-                        pwdInput?.focus();
-                        pwdInput?.select();
-                    }, 30);
+                    document.getElementById('swalAbnPwdInput')?.focus();
                 };
 
-                const renderMatches = (q) => {
-                    const kw = (q || '').trim().toUpperCase();
+                opInput?.addEventListener('input', (e) => {
+                    selectedOp = null;
+                    if (selEl) selEl.textContent = '請從下拉清單選擇藥師';
+                    const kw = String(e.target.value || '').trim().toUpperCase();
                     dropEl.innerHTML = '';
                     activeIdx = -1;
                     if (!kw) {
@@ -893,16 +1114,14 @@
                         return;
                     }
                     matches = (window.realUserDB || []).filter(u =>
-                        (u.empId || '').toUpperCase().includes(kw) ||
-                        (u.name || '').toUpperCase().includes(kw)
+                        String(u.empId || '').toUpperCase().includes(kw) ||
+                        String(u.name || '').toUpperCase().includes(kw)
                     ).slice(0, 12);
-
                     if (!matches.length) {
                         dropEl.innerHTML = '<div class="list-group-item small text-muted py-1">查無符合藥師</div>';
                         dropEl.style.display = 'block';
                         return;
                     }
-
                     dropEl.innerHTML = matches.map((u, idx) => `
                         <button type="button" class="list-group-item list-group-item-action small py-1 ${idx === 0 ? 'active' : ''}" data-idx="${idx}">
                             ${API.escapeHtml(u.name)} (${API.escapeHtml(u.empId)})
@@ -910,68 +1129,40 @@
                     `).join('');
                     activeIdx = 0;
                     dropEl.style.display = 'block';
-
                     dropEl.querySelectorAll('[data-idx]').forEach(btn => {
-                        btn.addEventListener('click', () => {
-                            chooseUser(matches[parseInt(btn.getAttribute('data-idx'), 10)]);
-                        });
+                        btn.addEventListener('click', () => chooseUser(matches[parseInt(btn.getAttribute('data-idx'), 10)]));
                     });
-                };
-
-                opInput?.addEventListener('input', (e) => {
-                    selectedOp = null;
-                    if (selEl) selEl.textContent = '請從下拉清單選擇藥師';
-                    renderMatches(e.target.value);
                 });
 
                 opInput?.addEventListener('keydown', (e) => {
                     const btns = Array.from(dropEl.querySelectorAll('button[data-idx]'));
-                    if (e.key === 'ArrowDown' && btns.length) {
+                    if (!btns.length) return;
+                    if (e.key === 'ArrowDown') {
                         e.preventDefault();
                         activeIdx = (activeIdx + 1) % btns.length;
-                        btns.forEach((b, i) => b.classList.toggle('active', i === activeIdx));
-                    } else if (e.key === 'ArrowUp' && btns.length) {
+                    } else if (e.key === 'ArrowUp') {
                         e.preventDefault();
                         activeIdx = (activeIdx - 1 + btns.length) % btns.length;
-                        btns.forEach((b, i) => b.classList.toggle('active', i === activeIdx));
                     } else if (e.key === 'Enter') {
                         e.preventDefault();
-                        if (btns.length) {
-                            chooseUser(matches[activeIdx >= 0 ? activeIdx : 0]);
-                        } else if (selectedOp?.empId) {
-                            pwdInput?.focus();
-                            pwdInput?.select();
-                        }
+                        chooseUser(matches[activeIdx >= 0 ? activeIdx : 0]);
+                        return;
                     }
+                    btns.forEach((b, i) => b.classList.toggle('active', i === activeIdx));
                 });
-
-                pwdInput?.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter') {
-                        e.preventDefault();
-                        reasonInput?.focus();
-                        reasonInput?.select();
-                    }
-                });
-
-                setTimeout(() => {
-                    opInput?.focus();
-                    opInput?.select();
-                }, 50);
             },
             preConfirm: () => {
-                const rawInput = (document.getElementById('swalAbnOpInput')?.value || '').trim();
+                const rawInput = String(document.getElementById('swalAbnOpInput')?.value || '').trim();
                 if (!selectedOp?.empId && rawInput) {
                     const m = rawInput.match(/\(([^)]+)\)$/);
                     const idCand = (m ? m[1] : rawInput).trim().toUpperCase();
                     const found = (window.realUserDB || []).find(u =>
-                        (u.empId || '').toUpperCase() === idCand || (u.name || '').toUpperCase() === rawInput.toUpperCase()
+                        String(u.empId || '').toUpperCase() === idCand || String(u.name || '').toUpperCase() === rawInput.toUpperCase()
                     );
                     if (found) selectedOp = { empId: found.empId, name: found.name };
                 }
-
-                const pwd = (document.getElementById('swalAbnPwdInput')?.value || '').trim();
-                const reason = (document.getElementById('swalAbnReasonInput')?.value || '').trim();
-
+                const pwd = String(document.getElementById('swalAbnPwdInput')?.value || '').trim();
+                const reason = String(document.getElementById('swalAbnReasonInput')?.value || '').trim();
                 if (!selectedOp?.empId) {
                     Swal.showValidationMessage('請先選擇操作藥師');
                     return false;
@@ -989,7 +1180,6 @@
         });
 
         if (!res.isConfirmed || !res.value) return;
-
         try {
             await API.post('login', { userId: res.value.empId, password: res.value.password });
             await API.post('updateCtrlReviewStatus', {
@@ -1010,20 +1200,15 @@
 
     window.fetchCtrlHistoryFromDB = async function () {
         bindCtrlDrugFuzzyFilter();
+        ensureShiftModeButton();
         const station = getCurrentStationName();
         const stTextEl = document.getElementById('ctrlHistStationText');
-        if (stTextEl) {
-            stTextEl.textContent = `單位：${station || '全部'}`;
-        }
+        if (stTextEl) stTextEl.textContent = `單位：${station || '全部'}`;
 
         const sInp = document.getElementById('ctrlHistStartDateTime');
         const eInp = document.getElementById('ctrlHistEndDateTime');
         if (sInp && eInp && (!sInp.value || !eInp.value)) {
-            const baseBounds = overridePeriodBounds || extractBoundsFromHandoverDom() || {
-                startStr: `${getTodayDateStr()} 00:00:00`,
-                endStr: `${getTodayDateStr()} 23:59:59`
-            };
-            syncPeriodInputsFromBounds(baseBounds);
+            syncPeriodInputsFromBounds(overridePeriodBounds || extractBoundsFromHandoverDom());
         }
 
         const { startStr, endStr, startDate, endDate } = getHandoverPeriodBounds();
@@ -1038,10 +1223,13 @@
             const tp = toTaipeiStr(r.created_at);
             return tp && tp >= startStr && tp <= endStr;
         });
+
+        await refreshShiftCalcRowsForCurrentPeriod();
         renderCtrlHistoryView();
     };
 
     window.initCtrlHistorySection = async function () {
+        ctrlHistMode = 'shift';
         overridePeriodBounds = null;
         selectedCtrlHistIds.clear();
         selectedFilterDrug = null;
@@ -1049,31 +1237,39 @@
         if (kwInput) kwInput.value = '';
         const stSel = document.getElementById('ctrlHistReviewStatus');
         if (stSel) stSel.value = '待處理';
-        const defaultBounds = extractBoundsFromHandoverDom() || {
-            startStr: `${getTodayDateStr()} 00:00:00`,
-            endStr: `${getTodayDateStr()} 23:59:59`
-        };
-        syncPeriodInputsFromBounds(defaultBounds);
+        syncModeButtonsLabel();
+        syncPeriodInputsFromBounds(extractBoundsFromHandoverDom());
+        await window.fetchCtrlHistoryFromDB();
+    };
+
+    window.openCtrlHistoryInShiftMode = async function (opts = {}) {
+        overridePeriodBounds = extractBoundsFromHandoverDom(opts);
+        syncPeriodInputsFromBounds(overridePeriodBounds);
+        ctrlHistMode = 'shift';
+        selectedFilterDrug = null;
+        selectedCtrlHistIds.clear();
+        const kwInput = document.getElementById('ctrlHistKeyword');
+        if (kwInput) kwInput.value = '';
+        const stSel = document.getElementById('ctrlHistReviewStatus');
+        if (stSel) stSel.value = '待處理';
+        syncModeButtonsLabel();
+        window.switchTab?.('ctrl-history');
         await window.fetchCtrlHistoryFromDB();
     };
 
     window.jumpToCtrlHistoryUnreviewed = async function (opts = {}) {
         overridePeriodBounds = extractBoundsFromHandoverDom(opts);
         syncPeriodInputsFromBounds(overridePeriodBounds);
-
-        ctrlHistMode = 'review';
+        ctrlHistMode = 'shift';
         selectedFilterDrug = null;
-        syncModeButtonsLabel();
-
+        selectedCtrlHistIds.clear();
         const stSel = document.getElementById('ctrlHistReviewStatus');
         const typeSel = document.getElementById('ctrlHistTypeFilter');
         const kwInput = document.getElementById('ctrlHistKeyword');
-
         if (stSel) stSel.value = '待處理';
         if (typeSel) typeSel.value = '全部';
         if (kwInput) kwInput.value = '';
-        selectedCtrlHistIds.clear();
-
+        syncModeButtonsLabel();
         window.switchTab?.('ctrl-history');
         await window.fetchCtrlHistoryFromDB();
     };
@@ -1103,9 +1299,7 @@
 
     function ensureReviewRangeButtons() {
         const nowBtn = document.getElementById('ctrlHistNowBtn');
-        if (nowBtn) {
-            nowBtn.textContent = '交接班至現在';
-        }
+        if (nowBtn) nowBtn.textContent = '交接班至現在';
 
         let todayBtn = document.getElementById('ctrlHistTodayBtn');
         if (!todayBtn && nowBtn?.parentElement) {
@@ -1136,6 +1330,7 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         bindCtrlDrugFuzzyFilter();
+        ensureShiftModeButton();
         syncModeButtonsLabel();
         ensureReviewRangeButtons();
 
@@ -1152,11 +1347,7 @@
 
         document.getElementById('ctrlHistResetPeriodBtn')?.addEventListener('click', async () => {
             overridePeriodBounds = null;
-            const defaultBounds = extractBoundsFromHandoverDom() || {
-                startStr: `${getTodayDateStr()} 00:00:00`,
-                endStr: `${getTodayDateStr()} 23:59:59`
-            };
-            syncPeriodInputsFromBounds(defaultBounds);
+            syncPeriodInputsFromBounds(extractBoundsFromHandoverDom());
             await window.fetchCtrlHistoryFromDB();
         });
 
@@ -1196,7 +1387,7 @@
         });
 
         document.getElementById('ctrlHistBatchApproveBtn')?.addEventListener('click', () => {
-            const reason = (document.getElementById('ctrlHistBatchReasonInput')?.value || '').trim();
+            const reason = String(document.getElementById('ctrlHistBatchReasonInput')?.value || '').trim();
             updateReviewStatus(Array.from(selectedCtrlHistIds), '已覆核', reason);
         });
         document.getElementById('ctrlHistBatchClearBtn')?.addEventListener('click', () => {
