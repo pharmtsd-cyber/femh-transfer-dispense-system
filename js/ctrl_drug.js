@@ -47,6 +47,36 @@
         return s.trim();
     }
 
+    function isValidCalendarDate(yStr, mStr, dStr) {
+        const y = Number(yStr);
+        const m = Number(mStr);
+        const d = Number(dStr);
+        if (y < 1990 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === m && dt.getUTCDate() === d;
+    }
+
+    function extractPrescribeDateFromBarcode(rawBarcode) {
+        const clean = sanitizeBarcodeText(rawBarcode);
+        if (!clean) return '';
+        const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
+
+        // 跳過第 0 段病歷號，比對 SYYYYMMDDHHmmss... 或 SYYYYMMDD
+        for (const seg of parts.slice(1)) {
+            const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
+            if (mTs && isValidCalendarDate(mTs[1], mTs[2], mTs[3])) {
+                return `${mTs[1]}-${mTs[2]}-${mTs[3]}`;
+            }
+        }
+        for (const seg of parts.slice(1)) {
+            const mDate = seg.match(/^S(\d{4})(\d{2})(\d{2})$/i);
+            if (mDate && isValidCalendarDate(mDate[1], mDate[2], mDate[3])) {
+                return `${mDate[1]}-${mDate[2]}-${mDate[3]}`;
+            }
+        }
+        return '';
+    }
+
     function getActiveCtrlDrugsOnly() {
         return (window.ctrlDrugDB || []).filter(d => d && (d.status === '可用' || d.status === '啟用'));
     }
@@ -208,6 +238,7 @@
             alertEl = document.createElement('div');
             alertEl.id = 'ctrlWorkItemMismatchAlert';
             alertEl.className = 'small text-danger fw-bold mt-1 hidden';
+            alertEl.style.color = '#c2410c';
             sel.parentElement?.appendChild(alertEl);
         }
         return alertEl;
@@ -686,6 +717,7 @@
             const prescribeNo = parts[2] || '';
             const parsedQty = parseInt(parts[3] || '', 10);
             const qty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
+            const prescribeDate = extractPrescribeDateFromBarcode(raw);
 
             try {
                 await submitCtrlDispense({
@@ -693,6 +725,7 @@
                     qty,
                     inputMode: '條碼',
                     rawBarcode: raw,
+                    prescribeDate,
                     patientNo,
                     prescribeNo
                 });
