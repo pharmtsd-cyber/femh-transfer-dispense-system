@@ -9,6 +9,7 @@
     let selectedFilterDrug = null;
     let drugDropdownActiveIdx = -1;
     let shiftAbnormalReasonMap = {}; // invUpper -> reason
+    let onlyShowWithDetailsInShift = false;
 
     function compareDrugCode(a, b) {
         const codeA = String(a?.inv_code || a?.drug_code || a?.price_code || '').trim().toUpperCase();
@@ -71,7 +72,6 @@
         return normalized.substring(0, 19);
     }
 
-    // 僅從交接班紀錄推導交接區間（避免與「本日」互相覆蓋）
     function getHandoverDerivedBounds(opts = {}) {
         if (opts.startStr && opts.endStr) {
             const s = toTaipeiStr(opts.startStr);
@@ -322,9 +322,23 @@
         return n > 0 ? `+${n}` : `${n}`;
     }
 
-    function updateSelectedCountUI() {
+    function updateSelectedCountUI(totalDetailCount = null) {
         const label = document.getElementById('ctrlHistSelectedCountLabel');
         if (label) label.textContent = `已選 ${selectedCtrlHistIds.size} 筆明細`;
+
+        let totalEl = document.getElementById('ctrlHistTotalDetailCountLabel');
+        if (!totalEl && label?.parentElement) {
+            totalEl = document.createElement('span');
+            totalEl.id = 'ctrlHistTotalDetailCountLabel';
+            totalEl.className = 'small fw-bold text-dark ms-2';
+            label.insertAdjacentElement('afterend', totalEl);
+        }
+        if (totalEl) {
+            const countVal = totalDetailCount !== null
+                ? totalDetailCount
+                : filterRows(ctrlHistRowsCache).length;
+            totalEl.textContent = `總共${countVal}筆明細`;
+        }
     }
 
     function hideModeSideBadges() {
@@ -367,15 +381,25 @@
             expandBtn.insertAdjacentElement('afterend', collapseBtn);
         }
 
+        let hasDetailBtn = document.getElementById('ctrlHistOnlyHasDetailBtn');
+        if (!hasDetailBtn) {
+            hasDetailBtn = document.createElement('button');
+            hasDetailBtn.type = 'button';
+            hasDetailBtn.id = 'ctrlHistOnlyHasDetailBtn';
+            hasDetailBtn.textContent = '有明細';
+            collapseBtn.insertAdjacentElement('afterend', hasDetailBtn);
+        }
+
         if (expandBtn.dataset.boundExpand !== '1') {
             expandBtn.dataset.boundExpand = '1';
             expandBtn.addEventListener('click', () => {
                 document.querySelectorAll('.shift-toggle-detail-btn').forEach(btn => {
+                    const cnt = parseInt(btn.getAttribute('data-count') || '0', 10);
+                    if (cnt <= 0) return;
                     const targetId = btn.getAttribute('data-target-id');
                     const detailTr = targetId ? document.getElementById(targetId) : null;
                     if (detailTr && detailTr.classList.contains('hidden')) {
                         detailTr.classList.remove('hidden');
-                        const cnt = btn.getAttribute('data-count') || '0';
                         btn.textContent = `收合明細 (${cnt})`;
                     }
                 });
@@ -386,20 +410,33 @@
             collapseBtn.dataset.boundCollapse = '1';
             collapseBtn.addEventListener('click', () => {
                 document.querySelectorAll('.shift-toggle-detail-btn').forEach(btn => {
+                    const cnt = parseInt(btn.getAttribute('data-count') || '0', 10);
                     const targetId = btn.getAttribute('data-target-id');
                     const detailTr = targetId ? document.getElementById(targetId) : null;
                     if (detailTr && !detailTr.classList.contains('hidden')) {
                         detailTr.classList.add('hidden');
-                        const cnt = btn.getAttribute('data-count') || '0';
                         btn.textContent = `展開明細 (${cnt})`;
                     }
                 });
             });
         }
 
+        if (hasDetailBtn.dataset.boundHasDetail !== '1') {
+            hasDetailBtn.dataset.boundHasDetail = '1';
+            hasDetailBtn.addEventListener('click', () => {
+                onlyShowWithDetailsInShift = !onlyShowWithDetailsInShift;
+                syncModeButtonsLabel();
+                renderCtrlHistoryView();
+            });
+        }
+
         const isShift = ctrlHistMode === 'shift';
         expandBtn.classList.toggle('hidden', !isShift);
         collapseBtn.classList.toggle('hidden', !isShift);
+        hasDetailBtn.classList.toggle('hidden', !isShift);
+        hasDetailBtn.className = onlyShowWithDetailsInShift
+            ? 'btn btn-sm btn-primary fw-bold'
+            : 'btn btn-sm btn-outline-primary';
     }
 
     function getCtrlDrugCandidates() {
@@ -798,7 +835,6 @@
             ? await window.computeHandoverShiftCalcRows(matchedHo, { syncActualWithBalance: false })
             : [];
 
-        // 若當班結存變動且尚未以「異常」按鈕解鎖修改，實體點交一律跟隨當班結存
         shiftCalcRowsCache = (rows || []).map(r => {
             const key = String(r.inv_code || '').trim().toUpperCase();
             const isUnlockedByAbnormal = Boolean(r.editable && r.abnormalUnlocked);
@@ -818,11 +854,14 @@
     }
 
     function renderShiftModeView() {
+        hideModeSideBadges();
         const container = document.getElementById('ctrlHistContainer');
         if (!container) return;
 
         const kw = String(document.getElementById('ctrlHistKeyword')?.value || '').trim().toUpperCase();
-        const filteredCalcRows = (shiftCalcRowsCache || []).filter(row => {
+        const matchingDetailRows = filterRows(ctrlHistRowsCache);
+
+        const candidateCalcRows = (shiftCalcRowsCache || []).filter(row => {
             if (selectedFilterDrug) {
                 const tInv = String(selectedFilterDrug.inv_code || '').trim().toUpperCase();
                 const tPc = String(selectedFilterDrug.price_code || '').trim().toUpperCase();
@@ -835,11 +874,32 @@
             return hay.includes(kw);
         });
 
-        const matchingDetailRows = filterRows(ctrlHistRowsCache);
+        const enrichedRows = candidateCalcRows.map(row => {
+            const invUpper = String(row.inv_code || '').trim().toUpperCase();
+            const upperPc = String(row.price_code || '').trim().toUpperCase();
+            const drugDetails = matchingDetailRows
+                .filter(r => {
+                    const rInv = String(r.inv_code || '').trim().toUpperCase();
+                    const rPc = String(r.price_code || '').trim().toUpperCase();
+                    return (invUpper && rInv === invUpper) || (upperPc && rPc === upperPc);
+                })
+                .sort((a, b) => {
+                    const oCmp = compareOrderNoAsc(a, b);
+                    if (oCmp !== 0) return oCmp;
+                    return toTaipeiStr(a.created_at).localeCompare(toTaipeiStr(b.created_at));
+                });
+            return { row, drugDetails };
+        });
 
-        if (!filteredCalcRows.length) {
+        const totalDetailShown = enrichedRows.reduce((sum, item) => sum + item.drugDetails.length, 0);
+        updateSelectedCountUI(totalDetailShown);
+
+        const displayedRows = onlyShowWithDetailsInShift
+            ? enrichedRows.filter(item => item.drugDetails.length > 0)
+            : enrichedRows;
+
+        if (!displayedRows.length) {
             container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-white">查無符合條件的管制藥結存與當班異動資料</div>';
-            updateSelectedCountUI();
             return;
         }
 
@@ -863,7 +923,7 @@
             </thead>
         `;
 
-        const rowsHtml = filteredCalcRows.map((row, idx) => {
+        const rowsHtml = displayedRows.map(({ row, drugDetails }, idx) => {
             const invUpper = String(row.inv_code || '').trim().toUpperCase();
             const upperPc = String(row.price_code || '').trim().toUpperCase();
             const theo = Number(row.current_balance ?? 0);
@@ -891,31 +951,50 @@
                 ? `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1 mt-1 fw-bold" onclick="onShiftMarkAbnormalClick('${escapeJsSingleQuote(row.inv_code)}')">異常</button>`
                 : '';
 
-            const drugDetails = matchingDetailRows
-                .filter(r => {
-                    const rInv = String(r.inv_code || '').trim().toUpperCase();
-                    const rPc = String(r.price_code || '').trim().toUpperCase();
-                    return (invUpper && rInv === invUpper) || (upperPc && rPc === upperPc);
-                })
-                .sort((a, b) => {
-                    const oCmp = compareOrderNoAsc(a, b);
-                    if (oCmp !== 0) return oCmp;
-                    return toTaipeiStr(a.created_at).localeCompare(toTaipeiStr(b.created_at));
-                });
-
             const detailRowId = `shiftDrugDetailRow_${idx}`;
             const grpToken = `shift_grp_${idx}`;
+            const detailCount = drugDetails.length;
             const pendingCount = drugDetails.filter(d => !isVoidRow(d) && getReviewStatusText(d) === '待處理').length;
 
-            const detailBodyHtml = drugDetails.length
-                ? drugDetails.map(d => renderRowHtml(d, grpToken)).join('')
-                : '<tr><td colspan="13" class="text-muted py-3">此藥品在目前篩選條件下無符合的紀錄</td></tr>';
+            const detailToggleBtnHtml = detailCount > 0
+                ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 shift-toggle-detail-btn" data-target-id="${API.escapeHtml(detailRowId)}" data-count="${detailCount}">
+                    展開明細 (${detailCount})
+                   </button>`
+                : `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" disabled>
+                    明細 (0)
+                   </button>`;
+
+            const detailBodyHtml = drugDetails.map(d => renderRowHtml(d, grpToken)).join('');
+
+            const detailSubRowHtml = detailCount > 0
+                ? `<tr class="hidden" id="${API.escapeHtml(detailRowId)}" style="background-color:#fff8f8;">
+                    <td colspan="7" class="p-2 ps-4 border-start border-4 border-info">
+                        <div class="p-2 rounded border border-info bg-white">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 px-1 gap-2">
+                                <div class="small fw-bold text-primary">
+                                    ↳ 子層明細：${API.escapeHtml(row.inv_code || '')} - ${API.escapeHtml(row.drug_name || '')}（共 ${detailCount} 筆）
+                                </div>
+                                <div class="d-flex gap-1">
+                                    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此藥品</button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 ctrl-group-deselect-all" data-group="${API.escapeHtml(grpToken)}">全取</button>
+                                </div>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 bg-white">
+                                    ${detailTableHead}
+                                    <tbody>${detailBodyHtml}</tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </td>
+                </tr>`
+                : '';
 
             return `
-                <tr id="shiftMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : ''}" style="min-height: 76px;">
+                <tr id="shiftMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : 'bg-white'} border-start border-4 border-danger" style="min-height: 76px;">
                     <td class="fw-bold font-monospace py-2">
                         <div class="d-flex align-items-center justify-content-center gap-1">
-                            <input type="checkbox" class="form-check-input ctrl-shift-drug-chk" data-group="${API.escapeHtml(grpToken)}">
+                            <input type="checkbox" class="form-check-input ctrl-shift-drug-chk" data-group="${API.escapeHtml(grpToken)}" ${detailCount === 0 ? 'disabled' : ''}>
                             <span>${API.escapeHtml(row.inv_code || '')}</span>
                         </div>
                         ${pcHtml}
@@ -938,31 +1017,11 @@
                         ${diffBadgeHtml}
                     </td>
                     <td class="py-2">
-                        <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 shift-toggle-detail-btn" data-target-id="${API.escapeHtml(detailRowId)}" data-count="${drugDetails.length}">
-                            展開明細 (${drugDetails.length})
-                        </button>
+                        ${detailToggleBtnHtml}
                         ${pendingCount > 0 ? `<div class="small text-danger fw-bold mt-1">待覆核 ${pendingCount}</div>` : ''}
                     </td>
                 </tr>
-                <tr class="hidden bg-light" id="${API.escapeHtml(detailRowId)}">
-                    <td colspan="7" class="p-2">
-                        <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 px-1 gap-2">
-                            <div class="small fw-bold text-danger">
-                                ${API.escapeHtml(row.inv_code || '')} - ${API.escapeHtml(row.drug_name || '')}（依目前上方篩選器顯示 ${drugDetails.length} 筆）
-                            </div>
-                            <div class="d-flex gap-1">
-                                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 ctrl-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此藥品</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 ctrl-group-deselect-all" data-group="${API.escapeHtml(grpToken)}">全取</button>
-                            </div>
-                        </div>
-                        <div class="table-responsive">
-                            <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 bg-white">
-                                ${detailTableHead}
-                                <tbody>${detailBodyHtml}</tbody>
-                            </table>
-                        </div>
-                    </td>
-                </tr>
+                ${detailSubRowHtml}
             `;
         }).join('');
 
@@ -987,19 +1046,19 @@
 
         container.querySelectorAll('.shift-toggle-detail-btn').forEach(btn => {
             btn.addEventListener('click', () => {
+                const cnt = parseInt(btn.getAttribute('data-count') || '0', 10);
+                if (cnt <= 0) return;
                 const targetId = btn.getAttribute('data-target-id');
                 if (!targetId) return;
                 const detailTr = document.getElementById(targetId);
                 if (!detailTr) return;
                 const nextHidden = !detailTr.classList.contains('hidden');
                 detailTr.classList.toggle('hidden', nextHidden);
-                const cnt = btn.getAttribute('data-count') || '0';
                 btn.textContent = nextHidden ? `展開明細 (${cnt})` : `收合明細 (${cnt})`;
             });
         });
 
         bindRowCheckboxes();
-        updateSelectedCountUI();
     }
 
     function renderCtrlHistoryView() {
@@ -1014,6 +1073,7 @@
 
         const station = getCurrentStationName();
         const rows = filterRows(ctrlHistRowsCache);
+        updateSelectedCountUI(rows.length);
 
         const tableHead = `
             <thead class="table-danger">
@@ -1037,7 +1097,6 @@
 
         if (!rows.length) {
             container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-white">本單位交接統計區間內查無符合條件的管制藥紀錄</div>';
-            updateSelectedCountUI();
             return;
         }
 
@@ -1098,7 +1157,6 @@
         }
 
         bindRowCheckboxes();
-        updateSelectedCountUI();
     }
 
     function ensureDrugFuzzyDropdown() {
@@ -1441,6 +1499,7 @@
 
     window.initCtrlHistorySection = async function () {
         ctrlHistMode = 'shift';
+        onlyShowWithDetailsInShift = false;
         overridePeriodBounds = null;
         shiftAbnormalReasonMap = {};
         selectedCtrlHistIds.clear();
@@ -1458,6 +1517,7 @@
         overridePeriodBounds = getHandoverDerivedBounds(opts);
         syncPeriodInputsFromBounds(overridePeriodBounds);
         ctrlHistMode = 'shift';
+        onlyShowWithDetailsInShift = false;
         selectedFilterDrug = null;
         selectedCtrlHistIds.clear();
         const kwInput = document.getElementById('ctrlHistKeyword');
@@ -1473,6 +1533,7 @@
         overridePeriodBounds = getHandoverDerivedBounds(opts);
         syncPeriodInputsFromBounds(overridePeriodBounds);
         ctrlHistMode = 'shift';
+        onlyShowWithDetailsInShift = false;
         selectedFilterDrug = null;
         selectedCtrlHistIds.clear();
         const stSel = document.getElementById('ctrlHistReviewStatus');
@@ -1576,7 +1637,6 @@
             renderCtrlHistoryView();
         });
 
-        // 重設交接區間：僅從交接班紀錄推導統計起訖時間
         document.getElementById('ctrlHistResetPeriodBtn')?.addEventListener('click', async () => {
             const bounds = getHandoverDerivedBounds();
             overridePeriodBounds = bounds;
@@ -1584,7 +1644,6 @@
             await window.fetchCtrlHistoryFromDB();
         });
 
-        // 交接班至現在：統計起從交接班紀錄推導，統計迄設為目前時間
         document.getElementById('ctrlHistNowBtn')?.addEventListener('click', async () => {
             const base = getHandoverDerivedBounds();
             const bounds = {
