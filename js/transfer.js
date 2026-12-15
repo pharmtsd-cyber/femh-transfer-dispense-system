@@ -330,8 +330,22 @@
         document.getElementById('manualQtySection')?.classList.add('hidden');
     }
 
+    function resetPublicOperatorAndFocus() {
+        if (window.workMode !== 'public') return false;
+        selectedTransferOperator = null;
+        opActiveIdx = -1;
+        const inp = document.getElementById('operatorSearchInput');
+        const list = document.getElementById('operator-autocomplete-list');
+        const disp = document.getElementById('operatorNameDisplay');
+        if (inp) inp.value = '';
+        if (list) list.innerHTML = '';
+        if (disp) disp.textContent = '公用機台模式：請輸入員編或姓名';
+        focusTransferElement(inp);
+        return true;
+    }
+
     async function submitTransferRecord({ drug, qty, inputMode, rawBarcode = '', patientNo = '', prescribeNo = '', prescribeDate = '' }) {
-        if (isTransferSubmitting) return;
+        if (isTransferSubmitting) return false;
         const station = getCurrentStation();
         const outDept = (document.getElementById('outDept')?.value || '').trim();
         const inDept = (document.getElementById('inDept')?.value || '').trim();
@@ -340,16 +354,16 @@
 
         if (!outDept || !inDept || outDept === inDept) {
             await Swal.fire('單位設定錯誤', '請選擇不同的撥出單位與撥入單位', 'warning');
-            return;
+            return false;
         }
         if (!selectedTransferOperator?.empId) {
             await Swal.fire('缺少操作藥師', '請先選擇操作藥師', 'warning');
             document.getElementById('operatorSearchInput')?.focus();
-            return;
+            return false;
         }
         if (!drug?.inv_code || isNaN(numQty) || numQty <= 0) {
             await Swal.fire('資料不完整', '請選擇藥品並輸入大於 0 的數量', 'warning');
-            return;
+            return false;
         }
 
         const isCtrl = isCtrlDrugItem(drug.inv_code, drug.price_code) ? 1 : 0;
@@ -368,7 +382,7 @@
                 }
             } catch (err) {
                 await Swal.fire('查詢結存失敗', err.message || `無法取得「${outDept}」的管制藥即時結存量`, 'error');
-                return;
+                return false;
             }
 
             if (numQty > availableBalance) {
@@ -377,7 +391,7 @@
                     `「${outDept}」的 ${drug.inv_code}（${drug.drug_name || ''}）目前即時結存為 ${availableBalance}，本次調撥數量 ${numQty} 已超過可用結存。`,
                     'warning'
                 );
-                return;
+                return false;
             }
         }
 
@@ -386,6 +400,7 @@
         isTransferSubmitting = true;
         if (qtyInp) qtyInp.disabled = true;
 
+        let succeeded = false;
         try {
             await API.post('createTransaction', {
                 record_category: '調撥',
@@ -411,13 +426,24 @@
             syncAllowCtrlBarcodeUI(false);
             window.applyTransferDefaultDepts();
             await window.loadRecentTwoDaysTransfers();
+            succeeded = true;
         } finally {
             isTransferSubmitting = false;
             if (qtyInp) qtyInp.disabled = false;
             if (barInp) barInp.disabled = false;
         }
-    }
 
+        if (succeeded) {
+            const isPublicReset = resetPublicOperatorAndFocus();
+            if (!isPublicReset && inputMode === '條碼' && barInp) {
+                barInp.value = '';
+                focusTransferElement(barInp);
+            }
+            return { succeeded: true, isPublicReset };
+        }
+        return false;
+    }
+    
     function renderTransferRowHtml(r) {
         const isVoid = r.record_status === '已作廢';
         const taipeiDt = toTaipeiDateTimeStr(r.created_at);
@@ -752,9 +778,11 @@
             const qty = parseInt(e.target.value, 10);
             if (!selectedTransferDrug || isNaN(qty) || qty <= 0) return;
             try {
-                await submitTransferRecord({ drug: selectedTransferDrug, qty, inputMode: '手動' });
+                const res = await submitTransferRecord({ drug: selectedTransferDrug, qty, inputMode: '手動' });
                 resetManualTransferFields();
-                drugInp?.focus();
+                if (!res?.isPublicReset) {
+                    drugInp?.focus();
+                }
             } catch (err) {
                 await Swal.fire('調撥失敗', err.message || '寫入失敗', 'error');
             }
