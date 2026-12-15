@@ -616,6 +616,33 @@
                             </div>
                         </div>
 
+                        <div class="p-3 bg-light border rounded mb-3">
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-3">
+                                    <label for="hoHistStartDate" class="small fw-bold">起始日期</label>
+                                    <input type="date" class="form-control form-control-sm" id="hoHistStartDate">
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="hoHistEndDate" class="small fw-bold">結束日期</label>
+                                    <input type="date" class="form-control form-control-sm" id="hoHistEndDate">
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="hoHistStatusFilter" class="small fw-bold">狀態篩選</label>
+                                    <select class="form-select form-select-sm" id="hoHistStatusFilter">
+                                        <option value="非已作廢" selected>非已作廢（預設）</option>
+                                        <option value="全部">全部狀態</option>
+                                        <option value="已作廢">已作廢</option>
+                                        <option value="待核對">待核對</option>
+                                        <option value="已完成">已完成</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3 d-flex gap-2">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary fw-bold flex-fill" id="hoHistDefaultRangeBtn">昨～今</button>
+                                    <button type="button" class="btn btn-sm btn-danger fw-bold flex-fill" id="hoHistRefreshBtn">重新整理</button>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="table-responsive">
                             <table class="table table-bordered table-sm text-center align-middle">
                                 <thead class="table-danger">
@@ -716,7 +743,7 @@
                     <div id="ctrlSystemLockOverlay1" class="lock-overlay position-absolute top-0 start-0 w-100 h-100 d-flex flex-column justify-content-center align-items-center hidden">
                         <h2 class="text-danger fw-bold">🔒 調劑作業已鎖定</h2>
                         <p class="fw-bold" id="ctrlLockMessage1"></p>
-                        <button type="button" class="btn btn-danger" onclick="switchTab('ctrl-handover')">👉 前往交接班作業</button>
+                        <button type="button" class="btn btn-danger fw-bold mt-2" onclick="switchTab('ctrl-handover-history')">前往「管藥交接班作業」</button>
                     </div>
 
                     <div class="col-md-5">
@@ -836,7 +863,7 @@
                     <div id="ctrlSystemLockOverlay2" class="lock-overlay position-absolute top-0 start-0 w-100 h-100 d-flex flex-column justify-content-center align-items-center hidden">
                         <h2 class="text-warning fw-bold">🔒 退藥作業已鎖定</h2>
                         <p class="fw-bold" id="ctrlLockMessage2"></p>
-                        <button type="button" class="btn btn-warning text-dark fw-bold" onclick="switchTab('ctrl-handover')">👉 前往交接班作業</button>
+                        <button type="button" class="btn btn-danger fw-bold mt-2" onclick="switchTab('ctrl-handover-history')">前往「管藥交接班作業」</button>
                     </div>
 
                     <div class="col-md-5">
