@@ -28,8 +28,9 @@ function getTaipeiNowStr() {
         .substring(0, 19);
 }
 
-function getTaipeiDateStr() {
-    return getTaipeiNowStr().substring(0, 10);
+function getTaipeiDateStr(offsetDays = 0) {
+    const ms = Date.now() + 8 * 3600 * 1000 - offsetDays * 86400 * 1000;
+    return new Date(ms).toISOString().substring(0, 10);
 }
 
 function normalizeTaipeiTime(raw) {
@@ -90,7 +91,10 @@ function buildStationKeyRowsFromHandovers(station, handoverList, dbStationRows =
             custodian_pharmacist: isCustodianDone ? (dbRow.custodian_pharmacist || '') : '',
             custodian_emp_id: isCustodianDone ? (dbRow.custodian_emp_id || '') : '',
             custodian_time: isCustodianDone && dbRow.custodian_time ? normalizeTaipeiTime(dbRow.custodian_time) : '',
-            custodian_done: isCustodianDone
+            custodian_done: isCustodianDone,
+            pickup_pharmacist: dbRow.pickup_pharmacist || '',
+            pickup_emp_id: dbRow.pickup_emp_id || '',
+            pickup_time: dbRow.pickup_time ? normalizeTaipeiTime(dbRow.pickup_time) : ''
         });
     });
 
@@ -110,6 +114,7 @@ function buildStationKeyRowsFromHandovers(station, handoverList, dbStationRows =
             if (kind === 'OPEN') {
                 openByDate.set(dateKey, {
                     pharmacist: getShiftPharmacist(ho),
+                    empId: String(ho.receiver_emp_id || ho.handover_emp_id || '').trim(),
                     time: effTime
                 });
             } else if (kind === 'CLOSE') {
@@ -139,7 +144,10 @@ function buildStationKeyRowsFromHandovers(station, handoverList, dbStationRows =
             custodian_pharmacist: '',
             custodian_emp_id: '',
             custodian_time: '',
-            custodian_done: false
+            custodian_done: false,
+            pickup_pharmacist: '',
+            pickup_emp_id: '',
+            pickup_time: ''
         };
 
         const openRec = openByDate.get(dateStr);
@@ -149,6 +157,13 @@ function buildStationKeyRowsFromHandovers(station, handoverList, dbStationRows =
         prev.open_time = openRec ? openRec.time : '';
         prev.close_pharmacist = closeRec ? closeRec.pharmacist : '';
         prev.close_time = closeRec ? closeRec.time : '';
+
+        // 若開門班已完成但尚未寫入取走鑰匙紀錄，自動帶入開門班接班人與時間
+        if (openRec && !prev.pickup_pharmacist && !prev.pickup_time) {
+            prev.pickup_pharmacist = openRec.pharmacist;
+            prev.pickup_emp_id = openRec.empId || '';
+            prev.pickup_time = openRec.time;
+        }
 
         byDate.set(dateStr, prev);
     });
@@ -173,6 +188,25 @@ async function persistShiftsToDB(station, row) {
         // ignore network errors during background sync
     }
 }
+
+window.recordKeyPickupFromOpenShift = async function({ station, date, pickupPharmacist, pickupEmpId, pickupTime }) {
+    if (!KEY_TARGET_STATIONS.includes(station) || typeof API === 'undefined' || !API.post) return;
+    const cleanDate = String(date || getTaipeiDateStr(0)).trim().substring(0, 10);
+    const cleanTime = normalizeTaipeiTime(pickupTime || getTaipeiNowStr());
+    try {
+        await API.post("recordKeyPickupFromOpenShift", {
+            station,
+            date: cleanDate,
+            pickup_pharmacist: pickupPharmacist || "",
+            pickup_emp_id: pickupEmpId || "",
+            pickup_time: cleanTime,
+            updated_by: pickupPharmacist || pickupEmpId || ""
+        });
+        await window.syncKeyHandoverWithHandoverList(station, window.handoverList);
+    } catch (err) {
+        console.warn("寫入取走鑰匙紀錄失敗:", err);
+    }
+};
 
 window.syncKeyHandoverWithHandoverList = async function(stationOverride, handoverListOverride) {
     if (isKeySyncing) return;
@@ -242,13 +276,14 @@ window.evaluateKeyLockForStation = function(stationOverride) {
         return false;
     }
 
-    const hasOpenAfterCustody = list.some(r => {
-        if (!r || !r.open_pharmacist || !r.open_time) return false;
-        if (!latestCustody.custodian_time) return true;
-        return r.open_time >= latestCustody.custodian_time;
+    const hasOpenOrPickupAfterCustody = list.some(r => {
+        if (!r) return false;
+        const openOk = Boolean(r.open_pharmacist && r.open_time && (!latestCustody.custodian_time || r.open_time >= latestCustody.custodian_time));
+        const pickupOk = Boolean(r.pickup_pharmacist && r.pickup_time && (!latestCustody.custodian_time || r.pickup_time >= latestCustody.custodian_time));
+        return openOk || pickupOk;
     });
 
-    window.keyCustodyLocked = !hasOpenAfterCustody;
+    window.keyCustodyLocked = !hasOpenOrPickupAfterCustody;
     return window.keyCustodyLocked;
 };
 
@@ -348,18 +383,21 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
 
     return filtered.map((row) => {
         const isLatestOverall = Boolean(rows[0] && String(rows[0].id) === String(row.id));
-        const hasOpenAfterCustody = Boolean(
-            row.open_pharmacist &&
-            row.open_time &&
-            (!row.custodian_time || row.open_time >= row.custodian_time)
+        const hasOpenOrPickupAfterCustody = Boolean(
+            (row.open_pharmacist && row.open_time && (!row.custodian_time || row.open_time >= row.custodian_time)) ||
+            (row.pickup_pharmacist && row.pickup_time && (!row.custodian_time || row.pickup_time >= row.custodian_time))
         );
 
         let statusBadge = '<span class="badge bg-warning text-dark">待保管</span>';
-        if (row.custodian_done && !hasOpenAfterCustody) {
+        if (row.custodian_done && !hasOpenOrPickupAfterCustody) {
             statusBadge = '<span class="badge bg-danger">已保管（調劑／退藥已鎖定）</span>';
-        } else if (hasOpenAfterCustody) {
-            statusBadge = '<span class="badge bg-success">已開門啟用</span>';
+        } else if (hasOpenOrPickupAfterCustody) {
+            statusBadge = '<span class="badge bg-success">已取走鑰匙／開門啟用</span>';
         }
+
+        const pickupInfoHtml = (row.pickup_pharmacist || row.pickup_time)
+            ? `<div class="small text-success mt-1 fw-bold">取走鑰匙：${API.escapeHtml(row.pickup_pharmacist || '-')}（${API.escapeHtml(row.pickup_time || '-')}）</div>`
+            : '';
 
         const safeIdJs = escapeJsSingleQuote(row.id);
         let actionBtn = '';
@@ -384,7 +422,7 @@ function buildStationRowsHtml(stationName, rows, startDate, endDate) {
                 <td class="font-monospace small">${API.escapeHtml(row.close_time || '-')}</td>
                 <td class="fw-bold text-primary">${API.escapeHtml(row.custodian_pharmacist || '-')}</td>
                 <td class="font-monospace small">${API.escapeHtml(row.custodian_time || '-')}</td>
-                <td>${statusBadge}</td>
+                <td>${statusBadge}${pickupInfoHtml}</td>
                 <td>${actionBtn}</td>
             </tr>
         `;
@@ -396,8 +434,8 @@ function renderKeyHandoverSections() {
     const badge = document.getElementById('keyHandoverStationBadge');
     if (badge) badge.innerText = station ? `📍 ${station}` : '';
 
-    const startDate = document.getElementById('keyHandoverStartDate')?.value || getTaipeiDateStr();
-    const endDate = document.getElementById('keyHandoverEndDate')?.value || getTaipeiDateStr();
+    const startDate = document.getElementById('keyHandoverStartDate')?.value || getTaipeiDateStr(1);
+    const endDate = document.getElementById('keyHandoverEndDate')?.value || getTaipeiDateStr(0);
 
     const opdBody = document.getElementById('keyHandoverOpdBody');
     const ipdBody = document.getElementById('keyHandoverIpdBody');
@@ -421,10 +459,11 @@ function bindKeyHandoverFilterEvents() {
     if (todayBtn && todayBtn.dataset.bound !== '1') {
         todayBtn.dataset.bound = '1';
         todayBtn.addEventListener('click', () => {
-            const today = getTaipeiDateStr();
+            const today = getTaipeiDateStr(0);
+            const yesterday = getTaipeiDateStr(1);
             const sEl = document.getElementById('keyHandoverStartDate');
             const eEl = document.getElementById('keyHandoverEndDate');
-            if (sEl) sEl.value = today;
+            if (sEl) sEl.value = yesterday;
             if (eEl) eEl.value = today;
             window.syncKeyHandoverWithHandoverList(null, null);
         });
@@ -434,10 +473,11 @@ function bindKeyHandoverFilterEvents() {
 window.initCtrlKeyHandoverSection = async function() {
     bindKeyHandoverFilterEvents();
 
-    const today = getTaipeiDateStr();
+    const today = getTaipeiDateStr(0);
+    const yesterday = getTaipeiDateStr(1);
     const sEl = document.getElementById('keyHandoverStartDate');
     const eEl = document.getElementById('keyHandoverEndDate');
-    if (sEl && !sEl.value) sEl.value = today;
+    if (sEl && !sEl.value) sEl.value = yesterday;
     if (eEl && !eEl.value) eEl.value = today;
 
     await window.syncKeyHandoverWithHandoverList?.(getCurrentKeyStation(), null);
