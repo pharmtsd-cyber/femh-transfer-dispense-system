@@ -81,14 +81,28 @@
         return (window.ctrlDrugDB || []).filter(d => d && (d.status === '可用' || d.status === '啟用'));
     }
 
-    function getIpdScopedCtrlDrugs(prefix = '') {
-        const cleanPrefix = String(prefix || '').trim().toUpperCase();
+    function getIpdScopedCtrlDrugsByPrefixes(prefixes = []) {
+        const prefixList = (Array.isArray(prefixes) ? prefixes : [prefixes])
+            .map(p => String(p || '').trim().toUpperCase())
+            .filter(Boolean);
+
         return getActiveCtrlDrugsOnly()
             .filter(d => {
                 const inv = String(d.inv_code || '').trim().toUpperCase();
-                return cleanPrefix ? inv.startsWith(cleanPrefix) : true;
+                if (!prefixList.length) return true;
+                return prefixList.some(px => inv.startsWith(px));
             })
             .sort((a, b) => String(a.inv_code || '').localeCompare(String(b.inv_code || ''), undefined, { numeric: true, sensitivity: 'base' }));
+    }
+
+    function getIpdScopedCtrlDrugs(prefix = '') {
+        return getIpdScopedCtrlDrugsByPrefixes(prefix ? [prefix] : []);
+    }
+
+    function getIpdBatchPrefixes(mode) {
+        if (mode === 'BATCH_PO') return ['PO', 'PE'];
+        if (mode === 'BATCH_PI') return ['PI'];
+        return [];
     }
 
     function getCurrentStation() {
@@ -339,13 +353,15 @@
         }
     }
 
-    async function renderIpdBatchTable(prefix) {
+    async function renderIpdBatchTable(prefixes) {
         const tbody = document.getElementById('ctrlIpdBatchListBody');
         if (!tbody) return;
 
+        const prefixList = Array.isArray(prefixes) ? prefixes : [prefixes];
+        const prefixLabel = prefixList.join('、');
         const station = getCurrentStation();
         const kw = String(document.getElementById('ctrlIpdBatchFilterInput')?.value || '').trim().toUpperCase();
-        const list = getIpdScopedCtrlDrugs(prefix).filter(d => {
+        const list = getIpdScopedCtrlDrugsByPrefixes(prefixList).filter(d => {
             if (!kw) return true;
             return (d.inv_code || '').toUpperCase().includes(kw) ||
                 (d.price_code || '').toUpperCase().includes(kw) ||
@@ -361,7 +377,7 @@
         }
 
         if (!list.length) {
-            tbody.innerHTML = `<tr><td colspan="5" class="text-muted py-3">查無符合「${API.escapeHtml(prefix)}」開頭的啟用管制藥品項</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="5" class="text-muted py-3">查無符合「${API.escapeHtml(prefixLabel)}」開頭的啟用管制藥品項</td></tr>`;
             return;
         }
 
@@ -581,7 +597,7 @@
             if (subHintEl) {
                 subHintEl.textContent = '填寫正整數後按「批次完成送出」一次建立各筆紀錄';
             }
-            renderIpdBatchTable(isPo ? 'PO' : 'PI');
+            renderIpdBatchTable(getIpdBatchPrefixes(mode));
             return;
         }
 
@@ -854,8 +870,9 @@
         const actionType = getSelectedCtrlActionType();
         const remark = (document.getElementById('ctrlRemarkInput')?.value || '').trim();
         const todayStr = getTaipeiDateStr(0);
-        const prefix = mode === 'BATCH_PO' ? 'PO' : 'PI';
-        const scopedDrugs = getIpdScopedCtrlDrugs(prefix);
+        const prefixes = getIpdBatchPrefixes(mode);
+        const prefixLabel = prefixes.join('、');
+        const scopedDrugs = getIpdScopedCtrlDrugsByPrefixes(prefixes);
 
         if (!selectedCtrlOperator?.empId) {
             await Swal.fire('缺少操作藥師', '請先選擇操作藥師', 'warning');
@@ -882,7 +899,7 @@
         }
 
         if (!selectedItems.length) {
-            await Swal.fire('尚未輸入數量', `請至少在一個「${prefix}」開頭品項輸入大於 0 的正整數`, 'warning');
+            await Swal.fire('尚未輸入數量', `請至少在一個「${prefixLabel}」開頭品項輸入大於 0 的正整數`, 'warning');
             return;
         }
 
@@ -936,7 +953,7 @@
             }
 
             ipdBatchQtyDraftMap = {};
-            await renderIpdBatchTable(prefix);
+            await renderIpdBatchTable(prefixes);
             checkCtrlWorkItemAlert();
             await window.loadTodayCtrlList();
             resetPublicCtrlOperatorAndFocus();
@@ -1007,15 +1024,17 @@
 
         document.getElementById('ctrlIpdBatchFilterInput')?.addEventListener('input', () => {
             const mode = getIpdSpecialMode();
-            if (mode === 'BATCH_PO') renderIpdBatchTable('PO');
-            if (mode === 'BATCH_PI') renderIpdBatchTable('PI');
+            if (mode === 'BATCH_PO' || mode === 'BATCH_PI') {
+                renderIpdBatchTable(getIpdBatchPrefixes(mode));
+            }
         });
 
         document.getElementById('ctrlIpdBatchClearBtn')?.addEventListener('click', () => {
             ipdBatchQtyDraftMap = {};
             const mode = getIpdSpecialMode();
-            if (mode === 'BATCH_PO') renderIpdBatchTable('PO');
-            if (mode === 'BATCH_PI') renderIpdBatchTable('PI');
+            if (mode === 'BATCH_PO' || mode === 'BATCH_PI') {
+                renderIpdBatchTable(getIpdBatchPrefixes(mode));
+            }
         });
 
         document.getElementById('ctrlIpdBatchSubmitBtn')?.addEventListener('click', submitIpdBatchDispense);
