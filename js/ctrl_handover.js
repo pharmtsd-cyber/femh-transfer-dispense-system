@@ -1401,28 +1401,34 @@ function renderHandoverInventoryTable(editable = true) {
         const diff = act - theo;
         const hasDiff = diff !== 0;
 
-        const totalVal = Number(row.period_net_change ?? 0);
-        const netCls = totalVal < 0 ? 'text-danger' : (totalVal > 0 ? 'text-success' : 'text-secondary');
+        const transferVal = Number(row.transfer_qty ?? 0);
+        const usageVal = Number(row.dispense_qty ?? 0);
+        const nonSameDayRetVal = Number(row.non_same_day_return_qty ?? 0);
+
+        const usageCls = usageVal < 0 ? 'text-danger' : (usageVal > 0 ? 'text-success' : 'text-secondary');
+        const retCls = nonSameDayRetVal !== 0 ? 'text-info text-dark' : 'text-secondary';
 
         const diffText = hasDiff ? `差 ${diff > 0 ? '+' + diff : diff}` : '';
         const diffBadgeHtml = `<div id="${API.escapeHtml(diffId)}" class="mt-1 ${hasDiff ? '' : 'hidden'}"><span class="badge bg-warning text-dark">${API.escapeHtml(diffText)}</span></div>`;
 
         return `
-            <tr id="hoMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : ''}">
-                <td class="fw-bold font-monospace">${API.escapeHtml(row.inv_code)}</td>
-                <td class="text-start fw-bold">${API.escapeHtml(row.drug_name)}</td>
-                <td class="fw-bold text-secondary">${row.prev_balance}</td>
-                <td>
-                    <div class="fw-bold ${netCls}">總合計 ${API.escapeHtml(formatSignedNum(totalVal))}</div>
+            <tr id="hoMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : ''}" style="min-height: 76px;">
+                <td class="fw-bold font-monospace py-2">${API.escapeHtml(row.inv_code)}</td>
+                <td class="text-start fw-bold py-2">${API.escapeHtml(row.drug_name)}</td>
+                <td class="fw-bold text-secondary py-2">${row.prev_balance}</td>
+                <td class="py-2 lh-sm">
+                    <div class="fw-bold text-primary">調撥量：${API.escapeHtml(formatSignedNum(transferVal))}</div>
+                    <div class="fw-bold ${usageCls} mt-1">耗用量（排除調撥）：${API.escapeHtml(formatSignedNum(usageVal))}</div>
+                    <div class="fw-bold ${retCls} mt-1">非當日退藥：${API.escapeHtml(formatSignedNum(nonSameDayRetVal))}</div>
                 </td>
-                <td class="fw-bold text-primary fs-6">${theo}</td>
-                <td>
+                <td class="fw-bold text-primary fs-6 py-2">${theo}</td>
+                <td class="py-2">
                     <input type="number" class="form-control form-control-sm text-center actual-qty-input ${hasDiff ? 'border-danger fw-bold' : ''}" style="width:76px;margin:0 auto;"
                         value="${act}" ${editable ? '' : 'disabled'}
                         onchange="onActualHandoverQtyChange('${escapeJsSingleQuote(row.inv_code)}', this.value)">
                     ${diffBadgeHtml}
                 </td>
-                <td>
+                <td class="py-2">
                     <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="openHandoverDrugDetailModal('${escapeJsSingleQuote(row.inv_code)}')">
                         明細 (${row.txList.length})
                     </button>
@@ -1777,7 +1783,6 @@ function renderHandoverHistory() {
         return;
     }
 
-    // 依時間序遞增排列（由早到晚）
     const sortedAsc = [...filtered].sort((a, b) => {
         const ta = toTaipeiTimeStr(a.locked_end || a.created_at || '');
         const tb = toTaipeiTimeStr(b.locked_end || b.created_at || '');
@@ -1788,7 +1793,6 @@ function renderHandoverHistory() {
     const latestValid = getLatestValidHandover();
     const latestValidId = latestValid ? String(latestValid.id) : '';
 
-    // 依日期分組（日期也依遞增順序）
     const dateGroups = new Map();
     sortedAsc.forEach(item => {
         const dKey = toTaipeiTimeStr(item.locked_end || item.period_start || item.created_at || '').substring(0, 10) || '未指定日期';
