@@ -1052,7 +1052,8 @@
                                     <label for="ctrlHistEndDateTime" class="fw-bold text-dark mb-0">統計迄：</label>
                                     <input type="datetime-local" step="1" class="form-control form-control-sm font-monospace" id="ctrlHistEndDateTime" style="width: 215px;">
                                     <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="ctrlHistResetPeriodBtn" title="重設為交接班統計區間">重設交接區間</button>
-                                    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" id="ctrlHistNowBtn" title="將統計迄設為目前時間">現在時間</button>
+                                    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" id="ctrlHistNowBtn" title="將統計迄設為目前時間">交接班至現在</button>
+                                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="ctrlHistTodayBtn" title="將區間設為本日 00:00:00 至目前時間">本日</button>
                                 </div>
                             </div>
                             <div class="d-flex align-items-center gap-2">
@@ -1117,13 +1118,13 @@
                     </div>
                 </div>
 
-                <!-- 管制藥紀錄查詢 -->
+                <!-- 管制藥紀錄查詢（唯讀＋列印、單日篩選） -->
                 <div id="content-ctrl-query-only" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                             <h5 class="text-danger fw-bold mb-0">🔎 管制藥紀錄查詢</h5>
                             <div class="d-flex align-items-center gap-2">
-                                <span class="badge bg-dark" id="ctrlQueryGroupCountBadge">0 交接段</span>
+                                <span class="badge bg-dark" id="ctrlQueryGroupCountBadge">0 班別段</span>
                                 <span class="badge bg-danger" id="ctrlQueryTotalBadge">共 0 筆</span>
                             </div>
                         </div>
@@ -1131,15 +1132,11 @@
                         <div class="p-3 bg-light border rounded mb-3">
                             <div class="row g-2 align-items-end">
                                 <div class="col-md-2">
-                                    <label class="small fw-bold">開始日期</label>
-                                    <input type="date" class="form-control form-control-sm" id="ctrlQueryStartDate">
+                                    <label for="ctrlQueryDateInput" class="small fw-bold">查詢日期（單日）</label>
+                                    <input type="date" class="form-control form-control-sm" id="ctrlQueryDateInput">
                                 </div>
                                 <div class="col-md-2">
-                                    <label class="small fw-bold">結束日期</label>
-                                    <input type="date" class="form-control form-control-sm" id="ctrlQueryEndDate">
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">單位</label>
+                                    <label for="ctrlQueryStationFilter" class="small fw-bold">單位</label>
                                     <select class="form-select form-select-sm" id="ctrlQueryStationFilter">
                                         <option value="全部">全部單位</option>
                                         <option value="門診藥局">門診藥局</option>
@@ -1150,7 +1147,7 @@
                                     </select>
                                 </div>
                                 <div class="col-md-2">
-                                    <label class="small fw-bold">作業類別</label>
+                                    <label for="ctrlQueryTypeFilter" class="small fw-bold">作業類別</label>
                                     <select class="form-select form-select-sm" id="ctrlQueryTypeFilter">
                                         <option value="全部">全部作業</option>
                                         <option value="調撥管制藥">僅調撥管制藥</option>
@@ -1158,12 +1155,12 @@
                                         <option value="調劑">僅調劑</option>
                                     </select>
                                 </div>
-                                <div class="col-md-2">
-                                    <label class="small fw-bold">藥品關鍵字</label>
-                                    <input type="text" class="form-control form-control-sm" id="ctrlQueryKeyword" placeholder="代碼或藥名...">
+                                <div class="col-md-4">
+                                    <label for="ctrlQueryKeyword" class="small fw-bold">藥品關鍵字（支援 ↑↓ 選取）</label>
+                                    <input type="text" class="form-control form-control-sm" id="ctrlQueryKeyword" placeholder="輸入代碼或藥名，可用上下鍵選取...">
                                 </div>
                                 <div class="col-md-2">
-                                    <label class="small fw-bold">覆核狀態</label>
+                                    <label for="ctrlQueryReviewStatus" class="small fw-bold">覆核狀態</label>
                                     <select class="form-select form-select-sm" id="ctrlQueryReviewStatus">
                                         <option value="全部">全部狀態</option>
                                         <option value="待處理">待處理（未覆核）</option>
@@ -1172,14 +1169,26 @@
                                     </select>
                                 </div>
                             </div>
-                            <div class="row g-2 mt-2 align-items-center">
-                                <div class="col-auto ms-auto d-flex gap-2">
+                            <div class="row g-2 mt-2 align-items-center justify-content-between">
+                                <div class="col-auto d-flex flex-wrap align-items-center gap-2">
+                                    <span class="small fw-bold text-dark">排序：</span>
+                                    <select id="ctrlQuerySortFieldSelect" class="form-select form-select-sm" style="width: 120px;">
+                                        <option value="time">依時間</option>
+                                        <option value="order_no">依領藥號</option>
+                                    </select>
+                                    <select id="ctrlQuerySortDirSelect" class="form-select form-select-sm" style="width: 110px;">
+                                        <option value="asc">由小到大</option>
+                                        <option value="desc">由大到小</option>
+                                    </select>
+                                </div>
+                                <div class="col-auto d-flex gap-2">
                                     <button type="button" class="btn btn-danger btn-sm fw-bold" id="ctrlQuerySearchBtn">🔍 查詢</button>
-                                    <button type="button" class="btn btn-success btn-sm fw-bold" id="ctrlQueryDownloadCsvBtn">🖨️ 列印 CSV 檔</button>
+                                    <button type="button" class="btn btn-outline-dark btn-sm fw-bold" id="ctrlQueryPrintBtn">🖨️ 列印</button>
                                 </div>
                             </div>
                         </div>
 
+                        <div id="ctrlQuerySelectedDrugStatsBox" class="border rounded p-3 bg-light mb-3 hidden"></div>
                         <div id="ctrlQueryContainer"></div>
                     </div>
                 </div>
@@ -1532,25 +1541,25 @@
                         </div>
                 
                         <div class="p-3 bg-light border rounded mb-3">
-                                    <div class="row g-2 align-items-end">
-                                        <div class="col-md-3">
-                                            <label for="ctrlAmpStartDate" class="small fw-bold">起始日期</label>
-                                            <input type="date" class="form-control form-control-sm" id="ctrlAmpStartDate">
-                                        </div>
-                                        <div class="col-md-3">
-                                            <label for="ctrlAmpEndDate" class="small fw-bold">結束日期（可跨日拼接）</label>
-                                            <input type="date" class="form-control form-control-sm" id="ctrlAmpEndDate">
-                                        </div>
-                                        <div class="col-md-3">
-                                            <label for="ctrlAmpKeyword" class="small fw-bold">藥品篩選</label>
-                                            <input type="text" class="form-control form-control-sm" id="ctrlAmpKeyword" placeholder="輸入代碼或藥名...">
-                                        </div>
-                                        <div class="col-md-3 d-flex gap-2">
-                                            <button type="button" class="btn btn-outline-secondary btn-sm fw-bold flex-fill" id="ctrlAmpDefaultPrevTwoBtn">前天～昨天</button>
-                                            <button type="button" class="btn btn-outline-primary btn-sm fw-bold flex-fill" id="ctrlAmpWeekBtn">近一週</button>
-                                        </div>
-                                    </div>
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-3">
+                                    <label for="ctrlAmpStartDate" class="small fw-bold">起始日期</label>
+                                    <input type="date" class="form-control form-control-sm" id="ctrlAmpStartDate">
                                 </div>
+                                <div class="col-md-3">
+                                    <label for="ctrlAmpEndDate" class="small fw-bold">結束日期（可跨日拼接）</label>
+                                    <input type="date" class="form-control form-control-sm" id="ctrlAmpEndDate">
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="ctrlAmpKeyword" class="small fw-bold">藥品篩選</label>
+                                    <input type="text" class="form-control form-control-sm" id="ctrlAmpKeyword" placeholder="輸入代碼或藥名...">
+                                </div>
+                                <div class="col-md-3 d-flex gap-2">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm fw-bold flex-fill" id="ctrlAmpDefaultPrevTwoBtn">前天～昨天</button>
+                                    <button type="button" class="btn btn-outline-primary btn-sm fw-bold flex-fill" id="ctrlAmpWeekBtn">近一週</button>
+                                </div>
+                            </div>
+                        </div>
                 
                         <div id="ctrlAmpPreSapContainer" class="table-responsive">
                             <div class="text-center text-muted py-4">載入中...</div>
