@@ -993,12 +993,10 @@ function computeDrugPeriodBreakdown(txList, station) {
         totalChange += delta;
         if (String(t.record_category || '').trim() === '調撥') {
             transferQty += delta;
+        } else if (isHandoverNonSameDayOpdReturn(t, station)) {
+            nonSameDayReturnQty += delta;
         } else {
-            // 耗用量（排除調撥）：涵蓋調劑耗用（負數）與一般退藥（正數）之淨異動
             usageExclTransferQty += delta;
-            if (isHandoverNonSameDayOpdReturn(t, station)) {
-                nonSameDayReturnQty += delta;
-            }
         }
     });
 
