@@ -1416,11 +1416,11 @@ function renderHandoverInventoryTable(editable = true) {
                 <td class="fw-bold font-monospace py-2">${API.escapeHtml(row.inv_code)}</td>
                 <td class="text-start fw-bold py-2">${API.escapeHtml(row.drug_name)}</td>
                 <td class="fw-bold text-secondary py-2">${row.prev_balance}</td>
-                <td class="py-2 lh-sm">
-                    <div class="fw-bold text-primary">調撥量：${API.escapeHtml(formatSignedNum(transferVal))}</div>
-                    <div class="fw-bold ${usageCls} mt-1">耗用量（排除調撥）：${API.escapeHtml(formatSignedNum(usageVal))}</div>
-                    <div class="fw-bold ${retCls} mt-1">非當日退藥：${API.escapeHtml(formatSignedNum(nonSameDayRetVal))}</div>
-                </td>
+                    <td class="py-2 lh-sm">
+                        <div class="fw-bold text-secondary">調撥量：${API.escapeHtml(formatSignedNum(transferVal))}</div>
+                        <div class="fw-bold text-primary mt-1">耗用量（排除調撥）：${API.escapeHtml(formatSignedNum(usageVal))}</div>
+                        <div class="fw-bold ${retCls} mt-1">非當日退藥：${API.escapeHtml(formatSignedNum(nonSameDayRetVal))}</div>
+                    </td>
                 <td class="fw-bold text-primary fs-6 py-2">${theo}</td>
                 <td class="py-2">
                     <input type="number" class="form-control form-control-sm text-center actual-qty-input ${hasDiff ? 'border-danger fw-bold' : ''}" style="width:76px;margin:0 auto;"
