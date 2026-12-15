@@ -84,7 +84,6 @@
         if (!rawBc) return '';
 
         const segs = rawBc.split(';').map(x => x.trim());
-        // 跳過第 0 段（病歷號），從第 1 段起找 S + 8位日期（優先匹配 SYYYYMMDDHHmmss...，其次 SYYYYMMDD）
         const candidates = segs.slice(1);
         for (const seg of candidates) {
             const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
@@ -115,7 +114,7 @@
         if (!isBarcodeReturnRow(r)) return false;
 
         const prescDate = extractPrescriptionDateFromRow(r);
-        if (!prescDate) return false; // 手動退藥或無處方日期不列入非當日退藥
+        if (!prescDate) return false;
 
         const execDate = toTaipeiStr(r?.created_at).substring(0, 10) || getTodayDateStr();
         return prescDate !== execDate;
@@ -691,7 +690,7 @@
         });
     }
 
-function matchesSelectedOrKeywordDrug(r, kwUpper) {
+    function matchesSelectedOrKeywordDrug(r, kwUpper) {
         if (selectedFilterDrug) {
             const targetInv = String(selectedFilterDrug.inv_code || '').trim().toUpperCase();
             const targetPc = String(selectedFilterDrug.price_code || '').trim().toUpperCase();
@@ -1077,9 +1076,43 @@ function matchesSelectedOrKeywordDrug(r, kwUpper) {
         a.click();
     }
 
+    function ensureReviewRangeButtons() {
+        const nowBtn = document.getElementById('ctrlHistNowBtn');
+        if (nowBtn) {
+            nowBtn.textContent = '交接班至現在';
+        }
+
+        let todayBtn = document.getElementById('ctrlHistTodayBtn');
+        if (!todayBtn && nowBtn?.parentElement) {
+            todayBtn = document.createElement('button');
+            todayBtn.type = 'button';
+            todayBtn.id = 'ctrlHistTodayBtn';
+            todayBtn.className = 'btn btn-sm btn-outline-primary';
+            todayBtn.textContent = '本日';
+            nowBtn.insertAdjacentElement('afterend', todayBtn);
+        }
+
+        if (todayBtn && todayBtn.dataset.boundToday !== '1') {
+            todayBtn.dataset.boundToday = '1';
+            todayBtn.addEventListener('click', async () => {
+                const todayStr = getTodayDateStr();
+                const bounds = {
+                    startStr: `${todayStr} 00:00:00`,
+                    endStr: toTaipeiStr(getTaipeiNowDateTimeLocalStr()),
+                    startDate: todayStr,
+                    endDate: todayStr
+                };
+                overridePeriodBounds = bounds;
+                syncPeriodInputsFromBounds(bounds);
+                await window.fetchCtrlHistoryFromDB();
+            });
+        }
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         bindCtrlDrugFuzzyFilter();
         syncModeButtonsLabel();
+        ensureReviewRangeButtons();
 
         document.getElementById('ctrlHistModeReviewBtn')?.addEventListener('click', () => {
             ctrlHistMode = 'review';
