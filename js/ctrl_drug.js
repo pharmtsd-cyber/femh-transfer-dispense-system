@@ -95,10 +95,6 @@
             .sort((a, b) => String(a.inv_code || '').localeCompare(String(b.inv_code || ''), undefined, { numeric: true, sensitivity: 'base' }));
     }
 
-    function getIpdScopedCtrlDrugs(prefix = '') {
-        return getIpdScopedCtrlDrugsByPrefixes(prefix ? [prefix] : []);
-    }
-
     function getIpdBatchPrefixes(mode) {
         if (mode === 'BATCH_PO') return ['PO', 'PE'];
         if (mode === 'BATCH_PI') return ['PI'];
@@ -464,7 +460,7 @@
         if (!drugInp || !drugList) return;
 
         const q = String(queryStr || '').trim().toUpperCase();
-        const pool = getIpdScopedCtrlDrugs('PI');
+        const pool = getIpdScopedCtrlDrugsByPrefixes(['PI']);
         const matches = q
             ? pool.filter(d =>
                 (d.price_code || '').toUpperCase().includes(q) ||
@@ -800,6 +796,7 @@
         const actionType = document.getElementById('ctrlActionType')?.value || '線上調劑';
         const remark = (document.getElementById('ctrlRemarkInput')?.value || '').trim();
         const absQty = Math.abs(parseInt(qty, 10));
+        const resolvedPrescribeDate = prescribeDate || (inputMode === '條碼' ? getTaipeiDateStr(0) : '');
 
         if (!selectedCtrlOperator?.empId) {
             await Swal.fire('缺少操作藥師', '請先選擇操作藥師', 'warning');
@@ -828,7 +825,7 @@
                 quantity: -absQty,
                 input_mode: inputMode,
                 raw_barcode: rawBarcode,
-                prescribe_date: prescribeDate || getTaipeiDateStr(0),
+                prescribe_date: resolvedPrescribeDate,
                 patient_no: patientNo || '',
                 prescribe_no: prescribeNo || '',
                 operator_id: selectedCtrlOperator.empId,
@@ -1260,7 +1257,7 @@
             const prescribeNo = parts[2] || '';
             const parsedQty = parseInt(parts[3] || '', 10);
             const qty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
-            const prescribeDate = extractPrescribeDateFromBarcode(raw);
+            const prescribeDate = extractPrescribeDateFromBarcode(raw) || getTaipeiDateStr(0);
 
             try {
                 const res = await submitCtrlDispense({
