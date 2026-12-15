@@ -228,6 +228,23 @@
 
     window.applyCtrlWorkModeChange = syncDefaultCtrlOperator;
 
+    function resetPublicCtrlOperatorAndFocus() {
+        if (window.workMode !== 'public') return false;
+        selectedCtrlOperator = null;
+        opActiveIdx = -1;
+        const inp = document.getElementById('ctrlOperatorSearchInput');
+        const list = document.getElementById('ctrl-operator-autocomplete-list');
+        const disp = document.getElementById('ctrlOperatorDisplay');
+        if (inp) inp.value = '';
+        if (list) list.innerHTML = '';
+        if (disp) disp.textContent = '公用機台模式：請輸入員編或姓名';
+        setTimeout(() => {
+            inp?.focus();
+            inp?.select?.();
+        }, 40);
+        return true;
+    }
+
     let defaultCtrlActionType = '';
 
     function ensureCtrlWorkItemAlertEl() {
@@ -436,9 +453,9 @@
     }
 
     async function submitCtrlDispense({ drug, qty, inputMode, rawBarcode = '', prescribeDate = '', patientNo = '', prescribeNo = '' }) {
-        if (isDispenseSubmitting) return;
+        if (isDispenseSubmitting) return false;
         const unlocked = await window.ensureCtrlOperationUnlocked?.('1-3級管藥調劑');
-        if (unlocked === false) return;
+        if (unlocked === false) return false;
 
         const station = getCurrentStation();
         const actionType = document.getElementById('ctrlActionType')?.value || '線上調劑';
@@ -448,16 +465,18 @@
         if (!selectedCtrlOperator?.empId) {
             await Swal.fire('缺少操作藥師', '請先選擇操作藥師', 'warning');
             document.getElementById('ctrlOperatorSearchInput')?.focus();
-            return;
+            return false;
         }
         if (!drug?.inv_code || isNaN(absQty) || absQty <= 0) {
             await Swal.fire('資料不完整', '請選擇管制藥並輸入大於 0 的調劑數量', 'warning');
-            return;
+            return false;
         }
 
         const qtyInp = document.getElementById('ctrlManualQtyInput');
         isDispenseSubmitting = true;
         if (qtyInp) qtyInp.disabled = true;
+
+        let succeeded = false;
         try {
             await API.post('createTransaction', {
                 record_category: '調劑',
@@ -480,10 +499,24 @@
 
             checkCtrlWorkItemAlert();
             await window.loadTodayCtrlList();
+            succeeded = true;
         } finally {
             isDispenseSubmitting = false;
             if (qtyInp) qtyInp.disabled = false;
         }
+
+        if (succeeded) {
+            const isPublicReset = resetPublicCtrlOperatorAndFocus();
+            if (!isPublicReset && inputMode === '條碼') {
+                const barInp = document.getElementById('ctrlBarcodeInput');
+                if (barInp) {
+                    barInp.value = '';
+                    setTimeout(() => { barInp.focus(); }, 0);
+                }
+            }
+            return { succeeded: true, isPublicReset };
+        }
+        return false;
     }
 
     function highlightAutocomplete(listEl, activeIdx) {
@@ -720,7 +753,7 @@
             const prescribeDate = extractPrescribeDateFromBarcode(raw);
 
             try {
-                await submitCtrlDispense({
+                const res = await submitCtrlDispense({
                     drug: found,
                     qty,
                     inputMode: '條碼',
@@ -730,7 +763,9 @@
                     prescribeNo
                 });
                 e.target.value = '';
-                setTimeout(() => { e.target.focus(); }, 0);
+                if (!res?.isPublicReset) {
+                    setTimeout(() => { e.target.focus(); }, 0);
+                }
             } catch (err) {
                 setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 await Swal.fire('調劑失敗', err.message || '寫入失敗', 'error');
@@ -744,7 +779,7 @@
             const qty = parseInt(e.target.value, 10);
             if (!selectedCtrlDrug || isNaN(qty) || qty <= 0) return;
             try {
-                await submitCtrlDispense({
+                const res = await submitCtrlDispense({
                     drug: selectedCtrlDrug,
                     qty,
                     inputMode: '手動',
@@ -753,7 +788,9 @@
                     prescribeNo: (document.getElementById('ctrlManualPrescribeNo')?.value || '').trim()
                 });
                 resetManualDispenseFields();
-                drugInp?.focus();
+                if (!res?.isPublicReset) {
+                    drugInp?.focus();
+                }
             } catch (err) {
                 await Swal.fire('調劑失敗', err.message || '寫入失敗', 'error');
             }
