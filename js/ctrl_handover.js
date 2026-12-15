@@ -1128,7 +1128,11 @@ async function recalculateHandoverInventoryWithRange(periodStart, lockedEnd, can
         });
     }
 
-    const drugs = window.ctrlDrugDB || [];
+    const drugs = [...(window.ctrlDrugDB || [])].sort((a, b) => {
+        const codeA = String(a?.inv_code || '').trim().toUpperCase();
+        const codeB = String(b?.inv_code || '').trim().toUpperCase();
+        return codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' });
+    });
     const countBadge = document.getElementById('handoverDrugCountBadge');
     if (countBadge) countBadge.innerText = `${drugs.length} 項`;
 
