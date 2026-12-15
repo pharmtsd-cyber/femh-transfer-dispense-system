@@ -268,7 +268,6 @@
         return true;
     }
 
-    // 公用機台操作藥師選取完成後，接上與個人鎖定模式一致的游標切換
     function advanceFocusAfterPublicOperatorPicked() {
         if (window.workMode !== 'public') return;
         const mode = getIpdSpecialMode();
@@ -325,6 +324,12 @@
         if (!sel || !alertEl) return;
 
         const cur = (sel.value || '').trim();
+        if (cur === '管針調還') {
+            alertEl.textContent = '';
+            alertEl.classList.add('hidden');
+            return;
+        }
+
         if (defaultCtrlActionType && cur && cur !== defaultCtrlActionType) {
             alertEl.textContent = `⚠️ 目前選擇「${cur}」，與預設工作項目「${defaultCtrlActionType}」不符`;
             alertEl.classList.remove('hidden');
@@ -474,7 +479,81 @@
         }
     }
 
+    function resetManualDispenseFields() {
+        selectedCtrlDrug = null;
+        drugActiveIdx = -1;
+        const drugInp = document.getElementById('ctrlDrugSearchInput');
+        const drugList = document.getElementById('ctrl-autocomplete-list');
+        const qtyInp = document.getElementById('ctrlManualQtyInput');
+        const patInp = document.getElementById('ctrlManualPatientNo');
+        const preInp = document.getElementById('ctrlManualPrescribeNo');
+        const dateInp = document.getElementById('ctrlManualPrescribeDate');
+        if (drugInp) drugInp.value = '';
+        if (drugList) drugList.innerHTML = '';
+        if (qtyInp) qtyInp.value = '';
+        if (patInp) patInp.value = '';
+        if (preInp) preInp.value = '';
+        if (dateInp) dateInp.value = getTaipeiDateStr(0);
+        document.getElementById('ctrlManualQtySection')?.classList.add('hidden');
+    }
+
+    function resetDrugSearchInputAndFocus() {
+        resetManualDispenseFields();
+        const drugInp = document.getElementById('ctrlDrugSearchInput');
+        setTimeout(() => {
+            drugInp?.focus();
+            if (getIpdSpecialMode() === 'PI_RETURN_MANUAL') {
+                renderPiReturnMatches('');
+            }
+        }, 0);
+    }
+
+    function ensureCtrlDrugResetBtn() {
+        const drugInp = document.getElementById('ctrlDrugSearchInput');
+        if (!drugInp) return null;
+
+        let btn = document.getElementById('ctrlResetDrugBtn')
+            || drugInp.parentElement?.querySelector('button[id*="ResetDrug"], button[id*="ClearDrug"]');
+
+        if (!btn) {
+            const parent = drugInp.parentElement;
+            if (!parent) return null;
+
+            btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = 'ctrlResetDrugBtn';
+            btn.className = 'btn btn-outline-secondary flex-shrink-0';
+            btn.textContent = '重選';
+            btn.title = '清除藥品並重新搜尋';
+
+            if (parent.classList.contains('input-group')) {
+                parent.appendChild(btn);
+            } else {
+                const rowWrap = document.createElement('div');
+                rowWrap.style.display = 'flex';
+                rowWrap.style.alignItems = 'center';
+                rowWrap.style.gap = '8px';
+                rowWrap.style.width = '100%';
+                drugInp.style.flex = '1 1 auto';
+                parent.insertBefore(rowWrap, drugInp);
+                rowWrap.appendChild(drugInp);
+                rowWrap.appendChild(btn);
+            }
+        }
+
+        if (btn.dataset.boundReset !== '1') {
+            btn.dataset.boundReset = '1';
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                resetDrugSearchInputAndFocus();
+            });
+        }
+        return btn;
+    }
+
     function syncWorkItemFormLayout() {
+        ensureCtrlDrugResetBtn();
+
         const mode = getIpdSpecialMode();
         const batchSec = document.getElementById('ctrlIpdBatchSection');
         const piReturnBox = document.getElementById('ctrlIpdPiReturnScopeBox');
@@ -497,14 +576,10 @@
 
             const isPo = mode === 'BATCH_PO';
             if (titleEl) {
-                titleEl.textContent = isPo
-                    ? '💊 藥車過帳（口服管制藥 PO 開頭批次清單）'
-                    : '💉 核發管針（針劑管制藥 PI 開頭批次清單）';
+                titleEl.textContent = isPo ? '💊 藥車過帳' : '💉 核發管針';
             }
             if (subHintEl) {
-                subHintEl.textContent = isPo
-                    ? '列出 PO 開頭管制藥，填寫正整數後按「批次完成送出」一次建立各筆紀錄（空白或 0 略過）'
-                    : '列出 PI 開頭管制藥，填寫正整數後按「批次完成送出」一次建立各筆紀錄（空白或 0 略過）';
+                subHintEl.textContent = '填寫正整數後按「批次完成送出」一次建立各筆紀錄';
             }
             renderIpdBatchTable(isPo ? 'PO' : 'PI');
             return;
@@ -699,74 +774,6 @@
             isDispenseVoiding = false;
         }
     };
-
-    function resetManualDispenseFields() {
-        selectedCtrlDrug = null;
-        drugActiveIdx = -1;
-        const drugInp = document.getElementById('ctrlDrugSearchInput');
-        const drugList = document.getElementById('ctrl-autocomplete-list');
-        const qtyInp = document.getElementById('ctrlManualQtyInput');
-        const patInp = document.getElementById('ctrlManualPatientNo');
-        const preInp = document.getElementById('ctrlManualPrescribeNo');
-        const dateInp = document.getElementById('ctrlManualPrescribeDate');
-        if (drugInp) drugInp.value = '';
-        if (drugList) drugList.innerHTML = '';
-        if (qtyInp) qtyInp.value = '';
-        if (patInp) patInp.value = '';
-        if (preInp) preInp.value = '';
-        if (dateInp) dateInp.value = getTaipeiDateStr(0);
-        document.getElementById('ctrlManualQtySection')?.classList.add('hidden');
-    }
-
-    function ensureCtrlDrugResetBtn() {
-        const drugInp = document.getElementById('ctrlDrugSearchInput');
-        if (!drugInp) return null;
-
-        let btn = document.getElementById('ctrlResetDrugBtn')
-            || drugInp.parentElement?.querySelector('button[id*="ResetDrug"], button[id*="ClearDrug"]');
-        if (btn) {
-            if (btn.dataset.boundReset !== '1') {
-                btn.dataset.boundReset = '1';
-                btn.addEventListener('click', resetDrugSearchInputAndFocus);
-            }
-            return btn;
-        }
-
-        const parent = drugInp.parentElement;
-        if (!parent) return null;
-
-        btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'ctrlResetDrugBtn';
-        btn.className = 'btn btn-sm btn-outline-secondary flex-shrink-0';
-        btn.textContent = '重選';
-        btn.title = '清除目前藥品並重新搜尋';
-        btn.dataset.boundReset = '1';
-        btn.addEventListener('click', resetDrugSearchInputAndFocus);
-
-        if (parent.classList.contains('input-group')) {
-            parent.appendChild(btn);
-        } else {
-            const rowWrap = document.createElement('div');
-            rowWrap.className = 'd-flex align-items-center gap-2';
-            parent.insertBefore(rowWrap, drugInp);
-            rowWrap.appendChild(drugInp);
-            rowWrap.appendChild(btn);
-        }
-
-        return btn;
-    }
-    
-    function resetDrugSearchInputAndFocus() {
-        resetManualDispenseFields();
-        const drugInp = document.getElementById('ctrlDrugSearchInput');
-        setTimeout(() => {
-            drugInp?.focus();
-            if (getIpdSpecialMode() === 'PI_RETURN_MANUAL') {
-                renderPiReturnMatches('');
-            }
-        }, 0);
-    }
 
     async function submitCtrlDispense({ drug, qty, inputMode, rawBarcode = '', prescribeDate = '', patientNo = '', prescribeNo = '' }) {
         if (isDispenseSubmitting) return false;
@@ -981,6 +988,7 @@
         const station = getCurrentStation();
         const stBadge = document.getElementById('ctrlStationDisplay');
         if (stBadge && station) stBadge.textContent = station;
+        ensureCtrlDrugResetBtn();
         syncDefaultCtrlOperator();
         populateCtrlWorkItems(true);
         window.loadTodayCtrlList();
@@ -990,17 +998,12 @@
         const drugInp = document.getElementById('ctrlDrugSearchInput');
         const drugList = document.getElementById('ctrl-autocomplete-list');
 
+        ensureCtrlDrugResetBtn();
+
         document.getElementById('ctrlActionType')?.addEventListener('change', () => {
             checkCtrlWorkItemAlert();
             syncWorkItemFormLayout();
         });
-
-        // 手動搜尋藥品輸入框旁的重置按鈕：清空並把游標放回輸入框
-        document.getElementById('ctrlResetDrugBtn')?.addEventListener('click', resetDrugSearchInputAndFocus);
-        if (drugInp && !document.getElementById('ctrlResetDrugBtn')) {
-            const adjReset = drugInp.parentElement?.querySelector('button[id*="ResetDrug"], button[id*="ClearDrug"]');
-            adjReset?.addEventListener('click', resetDrugSearchInputAndFocus);
-        }
 
         document.getElementById('ctrlIpdBatchFilterInput')?.addEventListener('input', () => {
             const mode = getIpdSpecialMode();
@@ -1053,6 +1056,7 @@
         });
 
         document.getElementById('ctrlModeManual')?.addEventListener('change', () => {
+            ensureCtrlDrugResetBtn();
             document.getElementById('ctrlBarcodeSection')?.classList.add('hidden');
             document.getElementById('ctrlManualSection')?.classList.remove('hidden');
             const pDateEl = document.getElementById('ctrlManualPrescribeDate');
