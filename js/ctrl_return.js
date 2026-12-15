@@ -226,6 +226,23 @@
 
     window.applyCtrlRetWorkModeChange = syncDefaultRetOperator;
 
+    function resetPublicRetOperatorAndFocus() {
+        if (window.workMode !== 'public') return false;
+        selectedRetOperator = null;
+        opActiveIdx = -1;
+        const inp = document.getElementById('ctrlRetOperatorSearchInput');
+        const list = document.getElementById('ctrl-ret-operator-autocomplete-list');
+        const disp = document.getElementById('ctrlRetOperatorDisplay');
+        if (inp) inp.value = '';
+        if (list) list.innerHTML = '';
+        if (disp) disp.textContent = '公用機台模式：請輸入員編或姓名';
+        setTimeout(() => {
+            inp?.focus();
+            inp?.select?.();
+        }, 40);
+        return true;
+    }
+
     let defaultCtrlRetActionType = '';
 
     function ensureCtrlRetWorkItemAlertEl() {
@@ -418,9 +435,9 @@
     };
 
     async function submitCtrlReturn({ drug, qty, inputMode, rawBarcode = '', prescribeDate = '', patientNo = '', prescribeNo = '', returnNo = '' }) {
-        if (isReturnSubmitting) return;
+        if (isReturnSubmitting) return false;
         const unlocked = await window.ensureCtrlOperationUnlocked?.('1-3級管藥退藥');
-        if (unlocked === false) return;
+        if (unlocked === false) return false;
 
         const station = getCurrentStation();
         const actionType = document.getElementById('ctrlRetActionType')?.value || '線上退藥';
@@ -430,16 +447,18 @@
         if (!selectedRetOperator?.empId) {
             await Swal.fire('缺少操作藥師', '請先選擇操作藥師', 'warning');
             document.getElementById('ctrlRetOperatorSearchInput')?.focus();
-            return;
+            return false;
         }
         if (!drug?.inv_code || isNaN(absQty) || absQty <= 0) {
             await Swal.fire('資料不完整', '請選擇管制藥並輸入大於 0 的退藥數量', 'warning');
-            return;
+            return false;
         }
 
         const qtyInp = document.getElementById('ctrlRetManualQtyInput');
         isReturnSubmitting = true;
         if (qtyInp) qtyInp.disabled = true;
+
+        let succeeded = false;
         try {
             await API.post('createTransaction', {
                 record_category: '調劑',
@@ -463,10 +482,24 @@
 
             checkCtrlRetWorkItemAlert();
             await window.loadTodayCtrlRetList();
+            succeeded = true;
         } finally {
             isReturnSubmitting = false;
             if (qtyInp) qtyInp.disabled = false;
         }
+
+        if (succeeded) {
+            const isPublicReset = resetPublicRetOperatorAndFocus();
+            if (!isPublicReset && inputMode === '條碼') {
+                const barInp = document.getElementById('ctrlRetBarcodeInput');
+                if (barInp) {
+                    barInp.value = '';
+                    setTimeout(() => { barInp.focus(); }, 0);
+                }
+            }
+            return { succeeded: true, isPublicReset };
+        }
+        return false;
     }
 
     function resetRetBarcodeConfirm() {
@@ -707,7 +740,7 @@
             if (isNaN(qty) || qty <= 0) return;
 
             try {
-                await submitCtrlReturn({
+                const res = await submitCtrlReturn({
                     drug: parsedRetBarcodeData.drug,
                     qty,
                     inputMode: '條碼',
@@ -718,8 +751,10 @@
                     returnNo: (document.getElementById('ctrlRetBarcodeReturnNo')?.value || '').trim()
                 });
                 resetRetBarcodeConfirm();
-                if (barInp) barInp.value = '';
-                setTimeout(() => { barInp?.focus(); }, 0);
+                if (!res?.isPublicReset && barInp) {
+                    barInp.value = '';
+                    setTimeout(() => { barInp.focus(); }, 0);
+                }
             } catch (err) {
                 setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 await Swal.fire('退藥失敗', err.message || '寫入失敗', 'error');
@@ -795,7 +830,7 @@
             const qty = parseInt(e.target.value, 10);
             if (!selectedRetDrug || isNaN(qty) || qty <= 0) return;
             try {
-                await submitCtrlReturn({
+                const res = await submitCtrlReturn({
                     drug: selectedRetDrug,
                     qty,
                     inputMode: '手動',
@@ -805,7 +840,9 @@
                     returnNo: (document.getElementById('ctrlRetManualReturnNo')?.value || '').trim()
                 });
                 resetManualReturnFields();
-                drugInp?.focus();
+                if (!res?.isPublicReset) {
+                    drugInp?.focus();
+                }
             } catch (err) {
                 await Swal.fire('退藥失敗', err.message || '寫入失敗', 'error');
             }
