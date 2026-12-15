@@ -1410,10 +1410,14 @@ function renderHandoverInventoryTable(editable = true) {
 
         const diffText = hasDiff ? `差 ${diff > 0 ? '+' + diff : diff}` : '';
         const diffBadgeHtml = `<div id="${API.escapeHtml(diffId)}" class="mt-1 ${hasDiff ? '' : 'hidden'}"><span class="badge bg-warning text-dark">${API.escapeHtml(diffText)}</span></div>`;
+        const upperPriceCode = String(row.price_code || '').trim().toUpperCase();
 
         return `
             <tr id="hoMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : ''}" style="min-height: 76px;">
-                <td class="fw-bold font-monospace py-2">${API.escapeHtml(row.inv_code)}</td>
+                <td class="fw-bold font-monospace">
+                    <div>${API.escapeHtml(row.inv_code)}</div>
+                    <div class="small text-muted mt-1" style="cursor:pointer;user-select:all;" title="雙擊複製批價代碼" ondblclick="navigator.clipboard?.writeText('${escapeJsSingleQuote(upperPriceCode)}')">${API.escapeHtml(upperPriceCode || '-')}</div>
+                </td>
                 <td class="text-start fw-bold py-2">${API.escapeHtml(row.drug_name)}</td>
                 <td class="fw-bold text-secondary py-2">${row.prev_balance}</td>
                     <td class="py-2 lh-sm">
