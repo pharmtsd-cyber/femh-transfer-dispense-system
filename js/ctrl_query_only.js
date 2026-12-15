@@ -127,11 +127,21 @@
         return String(r.patient_no || '').trim() || '-';
     }
 
-    function formatNonTodayPrescribeDate(r) {
-        const execDate = toTaipeiTimeStr(r?.created_at).substring(0, 10) || getTaipeiTodayStr();
+    function getDisplayPrescribeDate(r) {
         const pDate = extractPrescriptionDate(r);
-        if (!pDate || pDate === execDate) return '-';
-        return pDate;
+        if (pDate) return pDate;
+        return toTaipeiTimeStr(r?.created_at).substring(0, 10) || getTaipeiTodayStr() || '-';
+    }
+
+    function renderPrescribeDateHtml(r) {
+        const displayDate = getDisplayPrescribeDate(r);
+        if (!displayDate || displayDate === '-') return '-';
+        const pDate = extractPrescriptionDate(r);
+        const execDate = toTaipeiTimeStr(r?.created_at).substring(0, 10) || getTaipeiTodayStr();
+        if (pDate && pDate !== execDate) {
+            return `<span class="badge bg-info text-dark">${API.escapeHtml(displayDate)}</span>`;
+        }
+        return API.escapeHtml(displayDate);
     }
 
     function formatSignedNum(val) {
@@ -590,10 +600,7 @@
             : (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== ''
                 ? String(r.balance_after)
                 : '-');
-        const nonTodayDate = formatNonTodayPrescribeDate(r);
-        const dateHtml = nonTodayDate !== '-'
-            ? `<span class="badge bg-info text-dark">${API.escapeHtml(nonTodayDate)}</span>`
-            : '-';
+        const dateHtml = renderPrescribeDateHtml(r);
 
         const detailBtnHtml = hasModifiedOrVoidRecord(r)
             ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" onclick="openCtrlQueryDetailModal('${escapeJsSingleQuote(r.id)}')">詳細</button>`
