@@ -3,6 +3,7 @@
     let sapRowsCache = [];
     let sapSnapshotMap = new Map();
     let selectedSapIds = new Set();
+    let showZeroOffsetItems = false;
     let isSapLoading = false;
     let isSapBatchUpdating = false;
 
@@ -70,13 +71,59 @@
         return cur === selected;
     }
 
+    function getDeptPair(r) {
+        const outDept = String(r?.out_dept || '').trim() || '-';
+        const inDept = String(r?.in_dept || '').trim() || '-';
+        return { outDept, inDept };
+    }
+
     function getFlowKey(r) {
-        return `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`;
+        const { outDept, inDept } = getDeptPair(r);
+        return `${outDept} ➔ ${inDept}`;
+    }
+
+    function getDrugIdentityKey(r) {
+        const inv = String(r?.inv_code || '').trim().toUpperCase();
+        const pc = String(r?.price_code || '').trim().toUpperCase();
+        const name = String(r?.drug_name || '').trim().toUpperCase();
+        return inv || pc || name || '(無藥品代碼)';
+    }
+
+    function getUndirectedPairKey(outDept, inDept) {
+        const a = String(outDept || '-').trim();
+        const b = String(inDept || '-').trim();
+        return a.localeCompare(b, 'zh-Hant') <= 0 ? `${a}|||${b}` : `${b}|||${a}`;
     }
 
     function updateSapSelectedLabel() {
         const el = document.getElementById('sapSelectedCountLabel');
         if (el) el.textContent = `已選 ${selectedSapIds.size} 筆明細`;
+    }
+
+    function ensureZeroOffsetToggleControl() {
+        let toggleBtn = document.getElementById('sapToggleZeroOffsetBtn');
+        if (!toggleBtn) {
+            const manageControls = document.getElementById('sapManageControls');
+            if (manageControls) {
+                toggleBtn = document.createElement('button');
+                toggleBtn.type = 'button';
+                toggleBtn.id = 'sapToggleZeroOffsetBtn';
+                manageControls.prepend(toggleBtn);
+            }
+        }
+        if (toggleBtn) {
+            toggleBtn.className = showZeroOffsetItems
+                ? 'btn btn-sm btn-dark fw-bold'
+                : 'btn btn-sm btn-outline-dark fw-bold';
+            toggleBtn.textContent = showZeroOffsetItems ? '隱藏已抵銷為 0' : '顯示已抵銷為 0';
+            if (toggleBtn.dataset.boundZero !== '1') {
+                toggleBtn.dataset.boundZero = '1';
+                toggleBtn.addEventListener('click', () => {
+                    showZeroOffsetItems = !showZeroOffsetItems;
+                    renderSapGroupedView();
+                });
+            }
+        }
     }
 
     function syncSapDrugSummaryCheckboxes(container) {
@@ -109,23 +156,112 @@
         if (flows.includes(prevVal)) sel.value = prevVal;
     }
 
-    function getFilteredSapRows() {
-        const flowFilter = document.getElementById('sapFlowFilter')?.value || '全部';
+    function getBaseActiveNonCtrlRows() {
         const kw = (document.getElementById('sapDrugKeyword')?.value || '').trim().toUpperCase();
-        const statusFilter = document.getElementById('sapStatusFilter')?.value || '待處理';
-
         return (sapRowsCache || []).filter(r => {
-            if (r.record_status === '已作廢') return false;
+            if (!r || r.record_status === '已作廢') return false;
             if (isCtrlTransferRecord(r)) return false;
-            if (flowFilter !== '全部' && getFlowKey(r) !== flowFilter) return false;
-            if (!matchesSapStatusFilter(r, statusFilter)) return false;
-
             if (kw) {
                 const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.operator_name || ''}`.toUpperCase();
                 if (!hay.includes(kw)) return false;
             }
             return true;
         });
+    }
+
+    function buildOffsetSummaryEntries(baseRows, statusFilter, flowFilter) {
+        const normalizedFilter = String(statusFilter || '全部').trim();
+        const buckets = new Map();
+
+        (baseRows || []).forEach(r => {
+            const { outDept, inDept } = getDeptPair(r);
+            const drugKey = getDrugIdentityKey(r);
+            const pairKey = getUndirectedPairKey(outDept, inDept);
+            const statusScope = normalizedFilter === '全部' ? 'ALL' : getSapStatusNormalized(r);
+            const bucketKey = `${pairKey}##${drugKey}##${statusScope}`;
+
+            if (!buckets.has(bucketKey)) {
+                const parts = pairKey.split('|||');
+                buckets.set(bucketKey, {
+                    bucketKey,
+                    pairKey,
+                    deptA: parts[0],
+                    deptB: parts[1],
+                    drugKey,
+                    inv_code: String(r.inv_code || '').trim() || '-',
+                    price_code: String(r.price_code || '').trim() || '',
+                    drug_name: String(r.drug_name || '').trim() || '',
+                    statusScope,
+                    forwardItems: [],
+                    reverseItems: []
+                });
+            }
+
+            const entry = buckets.get(bucketKey);
+            if (!entry.drug_name && r.drug_name) entry.drug_name = String(r.drug_name).trim();
+            if (!entry.price_code && r.price_code) entry.price_code = String(r.price_code).trim();
+
+            if (outDept === entry.deptA && inDept === entry.deptB) {
+                entry.forwardItems.push(r);
+            } else {
+                entry.reverseItems.push(r);
+            }
+        });
+
+        const results = [];
+        buckets.forEach(entry => {
+            const forwardSum = entry.forwardItems.reduce((acc, x) => acc + Math.abs(Number(x.quantity || 0)), 0);
+            const reverseSum = entry.reverseItems.reduce((acc, x) => acc + Math.abs(Number(x.quantity || 0)), 0);
+            const diffQty = forwardSum - reverseSum;
+
+            let displayFlow = `${entry.deptA} ➔ ${entry.deptB}`;
+            let remainingQty = 0;
+
+            if (diffQty > 0) {
+                displayFlow = `${entry.deptA} ➔ ${entry.deptB}`;
+                remainingQty = diffQty;
+            } else if (diffQty < 0) {
+                displayFlow = `${entry.deptB} ➔ ${entry.deptA}`;
+                remainingQty = Math.abs(diffQty);
+            } else {
+                displayFlow = `${entry.deptA} ⇄ ${entry.deptB}`;
+                remainingQty = 0;
+            }
+
+            const allCombinedItems = [...entry.forwardItems, ...entry.reverseItems];
+
+            if (normalizedFilter !== '全部') {
+                const primarySideItems = diffQty >= 0 ? entry.forwardItems : entry.reverseItems;
+                const candidateItems = primarySideItems.length ? primarySideItems : allCombinedItems;
+                if (!candidateItems.some(it => matchesSapStatusFilter(it, normalizedFilter))) {
+                    return;
+                }
+            }
+
+            if (remainingQty === 0 && !showZeroOffsetItems) {
+                return;
+            }
+
+            if (flowFilter && flowFilter !== '全部') {
+                const matchDisplay = displayFlow === flowFilter;
+                const matchAnyItemFlow = allCombinedItems.some(it => getFlowKey(it) === flowFilter);
+                if (!matchDisplay && !matchAnyItemFlow) {
+                    return;
+                }
+            }
+
+            results.push({
+                ...entry,
+                displayFlow,
+                forwardSum,
+                reverseSum,
+                remainingQty,
+                isZeroOffset: remainingQty === 0,
+                allCombinedItems
+            });
+        });
+
+        return results;
     }
 
     function renderSapBadgeHtml(r) {
@@ -140,24 +276,29 @@
     }
 
     function renderSapGroupedView() {
+        ensureZeroOffsetToggleControl();
         const container = document.getElementById('sapGroupedContainer');
         const totalBadge = document.getElementById('sapPageTotalBadge');
         if (!container) return;
 
-        const rows = getFilteredSapRows();
-        if (totalBadge) totalBadge.textContent = `共 ${rows.length} 筆`;
+        const flowFilter = document.getElementById('sapFlowFilter')?.value || '全部';
+        const statusFilter = document.getElementById('sapStatusFilter')?.value || '待處理';
+        const baseRows = getBaseActiveNonCtrlRows();
+        const entries = buildOffsetSummaryEntries(baseRows, statusFilter, flowFilter);
 
-        if (!rows.length) {
+        const totalRawCount = entries.reduce((sum, e) => sum + e.allCombinedItems.length, 0);
+        if (totalBadge) totalBadge.textContent = `共 ${totalRawCount} 筆（${entries.length} 項抵銷列）`;
+
+        if (!entries.length) {
             container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">查無符合條件的非管制藥調撥紀錄</div>';
             updateSapSelectedLabel();
             return;
         }
 
         const groups = new Map();
-        rows.forEach(r => {
-            const k = getFlowKey(r);
-            if (!groups.has(k)) groups.set(k, []);
-            groups.get(k).push(r);
+        entries.forEach(e => {
+            if (!groups.has(e.displayFlow)) groups.set(e.displayFlow, []);
+            groups.get(e.displayFlow).push(e);
         });
 
         let grpIdx = 0;
@@ -166,53 +307,63 @@
         groups.forEach((list, flowTitle) => {
             grpIdx += 1;
             const grpToken = `sap_grp_${grpIdx}`;
+            const sortedEntries = [...list].sort(compareDrugCode);
+            const flowGroupRawCount = sortedEntries.reduce((s, x) => s + x.allCombinedItems.length, 0);
 
-            const drugMap = new Map();
-            list.forEach(r => {
-                const invKey = String(r.inv_code || '').trim().toUpperCase() || '(無藥品代碼)';
-                if (!drugMap.has(invKey)) {
-                    drugMap.set(invKey, {
-                        inv_code: String(r.inv_code || '').trim() || '-',
-                        drug_name: String(r.drug_name || '').trim() || '',
-                        items: []
-                    });
-                }
-                drugMap.get(invKey).items.push(r);
-            });
-
-            const sortedDrugs = Array.from(drugMap.values()).sort(compareDrugCode);
-
-            const drugRowsHtml = sortedDrugs.map((dg, dIdx) => {
-                const sortedItems = [...dg.items].sort((a, b) => {
-                    const cmp = compareDrugCode(a, b);
-                    if (cmp !== 0) return cmp;
-                    return toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at));
+            const drugRowsHtml = sortedEntries.map((dg, dIdx) => {
+                const sortedCombined = [...dg.allCombinedItems].sort((a, b) => {
+                    const tCmp = toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at));
+                    if (tCmp !== 0) return tCmp;
+                    return Number(b.id || 0) - Number(a.id || 0);
                 });
-                const drugQtySum = sortedItems.reduce((acc, x) => acc + Number(x.quantity || 0), 0);
+
                 const detailRowId = `sapDrugDetailRow_${grpIdx}_${dIdx}`;
-                const drugKey = `${grpToken}__${dg.inv_code}`;
+                const drugKey = `${grpToken}__${dg.bucketKey}`;
+                const qtyDisplay = dg.isZeroOffset
+                    ? `<span class="badge bg-secondary">0（已抵銷）</span>`
+                    : `<span class="fw-bold text-primary">${dg.remainingQty}</span>`;
+
+                const offsetNote = (dg.forwardItems.length && dg.reverseItems.length)
+                    ? `<div class="small text-muted">${API.escapeHtml(dg.deptA)}➔${API.escapeHtml(dg.deptB)} (${dg.forwardSum}) vs ${API.escapeHtml(dg.deptB)}➔${API.escapeHtml(dg.deptA)} (${dg.reverseSum})</div>`
+                    : '';
 
                 return `
-                    <tr class="bg-white">
+                    <tr class="bg-white ${dg.isZeroOffset ? 'table-light text-muted' : ''}">
                         <td><input type="checkbox" class="form-check-input sap-drug-chk" data-drug-key="${API.escapeHtml(drugKey)}"></td>
-                        <td><span class="badge bg-light text-dark border">${sortedItems.length} 筆</span></td>
+                        <td><span class="badge bg-light text-dark border">${sortedCombined.length} 筆</span></td>
                         <td class="font-monospace fw-bold">${API.escapeHtml(dg.inv_code)}</td>
-                        <td class="text-start fw-bold">${API.escapeHtml(dg.drug_name)}</td>
-                        <td class="fw-bold text-primary">${drugQtySum}</td>
+                        <td class="text-start">
+                            <div class="fw-bold">${API.escapeHtml(dg.drug_name)}</div>
+                            ${offsetNote}
+                        </td>
+                        <td>${qtyDisplay}</td>
                         <td>
-                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 sap-toggle-detail-btn" data-target-id="${API.escapeHtml(detailRowId)}" data-count="${sortedItems.length}">
-                                展開明細 (${sortedItems.length})
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 sap-toggle-detail-btn" data-target-id="${API.escapeHtml(detailRowId)}" data-count="${sortedCombined.length}">
+                                展開明細 (${sortedCombined.length})
                             </button>
                         </td>
                     </tr>
                     <tr class="hidden bg-light" id="${API.escapeHtml(detailRowId)}">
                         <td colspan="6" class="p-2">
+                            <div class="mb-2 px-2 py-1 bg-white border rounded small d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <div>
+                                    <strong>雙向抵銷明細：</strong>
+                                    <span class="text-primary fw-bold">${API.escapeHtml(dg.deptA)} ➔ ${API.escapeHtml(dg.deptB)}</span>（${dg.forwardItems.length} 筆，小計 ${dg.forwardSum}）
+                                    <span class="mx-1">|</span>
+                                    <span class="text-danger fw-bold">${API.escapeHtml(dg.deptB)} ➔ ${API.escapeHtml(dg.deptA)}</span>（${dg.reverseItems.length} 筆，小計 ${dg.reverseSum}）
+                                </div>
+                                <div>
+                                    <strong>抵銷剩餘：</strong>
+                                    <span class="badge bg-primary">${API.escapeHtml(dg.displayFlow)}：${dg.remainingQty}</span>
+                                </div>
+                            </div>
                             <div class="table-responsive">
                                 <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 bg-white">
                                     <thead class="table-light">
                                         <tr>
                                             <th style="width:36px;">選</th>
                                             <th>時間（台灣）</th>
+                                            <th>流向（撥出 ➔ 撥入）</th>
                                             <th>藥品代碼</th>
                                             <th class="text-start">藥品名稱</th>
                                             <th>數量</th>
@@ -222,10 +373,11 @@
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        ${sortedItems.map(r => `
+                                        ${sortedCombined.map(r => `
                                             <tr>
                                                 <td><input type="checkbox" class="form-check-input sap-row-chk" data-id="${API.escapeHtml(String(r.id))}" data-group="${API.escapeHtml(grpToken)}" data-drug-key="${API.escapeHtml(drugKey)}" ${selectedSapIds.has(Number(r.id)) ? 'checked' : ''}></td>
                                                 <td class="font-monospace small">${API.escapeHtml(toTaipeiTimeStr(r.created_at))}</td>
+                                                <td class="small fw-bold">${API.escapeHtml(getFlowKey(r))}</td>
                                                 <td class="font-monospace fw-bold">${API.escapeHtml(r.inv_code || '')}</td>
                                                 <td class="text-start">${API.escapeHtml(r.drug_name || '')}</td>
                                                 <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
@@ -247,7 +399,7 @@
                     <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
                         <div>
                             <strong class="text-primary me-2">${API.escapeHtml(flowTitle)}</strong>
-                            <span class="small fw-bold">共 ${list.length} 筆（${sortedDrugs.length} 種藥品）</span>
+                            <span class="small fw-bold">共 ${flowGroupRawCount} 筆原始紀錄（${sortedEntries.length} 項）</span>
                         </div>
                         <div class="d-flex gap-1">
                             <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 sap-group-select-all" data-group="${API.escapeHtml(grpToken)}">全選此段</button>
@@ -262,7 +414,7 @@
                                     <th style="width:9%;">筆數</th>
                                     <th style="width:15%;">藥品代碼</th>
                                     <th class="text-start">藥品名稱</th>
-                                    <th style="width:14%;">數量加總</th>
+                                    <th style="width:15%;">抵銷後數量</th>
                                     <th style="width:16%;">明細展開</th>
                                 </tr>
                             </thead>
@@ -484,7 +636,11 @@
     }
 
     function downloadSapCsv() {
-        window.exportSapSummaryCsv?.(getFilteredSapRows());
+        const flowFilter = document.getElementById('sapFlowFilter')?.value || '全部';
+        const statusFilter = document.getElementById('sapStatusFilter')?.value || '待處理';
+        const entries = buildOffsetSummaryEntries(getBaseActiveNonCtrlRows(), statusFilter, flowFilter);
+        const flatRows = entries.flatMap(e => e.allCombinedItems);
+        window.exportSapSummaryCsv?.(flatRows);
     }
 
     window.initSapSummaryView = async function () {
@@ -492,6 +648,7 @@
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        ensureZeroOffsetToggleControl();
         document.getElementById('sapSearchBtn')?.addEventListener('click', () => fetchSapSummary({ keepSelection: false }));
         document.getElementById('sapTodayBtn')?.addEventListener('click', () => {
             const today = getTaipeiTodayStr();
