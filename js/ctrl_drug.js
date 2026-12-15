@@ -718,6 +718,45 @@
         document.getElementById('ctrlManualQtySection')?.classList.add('hidden');
     }
 
+    function ensureCtrlDrugResetBtn() {
+        const drugInp = document.getElementById('ctrlDrugSearchInput');
+        if (!drugInp) return null;
+
+        let btn = document.getElementById('ctrlResetDrugBtn')
+            || drugInp.parentElement?.querySelector('button[id*="ResetDrug"], button[id*="ClearDrug"]');
+        if (btn) {
+            if (btn.dataset.boundReset !== '1') {
+                btn.dataset.boundReset = '1';
+                btn.addEventListener('click', resetDrugSearchInputAndFocus);
+            }
+            return btn;
+        }
+
+        const parent = drugInp.parentElement;
+        if (!parent) return null;
+
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'ctrlResetDrugBtn';
+        btn.className = 'btn btn-sm btn-outline-secondary flex-shrink-0';
+        btn.textContent = '重選';
+        btn.title = '清除目前藥品並重新搜尋';
+        btn.dataset.boundReset = '1';
+        btn.addEventListener('click', resetDrugSearchInputAndFocus);
+
+        if (parent.classList.contains('input-group')) {
+            parent.appendChild(btn);
+        } else {
+            const rowWrap = document.createElement('div');
+            rowWrap.className = 'd-flex align-items-center gap-2';
+            parent.insertBefore(rowWrap, drugInp);
+            rowWrap.appendChild(drugInp);
+            rowWrap.appendChild(btn);
+        }
+
+        return btn;
+    }
+    
     function resetDrugSearchInputAndFocus() {
         resetManualDispenseFields();
         const drugInp = document.getElementById('ctrlDrugSearchInput');
