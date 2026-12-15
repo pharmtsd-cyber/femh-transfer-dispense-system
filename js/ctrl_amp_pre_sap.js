@@ -337,12 +337,14 @@
             return `${r.inv_code} ${r.price_code} ${r.drug_name}`.toUpperCase().includes(kw);
         });
 
+        const subColStyle = 'width: 72px; min-width: 72px; max-width: 72px; white-space: nowrap;';
+
         const dayGroupHeaders = dates
             .map(d => `<th colspan="4" class="table-dark">${API.escapeHtml(d.substring(5))}</th>`)
             .join('');
 
         const daySubHeaders = dates
-            .map(() => `<th>實際</th><th>SAP</th><th>預入帳</th><th>帳差</th>`)
+            .map(() => `<th style="${subColStyle}">實際</th><th style="${subColStyle}">SAP</th><th style="${subColStyle}">預入帳</th><th style="${subColStyle}">帳差</th>`)
             .join('');
 
         const bodyHtml = filtered.length
@@ -359,32 +361,32 @@
                     const dirtyBorderCls = dirtySapKeys.has(key) ? 'border-warning bg-warning bg-opacity-10' : '';
 
                     return `
-                        <td class="text-end font-monospace fw-bold">${c.actualQty}</td>
-                        <td class="p-1">
+                        <td class="text-end font-monospace fw-bold" style="${subColStyle}">${c.actualQty}</td>
+                        <td class="p-1" style="${subColStyle}">
                             <input type="number"
                                 class="form-control form-control-sm text-end font-monospace amp-sap-input ${dirtyBorderCls}"
-                                style="min-width: 66px;"
+                                style="width: 100%;"
                                 data-field="sap"
                                 data-key="${API.escapeHtml(key)}"
                                 data-date="${API.escapeHtml(c.date)}"
                                 data-inv="${API.escapeHtml(r.inv_code)}"
                                 data-actual="${c.actualQty}"
                                 value="${API.escapeHtml(sapValText)}"
-                                placeholder="SAP">
+                                placeholder="">
                         </td>
-                        <td class="p-1">
+                        <td class="p-1" style="${subColStyle}">
                             <input type="number"
                                 class="form-control form-control-sm text-end font-monospace amp-presap-input ${dirtyBorderCls}"
-                                style="min-width: 66px;"
+                                style="width: 100%;"
                                 data-field="pre_sap"
                                 data-key="${API.escapeHtml(key)}"
                                 data-date="${API.escapeHtml(c.date)}"
                                 data-inv="${API.escapeHtml(r.inv_code)}"
                                 data-actual="${c.actualQty}"
                                 value="${API.escapeHtml(preSapValText)}"
-                                placeholder="預入帳">
+                                placeholder="">
                         </td>
-                        <td class="text-end font-monospace amp-diff-cell ${diffInfo.cls}" data-key="${API.escapeHtml(key)}">${API.escapeHtml(diffInfo.text)}</td>
+                        <td class="text-end font-monospace amp-diff-cell ${diffInfo.cls}" style="${subColStyle}" data-key="${API.escapeHtml(key)}">${API.escapeHtml(diffInfo.text)}</td>
                     `;
                 }).join('');
 
@@ -394,7 +396,7 @@
                         <td class="font-monospace fw-bold">${API.escapeHtml(r.inv_code)}</td>
                         <td class="text-start">
                             <div class="d-flex justify-content-between align-items-center gap-2">
-                                <span>${API.escapeHtml(r.drug_name)}</span>
+                                <span class="text-truncate">${API.escapeHtml(r.drug_name)}</span>
                                 <button type="button"
                                     class="btn btn-sm btn-outline-secondary py-0 px-2 flex-shrink-0 amp-row-note-btn"
                                     data-inv="${API.escapeHtml(r.inv_code)}"
@@ -414,7 +416,7 @@
                     <tr>
                         <th rowspan="2" style="width:45px;">#</th>
                         <th rowspan="2" style="width:110px;">藥品代碼</th>
-                        <th rowspan="2" class="text-start" style="min-width:220px;">管制藥針劑名稱</th>
+                        <th rowspan="2" class="text-start">管制藥針劑名稱</th>
                         ${dayGroupHeaders}
                     </tr>
                     <tr>
@@ -429,7 +431,6 @@
         bindAmpTableEvents();
     }
 
-    // 僅更新記憶體暫存與該格帳差顯示（實際 - SAP - 預入帳），不重繪整張表、不打 API
     function stageSapDraftInMemory(inp) {
         const container = document.getElementById('ctrlAmpPreSapContainer');
         const key = inp.getAttribute('data-key');
@@ -487,7 +488,6 @@
         return { ok: true };
     }
 
-    // 按下「💾 儲存 SAP」時，才將所有暫存的 SAP 與預入帳變更批次寫入後端
     async function persistDirtySapRecords() {
         if (isAmpSaving) return;
 
@@ -629,7 +629,7 @@
                             </div>
                         </div>
                         <label for="swalAmpNoteText" class="form-label small fw-bold text-danger mb-1">新增 NOTE</label>
-                        <textarea id="swalAmpNoteText" class="form-control form-control-sm" rows="2" placeholder="輸入查核說明或交接註記..."></textarea>
+                        <textarea id="swalAmpNoteText" class="form-control form-control-sm" rows="2" placeholder=""></textarea>
                     </div>
                 </div>
             `,
@@ -753,7 +753,6 @@
     };
 
     document.addEventListener('DOMContentLoaded', () => {
-        // 只有按「查詢／結算」或快捷按鈕才實際執行查詢與結算
         document.getElementById('ctrlAmpSearchBtn')?.addEventListener('click', () => runAmpQueryAndSettle(true));
         document.getElementById('ctrlAmpSaveAllBtn')?.addEventListener('click', persistDirtySapRecords);
         document.getElementById('ctrlAmpKeyword')?.addEventListener('input', renderAmpTable);
