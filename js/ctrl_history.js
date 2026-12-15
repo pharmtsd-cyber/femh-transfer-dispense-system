@@ -274,6 +274,24 @@
         return '調劑';
     }
 
+    function getSegmentSortRank(segName, station) {
+        const cleanSeg = String(segName || '').trim();
+        if (cleanSeg === '藥庫批次調撥') return 0;
+        if (cleanSeg === '非當日退藥') return 1;
+        if (station === '住院藥局') {
+            if (cleanSeg === '藥車過帳') return 98;
+            if (cleanSeg === '核發管針') return 99;
+        }
+        return 10;
+    }
+
+    function compareItemModeSegment(a, b, station) {
+        const rankA = getSegmentSortRank(a, station);
+        const rankB = getSegmentSortRank(b, station);
+        if (rankA !== rankB) return rankA - rankB;
+        return String(a || '').localeCompare(String(b || ''), 'zh-Hant');
+    }
+
     function belongsToLoginStation(r, station) {
         if (!station) return true;
         const st = String(r.station || '').trim();
@@ -514,6 +532,7 @@
         const totalBadge = document.getElementById('ctrlHistTotalBadge');
         if (!container) return;
 
+        const station = getCurrentStationName();
         const rows = filterRows(ctrlHistRowsCache);
         if (totalBadge) totalBadge.textContent = `共 ${rows.length} 筆`;
 
@@ -563,11 +582,7 @@
                 groups.get(segName).push(r);
             });
 
-            const orderedKeys = Array.from(groups.keys()).sort((a, b) => {
-                if (a === '非當日退藥' && b !== '非當日退藥') return -1;
-                if (b === '非當日退藥' && a !== '非當日退藥') return 1;
-                return a.localeCompare(b, 'zh-Hant');
-            });
+            const orderedKeys = Array.from(groups.keys()).sort((a, b) => compareItemModeSegment(a, b, station));
 
             if (groupBadge) groupBadge.textContent = `${orderedKeys.length} 分段`;
 
