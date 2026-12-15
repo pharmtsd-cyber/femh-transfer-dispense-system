@@ -120,11 +120,21 @@
         return prescDate !== execDate;
     }
 
-    function getNonTodayPrescribeDateText(r) {
+    function getDisplayPrescribeDateText(r) {
+        const pDate = extractPrescriptionDateFromRow(r);
+        if (pDate) return pDate;
+        return toTaipeiStr(r?.created_at).substring(0, 10) || getTodayDateStr() || '-';
+    }
+
+    function renderPrescribeDateCellHtml(r) {
+        const displayDate = getDisplayPrescribeDateText(r);
+        if (!displayDate || displayDate === '-') return '-';
         const pDate = extractPrescriptionDateFromRow(r);
         const execDate = toTaipeiStr(r?.created_at).substring(0, 10) || getTodayDateStr();
-        if (!pDate || pDate === execDate) return '-';
-        return pDate;
+        if (pDate && pDate !== execDate) {
+            return `<span class="badge bg-info text-dark">${API.escapeHtml(displayDate)}</span>`;
+        }
+        return API.escapeHtml(displayDate);
     }
 
     function toTaipeiStr(raw) {
@@ -391,7 +401,7 @@
 
         const orderNo = getOrderNoText(r);
         const patientNo = getPatientNoText(r);
-        const nonTodayDate = getNonTodayPrescribeDateText(r);
+        const prescribeDateHtml = renderPrescribeDateCellHtml(r);
         const safeIdJs = escapeJsSingleQuote(r.id);
 
         const actionBtn = voided
@@ -409,7 +419,7 @@
                     <div class="small mt-1">${API.escapeHtml(r.action_type || '')}</div>
                     ${detailInfo}
                 </td>
-                <td class="font-monospace small">${API.escapeHtml(nonTodayDate)}</td>
+                <td class="font-monospace small">${prescribeDateHtml}</td>
                 <td class="font-monospace small">${API.escapeHtml(orderNo)}</td>
                 <td class="font-monospace small">${API.escapeHtml(patientNo)}</td>
                 <td class="text-start">
@@ -1064,7 +1074,7 @@
             const voided = isVoidRow(r);
             const balCsv = voided ? '-' : (r.balance_after ?? '-');
             return [
-                toTaipeiStr(r.created_at), classifyCtrlCategory(r), r.action_type, getNonTodayPrescribeDateText(r), getOrderNoText(r), getPatientNoText(r),
+                toTaipeiStr(r.created_at), classifyCtrlCategory(r), r.action_type, getDisplayPrescribeDateText(r), getOrderNoText(r), getPatientNoText(r),
                 r.inv_code, r.drug_name, r.quantity, balCsv, r.operator_name, r.record_status, getReviewStatusText(r), voided ? '' : r.sap_reason
             ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
         }));
