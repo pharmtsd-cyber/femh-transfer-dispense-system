@@ -168,11 +168,18 @@
         if (flows.includes(prevVal)) sel.value = prevVal;
     }
 
+    function isLossListRecord(r) {
+        const outD = String(r?.out_dept || '').trim();
+        const inD = String(r?.in_dept || '').trim();
+        return outD.includes('虧損清單') || inD.includes('虧損清單');
+    }
+
     function getBaseActiveNonCtrlRows() {
         const kw = (document.getElementById('sapDrugKeyword')?.value || '').trim().toUpperCase();
         return (sapRowsCache || []).filter(r => {
             if (!r || r.record_status === '已作廢') return false;
             if (isCtrlTransferRecord(r)) return false;
+            if (isLossListRecord(r)) return false;
             if (kw) {
                 const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.operator_name || ''}`.toUpperCase();
                 if (!hay.includes(kw)) return false;
