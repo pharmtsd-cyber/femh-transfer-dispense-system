@@ -529,6 +529,10 @@ window.switchTab = async function(tabName) {
         await window.refreshCtrlWorkItems?.();
     }
 
+    if (targetTab === 'loss-list') {
+        await window.initLossListView?.();
+    }
+
     if (targetTab === 'sap-summary') {
         await window.initSapSummaryView?.();
     }
