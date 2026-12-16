@@ -134,8 +134,9 @@
         return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
     }
 
-    function resolveOpeningBalanceBeforeDate(invUpper, targetDate, allHandovers, priorTxList, station) {
+    function resolveOpeningBalanceBeforeDate(invUpper, targetDate, allHandovers, priorTxList, station, rtBalMap, postStartDeltaMap) {
         const dayStartBoundary = `${targetDate} 00:00:00`;
+        const safeTxList = Array.isArray(priorTxList) ? priorTxList : [];
 
         // 1. 優先取 targetDate 00:00:00 之前最近一筆「已完成」交接單的快照結存
         const priorCompleted = (allHandovers || [])
@@ -155,7 +156,7 @@
             if (found) {
                 const baseQty = Number(found.actual_qty ?? found.theoretical_qty ?? found.prev_balance ?? 0);
                 let afterSnapDelta = 0;
-                (priorTxList || []).forEach(t => {
+                safeTxList.forEach(t => {
                     const ts = toTaipeiTimeStr(t.created_at);
                     if (ts > snapTime && ts < dayStartBoundary && String(t.inv_code || '').trim().toUpperCase() === invUpper) {
                         afterSnapDelta += classifyTxInOut(t, station).delta;
@@ -165,15 +166,26 @@
             }
         }
 
-        // 2. 若無歷史已完成交接單快照，則累計 targetDate 00:00:00 之前的有效交易淨變動
+        // 2. 若有歷史交易紀錄，累計 targetDate 00:00:00 之前的有效交易淨變動
+        let hasPriorTx = false;
         let sumBeforeDay = 0;
-        (priorTxList || []).forEach(t => {
+        safeTxList.forEach(t => {
             const ts = toTaipeiTimeStr(t.created_at);
             if (ts && ts < dayStartBoundary && String(t.inv_code || '').trim().toUpperCase() === invUpper) {
+                hasPriorTx = true;
                 sumBeforeDay += classifyTxInOut(t, station).delta;
             }
         });
-        return sumBeforeDay;
+        if (hasPriorTx) return sumBeforeDay;
+
+        // 3. 若無更早交易紀錄，以即時結存反推日初結存
+        if (rtBalMap && Object.prototype.hasOwnProperty.call(rtBalMap, invUpper)) {
+            const curRt = Number(rtBalMap[invUpper] ?? 0);
+            const deltaFromDayStart = Number(postStartDeltaMap?.[invUpper] ?? 0);
+            return curRt - deltaFromDayStart;
+        }
+
+        return 0;
     }
 
     function extractKeyHandoverNodes(keyRows, station, rangeStartStr, rangeEndStr, handovers = []) {
