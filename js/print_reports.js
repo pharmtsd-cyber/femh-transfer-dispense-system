@@ -9,14 +9,11 @@
     }
 
     function getTaipeiTodayStr() {
-        if (typeof getTodayDateStr === 'function') return getTodayDateStr();
-        if (typeof getTaipeiDateStr === 'function') return getTaipeiDateStr(0);
         return new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
     }
 
     function toTaipeiTimeStr(raw) {
         if (!raw) return '';
-        if (typeof toTaipeiStr === 'function') return toTaipeiStr(raw);
         const s = String(raw).trim();
         if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
             const d = new Date(s);
@@ -125,7 +122,7 @@
             if ((tx.station || '').trim() !== station) {
                 return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
             }
-            const isReturn = cat === '退藥' || act.includes('退藥');
+            const isReturn = cat === '退藥' || act.includes('退藥') || rawQ > 0;
             return isReturn
                 ? { inQty: absQ, outQty: 0, delta: absQ, isReturn: true }
                 : { inQty: 0, outQty: absQ, delta: -absQ, isReturn: false };
@@ -134,57 +131,94 @@
         return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
     }
 
-    function resolveOpeningBalanceBeforeDate(invUpper, targetDate, allHandovers, priorTxList, station, rtBalMap, postStartDeltaMap) {
-        const dayStartBoundary = `${targetDate} 00:00:00`;
-        const safeTxList = Array.isArray(priorTxList) ? priorTxList : [];
+    // 從交接班快照拼出某一日的「前班結存」與「當日各班入/出/存」
+    function buildDayFromHandovers(invUpper, dayStr, station, allHandovers, dayTxList, fallbackOpeningBalance) {
+        const dayHandovers = (allHandovers || [])
+            .filter(h => {
+                if (!h || String(h.check_status || '').trim() === '已作廢') return false;
+                if (station && h.station && String(h.station).trim() !== station) return false;
+                const d = toTaipeiTimeStr(h.locked_end || h.period_start || h.created_at || '').substring(0, 10);
+                return d === dayStr;
+            })
+            .sort((a, b) => getRecordEffectiveTime(a).localeCompare(getRecordEffectiveTime(b)));
 
-        // 1. 優先取 targetDate 00:00:00 之前最近一筆「已完成」交接單的快照結存
+        // 找當日最早一筆有快照的交接單，取其 prev_balance 作為當日「前班結存」
+        let dayOpening = fallbackOpeningBalance;
+        for (const h of dayHandovers) {
+            if (!Array.isArray(h.snapshot)) continue;
+            const found = h.snapshot.find(
+                s => String(s.inv_code || '').trim().toUpperCase() === invUpper
+            );
+            if (found && found.prev_balance !== undefined && found.prev_balance !== null && found.prev_balance !== '') {
+                const pv = Number(found.prev_balance);
+                if (!isNaN(pv)) {
+                    dayOpening = pv;
+                    break;
+                }
+            }
+        }
+
+        // 若當日有已完成交接單快照，把當日已完成交接單的進出加總拼起來；否則統計當日正常交易
+        const doneDayHandovers = dayHandovers.filter(
+            h => String(h.check_status || '').trim() === '已完成' && Array.isArray(h.snapshot)
+        );
+
+        let inSum = 0;
+        let outSum = 0;
+
+        if (doneDayHandovers.length > 0) {
+            doneDayHandovers.forEach(h => {
+                const snapItem = h.snapshot.find(
+                    s => String(s.inv_code || '').trim().toUpperCase() === invUpper
+                );
+                if (!snapItem) return;
+                const tr = Number(snapItem.transfer_qty ?? 0);
+                const dp = Number(snapItem.dispense_qty ?? 0); // 調劑耗用通常為負數
+                const ret = Number(snapItem.non_same_day_return_qty ?? 0);
+                if (tr > 0) inSum += tr;
+                else if (tr < 0) outSum += Math.abs(tr);
+                if (ret > 0) inSum += ret;
+                if (dp < 0) outSum += Math.abs(dp);
+                else if (dp > 0) inSum += dp;
+            });
+        } else {
+            (dayTxList || []).forEach(t => {
+                if (String(t.inv_code || '').trim().toUpperCase() !== invUpper) return;
+                const io = classifyTxInOut(t, station);
+                inSum += io.inQty;
+                outSum += io.outQty;
+            });
+        }
+
+        const closingQty = dayOpening + inSum - outSum;
+        return {
+            openingBalance: dayOpening,
+            inQty: inSum,
+            outQty: outSum,
+            closingQty
+        };
+    }
+
+    function resolveInitialOpeningBeforeRange(invUpper, startDate, station, allHandovers) {
+        const dayStartBoundary = `${startDate} 00:00:00`;
         const priorCompleted = (allHandovers || [])
             .filter(h => {
                 if (!h || String(h.check_status || '').trim() !== '已完成') return false;
+                if (station && h.station && String(h.station).trim() !== station) return false;
                 const eff = toTaipeiTimeStr(h.locked_end || h.completed_at || h.created_at || '');
                 return eff && eff < dayStartBoundary;
             })
             .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
 
         if (priorCompleted.length > 0 && Array.isArray(priorCompleted[0].snapshot)) {
-            const snapRec = priorCompleted[0];
-            const snapTime = getRecordEffectiveTime(snapRec);
-            const found = snapRec.snapshot.find(
+            const found = priorCompleted[0].snapshot.find(
                 s => String(s.inv_code || '').trim().toUpperCase() === invUpper
             );
             if (found) {
-                const baseQty = Number(found.actual_qty ?? found.theoretical_qty ?? found.prev_balance ?? 0);
-                let afterSnapDelta = 0;
-                safeTxList.forEach(t => {
-                    const ts = toTaipeiTimeStr(t.created_at);
-                    if (ts > snapTime && ts < dayStartBoundary && String(t.inv_code || '').trim().toUpperCase() === invUpper) {
-                        afterSnapDelta += classifyTxInOut(t, station).delta;
-                    }
-                });
-                return (isNaN(baseQty) ? 0 : baseQty) + afterSnapDelta;
+                const val = Number(found.actual_qty ?? found.theoretical_qty ?? found.prev_balance ?? 0);
+                return isNaN(val) ? 0 : val;
             }
         }
-
-        // 2. 若有歷史交易紀錄，累計 targetDate 00:00:00 之前的有效交易淨變動
-        let hasPriorTx = false;
-        let sumBeforeDay = 0;
-        safeTxList.forEach(t => {
-            const ts = toTaipeiTimeStr(t.created_at);
-            if (ts && ts < dayStartBoundary && String(t.inv_code || '').trim().toUpperCase() === invUpper) {
-                hasPriorTx = true;
-                sumBeforeDay += classifyTxInOut(t, station).delta;
-            }
-        });
-        if (hasPriorTx) return sumBeforeDay;
-
-        // 3. 若無更早交易紀錄，以即時結存反推日初結存
-        if (rtBalMap && Object.prototype.hasOwnProperty.call(rtBalMap, invUpper)) {
-            const curRt = Number(rtBalMap[invUpper] ?? 0);
-            const deltaFromDayStart = Number(postStartDeltaMap?.[invUpper] ?? 0);
-            return curRt - deltaFromDayStart;
-        }
-
         return 0;
     }
 
@@ -320,29 +354,14 @@
             handovers = await API.get('getHandovers', { station }).catch(() => handovers);
         }
 
-        const todayStr = getTaipeiTodayStr();
-        const txQueryEndDate = todayStr > dates[dates.length - 1] ? todayStr : dates[dates.length - 1];
+        const rawTx = await API.get('getTransactions', {
+            startDate: dates[0],
+            endDate: dates[dates.length - 1],
+            category: '全部',
+            isCtrl: '1'
+        }).catch(() => []);
 
-        const [rawTx, balRes] = await Promise.all([
-            API.get('getTransactions', {
-                startDate: dates[0],
-                endDate: txQueryEndDate,
-                category: '全部',
-                isCtrl: '1'
-            }).catch(() => []),
-            station
-                ? API.get('getCtrlRealtimeBalances', { station }).catch(() => null)
-                : Promise.resolve(null)
-        ]);
-
-        const rtBalMap = {};
-        if (balRes && balRes.balances && typeof balRes.balances === 'object') {
-            Object.keys(balRes.balances).forEach(k => {
-                rtBalMap[String(k || '').trim().toUpperCase()] = Number(balRes.balances[k] ?? 0);
-            });
-        }
-
-        const stationNormalTx = (Array.isArray(rawTx) ? rawTx : [])
+        const validTx = (Array.isArray(rawTx) ? rawTx : [])
             .filter(t => {
                 if (t.record_status === '已作廢') return false;
                 const ts = toTaipeiTimeStr(t.created_at);
@@ -357,22 +376,6 @@
 
         const rangeStartStr = `${dates[0]} 00:00:00`;
         const rangeEndStr = `${dates[dates.length - 1]} 23:59:59`;
-
-        const validTx = stationNormalTx.filter(t => {
-            const ts = toTaipeiTimeStr(t.created_at);
-            return ts >= rangeStartStr && ts <= rangeEndStr;
-        });
-
-        const postStartDeltaMap = {};
-        stationNormalTx.forEach(t => {
-            const ts = toTaipeiTimeStr(t.created_at);
-            if (ts >= rangeStartStr) {
-                const invUpper = String(t.inv_code || '').trim().toUpperCase();
-                if (!invUpper) return;
-                const io = classifyTxInOut(t, station);
-                postStartDeltaMap[invUpper] = Number(postStartDeltaMap[invUpper] ?? 0) + io.delta;
-            }
-        });
 
         const handoverNodes = (handovers || [])
             .filter(h => {
@@ -411,33 +414,28 @@
         const drugSummaries = effectiveDrugs.map(d => {
             const inv = String(d.inv_code || '').trim();
             const invUpper = inv.toUpperCase();
-            const openingBalance = resolveOpeningBalanceBeforeDate(
-                invUpper,
-                dates[0],
-                handovers,
-                stationNormalTx,
-                station,
-                rtBalMap,
-                postStartDeltaMap
-            );
+            let carryBalance = resolveInitialOpeningBeforeRange(invUpper, dates[0], station, handovers);
+            let reportOpeningBalance = carryBalance;
 
-            let runningBal = openingBalance;
-            const dayCols = dates.map(dayStr => {
+            const dayCols = dates.map((dayStr, dayIdx) => {
                 const dayTx = validTx.filter(t => toTaipeiTimeStr(t.created_at).substring(0, 10) === dayStr);
-                let inSum = 0;
-                let outSum = 0;
-                dayTx.forEach(t => {
-                    if (String(t.inv_code || '').trim().toUpperCase() !== invUpper) return;
-                    const io = classifyTxInOut(t, station);
-                    inSum += io.inQty;
-                    outSum += io.outQty;
-                });
-                runningBal = runningBal + inSum - outSum;
+                const dayInfo = buildDayFromHandovers(
+                    invUpper,
+                    dayStr,
+                    station,
+                    handovers,
+                    dayTx,
+                    carryBalance
+                );
+                if (dayIdx === 0) {
+                    reportOpeningBalance = dayInfo.openingBalance;
+                }
+                carryBalance = dayInfo.closingQty;
                 return {
                     date: dayStr,
-                    inQty: inSum,
-                    outQty: outSum,
-                    closingQty: runningBal
+                    inQty: dayInfo.inQty,
+                    outQty: dayInfo.outQty,
+                    closingQty: dayInfo.closingQty
                 };
             });
 
@@ -445,7 +443,7 @@
                 inv_code: inv,
                 price_code: d.price_code || '',
                 drug_name: d.drug_name || '',
-                openingBalance,
+                openingBalance: reportOpeningBalance,
                 dayCols
             };
         });
