@@ -109,28 +109,32 @@
 
     function classifyTxInOut(tx, station) {
         const cat = String(tx.record_category || '').trim();
+        const act = String(tx.action_type || '').trim();
         const rawQ = Number(tx.quantity || 0);
         const absQ = Math.abs(rawQ);
-        if (cat === '調撥') {
+
+        if (cat === '調撥' || act.includes('調撥') || act === '管針調還') {
             const outD = String(tx.out_dept || '').trim();
             const inD = String(tx.in_dept || '').trim();
             if (inD === station && outD !== station) return { inQty: absQ, outQty: 0, delta: absQ, isReturn: false };
             if (outD === station && inD !== station) return { inQty: 0, outQty: absQ, delta: -absQ, isReturn: false };
             return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
         }
-        if (cat === '調劑') {
+
+        if (cat === '調劑' || cat === '退藥') {
             if ((tx.station || '').trim() !== station) {
                 return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
             }
-            const isReturn = String(tx.action_type || '').includes('退藥') || rawQ > 0;
+            const isReturn = cat === '退藥' || act.includes('退藥');
             return isReturn
                 ? { inQty: absQ, outQty: 0, delta: absQ, isReturn: true }
                 : { inQty: 0, outQty: absQ, delta: -absQ, isReturn: false };
         }
+
         return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
     }
 
-    function resolveOpeningBalanceBeforeDate(invUpper, targetDate, allHandovers, rtBalMap, postStartDeltaMap) {
+    function resolveOpeningBalanceBeforeDate(invUpper, targetDate, allHandovers) {
         const dayStartBoundary = `${targetDate} 00:00:00`;
         const priorCompleted = (allHandovers || [])
             .filter(h => {
@@ -141,19 +145,13 @@
             .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
 
         if (priorCompleted.length > 0 && Array.isArray(priorCompleted[0].snapshot)) {
-            const snapRec = priorCompleted[0];
-            const found = snapRec.snapshot.find(
+            const found = priorCompleted[0].snapshot.find(
                 s => String(s.inv_code || '').trim().toUpperCase() === invUpper
             );
             if (found) {
-                return Number(found.actual_qty ?? found.theoretical_qty ?? found.prev_balance ?? 0);
+                const val = Number(found.actual_qty ?? found.theoretical_qty ?? found.prev_balance ?? 0);
+                return isNaN(val) ? 0 : val;
             }
-        }
-
-        if (rtBalMap && Object.prototype.hasOwnProperty.call(rtBalMap, invUpper)) {
-            const curRt = Number(rtBalMap[invUpper] ?? 0);
-            const deltaFromDayStart = Number(postStartDeltaMap?.[invUpper] ?? 0);
-            return curRt - deltaFromDayStart;
         }
 
         return 0;
