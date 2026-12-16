@@ -380,171 +380,142 @@
         return { totalChange, transferQty, usageExclTransferQty, nonSameDayReturnQty };
     }
 
+    const SYSTEM_START_DATE = '2026-12-14'; // 依實際系統上線日期調整，確保涵蓋所有歷史交易
+    
     window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBalance = false } = {}) {
-        const station = String(record?.station || getCurrentStationName() || '').trim();
-        if (!station || !record) {
-            currentHandoverCalcRows = [];
-            return [];
-        }
+    const station = String(record?.station || getCurrentStationName() || '').trim();
+    if (!station || !record) {
+        currentHandoverCalcRows = [];
+        return [];
+    }
 
-        if (syncActualWithBalance) {
-            actualQtyDraftMap = {};
-        }
+    if (syncActualWithBalance) {
+        actualQtyDraftMap = {};
+    }
 
-        const latestValid = getLatestValidHandover();
-        const isLatestValid = Boolean(latestValid && String(latestValid.id) === String(record.id));
-        const isArchivedSnapshot = String(record.check_status || '').trim() === '已完成'
-            || String(record.check_status || '').trim() === '已作廢'
-            || !isLatestValid;
+    const latestValid = getLatestValidHandover();
+    const isLatestValid = Boolean(latestValid && String(latestValid.id) === String(record.id));
+    const isEditableLatest = Boolean(isLatestValid && String(record.check_status || '').trim() === '待核對');
 
-        const nowTp = nowTaipeiStr();
-        const todayPrefix = nowTp.substring(0, 10);
-        const lastCompleted = getLastCompletedHandover();
-        const defaultStart = lastCompleted ? getRecordEffectiveTime(lastCompleted) : `${todayPrefix} 00:00:00`;
+    const nowTp = nowTaipeiStr();
+    const todayPrefix = nowTp.substring(0, 10);
+    const lastCompleted = getLastCompletedHandover();
+    const defaultStart = lastCompleted ? getRecordEffectiveTime(lastCompleted) : `${todayPrefix} 00:00:00`;
 
-        const periodStart = toTaipeiTimeStr(record.period_start || record.created_at || defaultStart);
-        const lockedEnd = toTaipeiTimeStr(record.locked_end || record.created_at || nowTp);
+    // 統計起訖時間完全依據交接班紀錄本身的起訖時間
+    const periodStart = toTaipeiTimeStr(record.period_start || record.created_at || defaultStart);
+    const lockedEnd = toTaipeiTimeStr(record.locked_end || record.created_at || nowTp);
 
-        currentPeriodStartStr = periodStart;
-        currentLockedEndStr = lockedEnd;
+    currentPeriodStartStr = periodStart;
+    currentLockedEndStr = lockedEnd;
 
-        const startDateOnly = periodStart.substring(0, 10);
-        const endDateOnly = lockedEnd.substring(0, 10);
+    const endDateOnly = lockedEnd.substring(0, 10) || todayPrefix;
+    const queryStartDate = SYSTEM_START_DATE <= endDateOnly ? SYSTEM_START_DATE : endDateOnly;
 
-        let allTx = [];
-        try {
-            const rows = await API.get('getTransactions', {
-                startDate: startDateOnly,
-                endDate: endDateOnly,
-                category: '全部',
-                isCtrl: '1'
-            });
-            allTx = Array.isArray(rows) ? rows : [];
-        } catch (_) {
-            allTx = [];
-        }
-
-        const stationNormalTx = allTx
-            .filter(r => {
-                if (r.record_status === '已作廢') return false;
-                const ts = toTaipeiTimeStr(r.created_at);
-                if (!ts || ts > lockedEnd) return false;
-                if (r.record_category === '調劑') return String(r.station || '').trim() === station;
-                if (r.record_category === '調撥') {
-                    return String(r.out_dept || '').trim() === station || String(r.in_dept || '').trim() === station;
-                }
-                return false;
-            })
-            .sort((a, b) => toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at)));
-
-        const calcTxDelta = (t) => {
-            if (t.record_category === '調劑') return Number(t.quantity || 0);
-            if (t.record_category === '調撥') return calcUnitSignedTransferQty(t, station);
-            return 0;
-        };
-
-        const snapMap = new Map();
-        if (Array.isArray(record.snapshot)) {
-            record.snapshot.forEach(s => {
-                snapMap.set(String(s.inv_code || '').trim().toUpperCase(), s);
-            });
-        }
-
-        const masterPriceMap = new Map();
-        [
-            ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
-            ...(Array.isArray(window.ctrlDrugDB) ? window.ctrlDrugDB : []),
-            ...(Array.isArray(window.realDrugDB) ? window.realDrugDB : [])
-        ].forEach(d => {
-            const k = String(d?.inv_code || '').trim().toUpperCase();
-            const pc = String(d?.price_code || '').trim().toUpperCase();
-            if (k && pc && !masterPriceMap.has(k)) masterPriceMap.set(k, pc);
+    let allTx = [];
+    try {
+        const rows = await API.get('getTransactions', {
+            startDate: queryStartDate,
+            endDate: endDateOnly,
+            category: '全部',
+            isCtrl: '1'
         });
+        allTx = Array.isArray(rows) ? rows : [];
+    } catch (_) {
+        allTx = [];
+    }
 
-        const drugs = [...(window.ctrlDrugDB || [])].sort((a, b) =>
-            String(a?.inv_code || '').trim().toUpperCase().localeCompare(
-                String(b?.inv_code || '').trim().toUpperCase(),
-                undefined,
-                { numeric: true, sensitivity: 'base' }
-            )
-        );
-
-        currentHandoverCalcRows = drugs.map(d => {
-            const inv = String(d.inv_code || '').trim().toUpperCase();
-            const savedSnap = snapMap.get(inv);
-            const upperPc = String(d.price_code || savedSnap?.price_code || masterPriceMap.get(inv) || '').trim().toUpperCase();
-
-            const drugPeriodTx = stationNormalTx
-                .filter(t => {
-                    if (String(t.inv_code || '').trim().toUpperCase() !== inv) return false;
-                    const ts = toTaipeiTimeStr(t.created_at);
-                    return ts > periodStart && ts <= lockedEnd;
-                })
-                .map(t => {
-                    const delta = calcTxDelta(t);
-                    return {
-                        ...t,
-                        taipeiTime: toTaipeiTimeStr(t.created_at),
-                        delta
-                    };
-                });
-
-            const breakdown = computeDrugPeriodBreakdown(drugPeriodTx, station);
-
-            if (isArchivedSnapshot && savedSnap) {
-                return {
-                    inv_code: d.inv_code,
-                    price_code: upperPc,
-                    drug_name: d.drug_name || savedSnap.drug_name || '',
-                    prev_balance: Number(savedSnap.prev_balance ?? 0),
-                    dispense_qty: breakdown.usageExclTransferQty,
-                    transfer_qty: breakdown.transferQty,
-                    non_same_day_return_qty: Number(savedSnap.non_same_day_return_qty ?? breakdown.nonSameDayReturnQty),
-                    period_net_change: Number(savedSnap.period_net_change ?? breakdown.totalChange),
-                    current_balance: Number(savedSnap.theoretical_qty ?? 0),
-                    actual_qty: Number(savedSnap.actual_qty ?? 0),
-                    editable: false,
-                    txList: drugPeriodTx
-                };
+    const stationNormalTx = allTx
+        .filter(r => {
+            if (r.record_status === '已作廢') return false;
+            const ts = toTaipeiTimeStr(r.created_at);
+            if (!ts || ts > lockedEnd) return false;
+            if (r.record_category === '調劑') return String(r.station || '').trim() === station;
+            if (r.record_category === '調撥') {
+                return String(r.out_dept || '').trim() === station || String(r.in_dept || '').trim() === station;
             }
+            return false;
+        })
+        .sort((a, b) => toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at)));
 
-            let startPointBalance = 0;
-            let endPointBalance = 0;
-            stationNormalTx
-                .filter(t => String(t.inv_code || '').trim().toUpperCase() === inv)
-                .forEach(t => {
-                    const ts = toTaipeiTimeStr(t.created_at);
-                    const delta = calcTxDelta(t);
-                    if (ts <= periodStart) startPointBalance += delta;
-                    if (ts <= lockedEnd) endPointBalance += delta;
-                });
-
-            const actualQty = syncActualWithBalance
-                ? endPointBalance
-                : (actualQtyDraftMap[inv] !== undefined
-                    ? Number(actualQtyDraftMap[inv])
-                    : (savedSnap && savedSnap.actual_qty !== undefined && savedSnap.actual_qty !== null && savedSnap.actual_qty !== ''
-                        ? Number(savedSnap.actual_qty)
-                        : endPointBalance));
-
-            return {
-                inv_code: d.inv_code,
-                price_code: upperPc,
-                drug_name: d.drug_name || '',
-                prev_balance: startPointBalance,
-                dispense_qty: breakdown.usageExclTransferQty,
-                transfer_qty: breakdown.transferQty,
-                non_same_day_return_qty: breakdown.nonSameDayReturnQty,
-                period_net_change: breakdown.totalChange,
-                current_balance: endPointBalance,
-                actual_qty: actualQty,
-                editable: Boolean(isLatestValid && String(record.check_status || '').trim() === '待核對'),
-                txList: drugPeriodTx
-            };
-        });
-
-        return currentHandoverCalcRows;
+    const calcTxDelta = (t) => {
+        if (t.record_category === '調劑') return Number(t.quantity || 0);
+        if (t.record_category === '調撥') return calcUnitSignedTransferQty(t, station);
+        return 0;
     };
+
+    const masterPriceMap = new Map();
+    [
+        ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
+        ...(Array.isArray(window.ctrlDrugDB) ? window.ctrlDrugDB : []),
+        ...(Array.isArray(window.realDrugDB) ? window.realDrugDB : [])
+    ].forEach(d => {
+        const k = String(d?.inv_code || '').trim().toUpperCase();
+        const pc = String(d?.price_code || '').trim().toUpperCase();
+        if (k && pc && !masterPriceMap.has(k)) masterPriceMap.set(k, pc);
+    });
+
+    const drugs = [...(window.ctrlDrugDB || [])].sort((a, b) =>
+        String(a?.inv_code || '').trim().toUpperCase().localeCompare(
+            String(b?.inv_code || '').trim().toUpperCase(),
+            undefined,
+            { numeric: true, sensitivity: 'base' }
+        )
+    );
+
+    currentHandoverCalcRows = drugs.map(d => {
+        const inv = String(d.inv_code || '').trim().toUpperCase();
+        const upperPc = String(d.price_code || masterPriceMap.get(inv) || '').trim().toUpperCase();
+
+        let startPointBalance = 0;
+        let endPointBalance = 0;
+        const drugPeriodTx = [];
+
+        stationNormalTx
+            .filter(t => String(t.inv_code || '').trim().toUpperCase() === inv)
+            .forEach(t => {
+                const ts = toTaipeiTimeStr(t.created_at);
+                const delta = calcTxDelta(t);
+                if (ts <= periodStart) {
+                    startPointBalance += delta;
+                }
+                if (ts <= lockedEnd) {
+                    endPointBalance += delta;
+                }
+                if (ts > periodStart && ts <= lockedEnd) {
+                    drugPeriodTx.push({
+                        ...t,
+                        taipeiTime: ts,
+                        delta
+                    });
+                }
+            });
+
+        const breakdown = computeDrugPeriodBreakdown(drugPeriodTx, station);
+        const actualQty = isEditableLatest
+            ? (syncActualWithBalance
+                ? endPointBalance
+                : (actualQtyDraftMap[inv] !== undefined ? Number(actualQtyDraftMap[inv]) : endPointBalance))
+            : endPointBalance;
+
+        return {
+            inv_code: d.inv_code,
+            price_code: upperPc,
+            drug_name: d.drug_name || '',
+            prev_balance: startPointBalance,
+            dispense_qty: breakdown.usageExclTransferQty,
+            transfer_qty: breakdown.transferQty,
+            non_same_day_return_qty: breakdown.nonSameDayReturnQty,
+            period_net_change: breakdown.totalChange,
+            current_balance: endPointBalance,
+            actual_qty: actualQty,
+            editable: isEditableLatest,
+            txList: drugPeriodTx
+        };
+    });
+
+    return currentHandoverCalcRows;
+};
 
     window.setHandoverActualQtyDraft = function (invCode, val) {
         const key = String(invCode || '').trim().toUpperCase();
