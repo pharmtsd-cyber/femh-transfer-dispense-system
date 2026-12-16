@@ -166,6 +166,10 @@
         return r.record_status === '已作廢';
     }
 
+    function isPiReturnRow(r) {
+        return String(r?.action_type || '').trim() === '管針調還';
+    }
+
     function isReturnRecord(r) {
         return String(r?.action_type || '').includes('退藥') || Number(r?.quantity) > 0;
     }
@@ -261,6 +265,7 @@
     }
 
     function classifyCtrlCategory(r) {
+        if (isPiReturnRow(r)) return '管針調還';
         if (isNonSameDayOpdBarcodeReturn(r)) return '非當日退藥';
         const cat = String(r.record_category || '').trim();
         const act = String(r.action_type || '').trim();
@@ -270,6 +275,7 @@
     }
 
     function classifyItemModeSegment(r) {
+        if (isPiReturnRow(r)) return '管針調還';
         if (isNonSameDayOpdBarcodeReturn(r)) return '非當日退藥';
         const act = String(r.action_type || '').trim();
         if (act) return act;
@@ -281,6 +287,7 @@
 
     function getSegmentSortRank(segName, station) {
         const cleanSeg = String(segName || '').trim();
+        if (cleanSeg === '管針調還') return -1;
         if (cleanSeg === '藥庫批次調撥') return 0;
         if (cleanSeg === '非當日退藥') return 1;
         if (station === '住院藥局') {
@@ -313,13 +320,41 @@
     function getReviewStatusText(r) {
         if (isVoidRow(r)) return '免覆核';
         const raw = String(r?.sap_status || '').trim();
+        if (isPiReturnRow(r)) {
+            if (raw === '已覆核') return '已覆核';
+            if (raw === '異常') return '異常';
+            if (raw === '單邊已覆核') {
+                const st = getCurrentStationName();
+                const reason = String(r?.sap_reason || '');
+                if ((st && st === String(r.out_dept || '').trim() && reason.includes('[撥出已核]')) ||
+                    (st && st === String(r.in_dept || '').trim() && reason.includes('[撥入已核]'))) {
+                    return '待另一方覆核';
+                }
+                return '待處理';
+            }
+            return '待處理';
+        }
         if (!raw || raw === '待處理') return '待處理';
         return raw;
     }
 
     function isCtrlReviewedOrDone(r) {
         if (!r || isVoidRow(r)) return false;
+        if (isPiReturnRow(r)) {
+            return String(r?.sap_status || '').trim() === '已覆核';
+        }
         return getReviewStatusText(r) !== '待處理';
+    }
+
+    function formatSecondReviewerHtml(r) {
+        if (!isPiReturnRow(r)) return '<span class="text-muted">-</span>';
+        const opName = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
+        const opTime = toTaipeiStr(r?.sap_updated_at || '');
+        if (!opName && !opTime) return '<span class="text-muted">-</span>';
+        return `
+            <div class="small fw-bold text-dark">${API.escapeHtml(opName || '-')}</div>
+            <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
+        `;
     }
 
     function formatSignedNum(val) {
@@ -416,6 +451,7 @@
             collapseBtn.addEventListener('click', () => {
                 document.querySelectorAll('.shift-toggle-detail-btn').forEach(btn => {
                     const cnt = parseInt(btn.getAttribute('data-count') || '0', 10);
+                    if (cnt <= 0) return;
                     const targetId = btn.getAttribute('data-target-id');
                     const detailTr = targetId ? document.getElementById(targetId) : null;
                     if (detailTr && !detailTr.classList.contains('hidden')) {
@@ -516,7 +552,7 @@
                 if (isVoidRow(r)) return false;
                 const curStatus = getReviewStatusText(r);
                 if (revFilter === '待處理') {
-                    if (curStatus !== '待處理') return false;
+                    if (curStatus !== '待處理' && curStatus !== '待另一方覆核') return false;
                 } else if (revFilter === '已覆核' || revFilter === '已完成') {
                     if (!isCtrlReviewedOrDone(r)) return false;
                 } else if (curStatus !== revFilter) {
@@ -531,6 +567,7 @@
         if (isVoidRow(r)) return '<span class="badge bg-light text-muted border">免覆核（已作廢）</span>';
         const st = getReviewStatusText(r);
         if (st === '已覆核') return '<span class="badge bg-success">已覆核</span>';
+        if (st === '待另一方覆核') return '<span class="badge bg-info text-dark">待另一方覆核</span>';
         if (st === '異常') {
             const title = r.sap_reason ? ` title="${API.escapeHtml(r.sap_reason)}"` : '';
             return `<span class="badge bg-warning text-dark"${title}>異常</span>`;
@@ -541,9 +578,11 @@
     function renderRowHtml(r, groupAttr = '') {
         const voided = isVoidRow(r);
         const catLabel = classifyCtrlCategory(r);
-        const badgeClass = catLabel === '非當日退藥'
-            ? 'bg-info text-dark'
-            : (catLabel === '調撥管制藥' ? 'bg-primary' : (catLabel === '退藥' ? 'bg-warning text-dark' : 'bg-danger'));
+        const badgeClass = catLabel === '管針調還'
+            ? 'bg-danger'
+            : (catLabel === '非當日退藥'
+                ? 'bg-info text-dark'
+                : (catLabel === '調撥管制藥' ? 'bg-primary' : (catLabel === '退藥' ? 'bg-warning text-dark' : 'bg-danger')));
 
         const detailInfo = String(r.record_category || '').trim() === '調撥'
             ? `<div class="small text-muted">${API.escapeHtml(r.out_dept || '-')} → ${API.escapeHtml(r.in_dept || '-')}</div>`
@@ -556,7 +595,7 @@
         const safeIdJs = escapeJsSingleQuote(r.id);
         const actionBtn = voided
             ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${escapeJsSingleQuote(r.void_name || '')}','${escapeJsSingleQuote(r.void_emp_id || '')}','${escapeJsSingleQuote(toTaipeiStr(r.updated_at || ''))}','${escapeJsSingleQuote(r.void_reason || '')}')">詳細</button>`
-            : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1" onclick="markCtrlSingleAbnormal('${safeIdJs}')">異常</button>`;
+            : `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1" onclick="markCtrlSingleAbnormal('${safeIdJs}')">標記異常</button>`;
 
         return `
             <tr class="${voided ? 'table-light text-muted text-decoration-line-through' : ''}">
@@ -582,8 +621,9 @@
                 <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
                 <td>
                     ${renderStatusBadge(r)}
-                    ${!voided && r.sap_reason ? `<div class="small text-muted text-truncate" style="max-width:120px;" title="${API.escapeHtml(r.sap_reason)}">${API.escapeHtml(r.sap_reason)}</div>` : ''}
+                    ${!voided && r.sap_reason ? `<div class="small text-muted text-truncate" style="max-width:140px;" title="${API.escapeHtml(r.sap_reason)}">${API.escapeHtml(r.sap_reason)}</div>` : ''}
                 </td>
+                <td>${voided ? '-' : formatSecondReviewerHtml(r)}</td>
                 <td>${actionBtn}</td>
             </tr>
         `;
@@ -867,6 +907,29 @@
         });
     }
 
+    function getDetailTableHead() {
+        return `
+            <thead class="table-light">
+                <tr>
+                    <th style="width:36px;">選</th>
+                    <th>時間（台灣）</th>
+                    <th>作業／項目</th>
+                    <th>處方日期</th>
+                    <th>領藥號/退藥號</th>
+                    <th>病歷號</th>
+                    <th>藥品</th>
+                    <th>數量</th>
+                    <th>結存量</th>
+                    <th>藥師</th>
+                    <th>紀錄狀態</th>
+                    <th>覆核狀態</th>
+                    <th>SAP 操作人／時間</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+        `;
+    }
+
     function renderShiftModeView() {
         hideModeSideBadges();
         const container = document.getElementById('ctrlHistContainer');
@@ -917,25 +980,7 @@
             return;
         }
 
-        const detailTableHead = `
-            <thead class="table-light">
-                <tr>
-                    <th style="width:36px;">選</th>
-                    <th>時間（台灣）</th>
-                    <th>作業／項目</th>
-                    <th>處方日期</th>
-                    <th>領藥號/退藥號</th>
-                    <th>病歷號</th>
-                    <th>藥品</th>
-                    <th>數量</th>
-                    <th>結存量</th>
-                    <th>藥師</th>
-                    <th>紀錄狀態</th>
-                    <th>覆核狀態</th>
-                    <th>操作</th>
-                </tr>
-            </thead>
-        `;
+        const detailTableHead = getDetailTableHead();
 
         const rowsHtml = displayedRows.map(({ row, drugDetails }, idx) => {
             const invUpper = String(row.inv_code || '').trim().toUpperCase();
@@ -961,14 +1006,15 @@
                 ${reasonText ? `<div class="small text-danger mt-1">交班理由：${API.escapeHtml(reasonText)}</div>` : ''}
             </div>`;
 
+            const abnBtnLabel = (row.abnormalUnlocked || hasDiff) ? '已標記異常' : '標記異常';
             const abnBtnHtml = row.editable
-                ? `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1 mt-1 fw-bold" onclick="onShiftMarkAbnormalClick('${escapeJsSingleQuote(row.inv_code)}')">標記異常</button>`
+                ? `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1 mt-1 fw-bold" onclick="onShiftMarkAbnormalClick('${escapeJsSingleQuote(row.inv_code)}')">${abnBtnLabel}</button>`
                 : '';
 
             const detailRowId = `shiftDrugDetailRow_${idx}`;
             const grpToken = `shift_grp_${idx}`;
             const detailCount = drugDetails.length;
-            const pendingCount = drugDetails.filter(d => !isVoidRow(d) && getReviewStatusText(d) === '待處理').length;
+            const pendingCount = drugDetails.filter(d => !isVoidRow(d) && !isCtrlReviewedOrDone(d)).length;
 
             const detailToggleBtnHtml = detailCount > 0
                 ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 shift-toggle-detail-btn" data-target-id="${API.escapeHtml(detailRowId)}" data-count="${detailCount}">
@@ -1089,25 +1135,7 @@
         const rows = filterRows(ctrlHistRowsCache);
         updateSelectedCountUI(rows.length);
 
-        const tableHead = `
-            <thead class="table-danger">
-                <tr>
-                    <th style="width:36px;">選</th>
-                    <th>時間（台灣）</th>
-                    <th>作業／項目</th>
-                    <th>處方日期</th>
-                    <th>領藥號/退藥號</th>
-                    <th>病歷號</th>
-                    <th>藥品</th>
-                    <th>數量</th>
-                    <th>結存量</th>
-                    <th>藥師</th>
-                    <th>紀錄狀態</th>
-                    <th>覆核狀態</th>
-                    <th>操作</th>
-                </tr>
-            </thead>
-        `;
+        const tableHead = getDetailTableHead();
 
         if (!rows.length) {
             container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-white">本單位交接統計區間內查無符合條件的管制藥紀錄</div>';
@@ -1143,9 +1171,11 @@
                 });
 
                 const normalList = sortedList.filter(x => !isVoidRow(x));
-                const unreviewedCount = normalList.filter(x => String(x.sap_status || '').trim() !== '已覆核').length;
+                const unreviewedCount = normalList.filter(x => !isCtrlReviewedOrDone(x)).length;
                 const grpToken = `grp_${idx}`;
-                const hdrCls = segName === '非當日退藥' ? 'bg-info bg-opacity-25 text-dark' : 'bg-danger bg-opacity-10';
+                const hdrCls = segName === '管針調還'
+                    ? 'bg-warning bg-opacity-25 text-dark'
+                    : (segName === '非當日退藥' ? 'bg-info bg-opacity-25 text-dark' : 'bg-danger bg-opacity-10');
 
                 return `
                     <div class="card mb-3 border-danger">
@@ -1318,6 +1348,7 @@
                 ids: validIds,
                 review_status: reviewStatus,
                 review_reason: reviewReason || '',
+                station: getCurrentStationName(),
                 operator_id: window.currentUser?.empId || '',
                 operator_name: window.currentUser?.name || ''
             });
@@ -1466,6 +1497,7 @@
                 ids: [row.id],
                 review_status: '異常',
                 review_reason: res.value.reason,
+                station: getCurrentStationName(),
                 operator_id: res.value.empId,
                 operator_name: res.value.name
             });
