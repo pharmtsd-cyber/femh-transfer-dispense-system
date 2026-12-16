@@ -367,7 +367,7 @@
 
         const isCtrl = isCtrlDrugItem(drug.inv_code, drug.price_code) ? 1 : 0;
 
-        if (isCtrl === 1) {
+        if (isCtrl === 1 && outDept !== '藥品管理組') {
             let availableBalance = null;
             try {
                 const balRes = await API.get('getCtrlRealtimeBalances', { station: outDept });
