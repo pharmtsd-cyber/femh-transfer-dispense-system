@@ -134,8 +134,10 @@
         return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
     }
 
-    function resolveOpeningBalanceBeforeDate(invUpper, targetDate, allHandovers) {
+    function resolveOpeningBalanceBeforeDate(invUpper, targetDate, allHandovers, priorTxList, station) {
         const dayStartBoundary = `${targetDate} 00:00:00`;
+
+        // 1. 優先取 targetDate 00:00:00 之前最近一筆「已完成」交接單的快照結存
         const priorCompleted = (allHandovers || [])
             .filter(h => {
                 if (!h || String(h.check_status || '').trim() !== '已完成') return false;
@@ -145,16 +147,33 @@
             .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
 
         if (priorCompleted.length > 0 && Array.isArray(priorCompleted[0].snapshot)) {
-            const found = priorCompleted[0].snapshot.find(
+            const snapRec = priorCompleted[0];
+            const snapTime = getRecordEffectiveTime(snapRec);
+            const found = snapRec.snapshot.find(
                 s => String(s.inv_code || '').trim().toUpperCase() === invUpper
             );
             if (found) {
-                const val = Number(found.actual_qty ?? found.theoretical_qty ?? found.prev_balance ?? 0);
-                return isNaN(val) ? 0 : val;
+                const baseQty = Number(found.actual_qty ?? found.theoretical_qty ?? found.prev_balance ?? 0);
+                let afterSnapDelta = 0;
+                (priorTxList || []).forEach(t => {
+                    const ts = toTaipeiTimeStr(t.created_at);
+                    if (ts > snapTime && ts < dayStartBoundary && String(t.inv_code || '').trim().toUpperCase() === invUpper) {
+                        afterSnapDelta += classifyTxInOut(t, station).delta;
+                    }
+                });
+                return (isNaN(baseQty) ? 0 : baseQty) + afterSnapDelta;
             }
         }
 
-        return 0;
+        // 2. 若無歷史已完成交接單快照，則累計 targetDate 00:00:00 之前的有效交易淨變動
+        let sumBeforeDay = 0;
+        (priorTxList || []).forEach(t => {
+            const ts = toTaipeiTimeStr(t.created_at);
+            if (ts && ts < dayStartBoundary && String(t.inv_code || '').trim().toUpperCase() === invUpper) {
+                sumBeforeDay += classifyTxInOut(t, station).delta;
+            }
+        });
+        return sumBeforeDay;
     }
 
     function extractKeyHandoverNodes(keyRows, station, rangeStartStr, rangeEndStr, handovers = []) {
