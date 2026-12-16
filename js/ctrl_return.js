@@ -63,13 +63,13 @@
         const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
 
         for (const seg of parts.slice(1)) {
-            const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
+            const mTs = seg.match(/^[A-Z](\d{4})(\d{2})(\d{2})\d{4,}$/i);
             if (mTs && isValidCalendarDate(mTs[1], mTs[2], mTs[3])) {
                 return `${mTs[1]}-${mTs[2]}-${mTs[3]}`;
             }
         }
         for (const seg of parts.slice(1)) {
-            const mDate = seg.match(/^S(\d{4})(\d{2})(\d{2})$/i);
+            const mDate = seg.match(/^[A-Z](\d{4})(\d{2})(\d{2})$/i);
             if (mDate && isValidCalendarDate(mDate[1], mDate[2], mDate[3])) {
                 return `${mDate[1]}-${mDate[2]}-${mDate[3]}`;
             }
@@ -461,8 +461,10 @@
         }
 
         const qtyInp = document.getElementById('ctrlRetManualQtyInput');
+        const barQtyInp = document.getElementById('ctrlRetBarcodeQty');
         isReturnSubmitting = true;
         if (qtyInp) qtyInp.disabled = true;
+        if (barQtyInp) barQtyInp.disabled = true;
 
         let succeeded = false;
         try {
@@ -501,6 +503,7 @@
         } finally {
             isReturnSubmitting = false;
             if (qtyInp) qtyInp.disabled = false;
+            if (barQtyInp) barQtyInp.disabled = false;
         }
 
         if (succeeded) {
@@ -572,6 +575,7 @@
         const station = getCurrentStation();
         const stBadge = document.getElementById('ctrlRetStationDisplay');
         if (stBadge && station) stBadge.textContent = station;
+        resetRetBarcodeConfirm();
         syncDefaultRetOperator();
         populateCtrlRetWorkItems(true);
         window.loadTodayCtrlRetList();
@@ -602,6 +606,7 @@
         document.getElementById('ctrlRetModeBarcode')?.addEventListener('change', () => {
             document.getElementById('ctrlRetBarcodeSection')?.classList.remove('hidden');
             document.getElementById('ctrlRetManualSection')?.classList.add('hidden');
+            setTimeout(() => { document.getElementById('ctrlRetBarcodeInput')?.focus(); }, 0);
         });
 
         document.getElementById('ctrlRetModeManual')?.addEventListener('change', () => {
@@ -610,6 +615,7 @@
             resetRetBarcodeConfirm();
             const pDateEl = document.getElementById('ctrlRetManualPrescribeDate');
             if (pDateEl && !pDateEl.value) pDateEl.value = getTaipeiDateStr(0);
+            setTimeout(() => { document.getElementById('ctrlRetDrugSearchInput')?.focus(); }, 0);
         });
 
         document.getElementById('ctrlRetCancelBarcodeBtn')?.addEventListener('click', () => {
@@ -655,6 +661,13 @@
                     if (disp) disp.textContent = `已選藥師：${u.name} (${u.user_id})`;
                     opList.innerHTML = '';
                     opActiveIdx = -1;
+                    setTimeout(() => {
+                        if (document.getElementById('ctrlRetModeManual')?.checked) {
+                            document.getElementById('ctrlRetDrugSearchInput')?.focus();
+                        } else {
+                            document.getElementById('ctrlRetBarcodeInput')?.focus();
+                        }
+                    }, 0);
                 });
                 div.addEventListener('mouseenter', () => {
                     opActiveIdx = idx;
