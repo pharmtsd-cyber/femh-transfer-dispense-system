@@ -107,7 +107,30 @@
         return hit ? String(hit.name || '').trim() : '';
     }
 
-    function resolveOpeningBalanceBeforeDate(invUpper, targetDate, allHandovers) {
+    function classifyTxInOut(tx, station) {
+        const cat = String(tx.record_category || '').trim();
+        const rawQ = Number(tx.quantity || 0);
+        const absQ = Math.abs(rawQ);
+        if (cat === '調撥') {
+            const outD = String(tx.out_dept || '').trim();
+            const inD = String(tx.in_dept || '').trim();
+            if (inD === station && outD !== station) return { inQty: absQ, outQty: 0, delta: absQ, isReturn: false };
+            if (outD === station && inD !== station) return { inQty: 0, outQty: absQ, delta: -absQ, isReturn: false };
+            return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
+        }
+        if (cat === '調劑') {
+            if ((tx.station || '').trim() !== station) {
+                return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
+            }
+            const isReturn = String(tx.action_type || '').includes('退藥') || rawQ > 0;
+            return isReturn
+                ? { inQty: absQ, outQty: 0, delta: absQ, isReturn: true }
+                : { inQty: 0, outQty: absQ, delta: -absQ, isReturn: false };
+        }
+        return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
+    }
+
+    function resolveOpeningBalanceBeforeDate(invUpper, targetDate, allHandovers, rtBalMap, postStartDeltaMap) {
         const dayStartBoundary = `${targetDate} 00:00:00`;
         const priorCompleted = (allHandovers || [])
             .filter(h => {
@@ -118,34 +141,22 @@
             .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
 
         if (priorCompleted.length > 0 && Array.isArray(priorCompleted[0].snapshot)) {
-            const found = priorCompleted[0].snapshot.find(
+            const snapRec = priorCompleted[0];
+            const found = snapRec.snapshot.find(
                 s => String(s.inv_code || '').trim().toUpperCase() === invUpper
             );
             if (found) {
                 return Number(found.actual_qty ?? found.theoretical_qty ?? found.prev_balance ?? 0);
             }
         }
-        return 0;
-    }
 
-    function classifyTxInOut(tx, station) {
-        const cat = String(tx.record_category || '').trim();
-        const rawQ = Number(tx.quantity || 0);
-        const absQ = Math.abs(rawQ);
-        if (cat === '調撥') {
-            const outD = String(tx.out_dept || '').trim();
-            const inD = String(tx.in_dept || '').trim();
-            if (inD === station && outD !== station) return { inQty: absQ, outQty: 0, isReturn: false };
-            if (outD === station && inD !== station) return { inQty: 0, outQty: absQ, isReturn: false };
-            return { inQty: 0, outQty: 0, isReturn: false };
+        if (rtBalMap && Object.prototype.hasOwnProperty.call(rtBalMap, invUpper)) {
+            const curRt = Number(rtBalMap[invUpper] ?? 0);
+            const deltaFromDayStart = Number(postStartDeltaMap?.[invUpper] ?? 0);
+            return curRt - deltaFromDayStart;
         }
-        if (cat === '調劑') {
-            const isReturn = String(tx.action_type || '').includes('退藥') || rawQ > 0;
-            return isReturn
-                ? { inQty: absQ, outQty: 0, isReturn: true }
-                : { inQty: 0, outQty: absQ, isReturn: false };
-        }
-        return { inQty: 0, outQty: 0, isReturn: false };
+
+        return 0;
     }
 
     function extractKeyHandoverNodes(keyRows, station, rangeStartStr, rangeEndStr, handovers = []) {
@@ -280,14 +291,29 @@
             handovers = await API.get('getHandovers', { station }).catch(() => handovers);
         }
 
-        const rawTx = await API.get('getTransactions', {
-            startDate: dates[0],
-            endDate: dates[dates.length - 1],
-            category: '全部',
-            isCtrl: '1'
-        }).catch(() => []);
+        const todayStr = getTaipeiTodayStr();
+        const txQueryEndDate = todayStr > dates[dates.length - 1] ? todayStr : dates[dates.length - 1];
 
-        const validTx = (Array.isArray(rawTx) ? rawTx : [])
+        const [rawTx, balRes] = await Promise.all([
+            API.get('getTransactions', {
+                startDate: dates[0],
+                endDate: txQueryEndDate,
+                category: '全部',
+                isCtrl: '1'
+            }).catch(() => []),
+            station
+                ? API.get('getCtrlRealtimeBalances', { station }).catch(() => null)
+                : Promise.resolve(null)
+        ]);
+
+        const rtBalMap = {};
+        if (balRes && balRes.balances && typeof balRes.balances === 'object') {
+            Object.keys(balRes.balances).forEach(k => {
+                rtBalMap[String(k || '').trim().toUpperCase()] = Number(balRes.balances[k] ?? 0);
+            });
+        }
+
+        const stationNormalTx = (Array.isArray(rawTx) ? rawTx : [])
             .filter(t => {
                 if (t.record_status === '已作廢') return false;
                 const ts = toTaipeiTimeStr(t.created_at);
@@ -302,6 +328,22 @@
 
         const rangeStartStr = `${dates[0]} 00:00:00`;
         const rangeEndStr = `${dates[dates.length - 1]} 23:59:59`;
+
+        const validTx = stationNormalTx.filter(t => {
+            const ts = toTaipeiTimeStr(t.created_at);
+            return ts >= rangeStartStr && ts <= rangeEndStr;
+        });
+
+        const postStartDeltaMap = {};
+        stationNormalTx.forEach(t => {
+            const ts = toTaipeiTimeStr(t.created_at);
+            if (ts >= rangeStartStr) {
+                const invUpper = String(t.inv_code || '').trim().toUpperCase();
+                if (!invUpper) return;
+                const io = classifyTxInOut(t, station);
+                postStartDeltaMap[invUpper] = Number(postStartDeltaMap[invUpper] ?? 0) + io.delta;
+            }
+        });
 
         const handoverNodes = (handovers || [])
             .filter(h => {
@@ -340,7 +382,13 @@
         const drugSummaries = effectiveDrugs.map(d => {
             const inv = String(d.inv_code || '').trim();
             const invUpper = inv.toUpperCase();
-            const openingBalance = resolveOpeningBalanceBeforeDate(invUpper, dates[0], handovers);
+            const openingBalance = resolveOpeningBalanceBeforeDate(
+                invUpper,
+                dates[0],
+                handovers,
+                rtBalMap,
+                postStartDeltaMap
+            );
 
             let runningBal = openingBalance;
             const dayCols = dates.map(dayStr => {
