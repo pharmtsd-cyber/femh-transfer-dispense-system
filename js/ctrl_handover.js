@@ -364,10 +364,6 @@
         if (station !== '門診藥局') return false;
         const isReturn = String(t?.action_type || '').includes('退藥') || Number(t?.quantity) > 0;
         if (!isReturn) return false;
-        const mode = String(t?.input_mode || '').trim();
-        if (mode === '手動') return false;
-        const isBarcode = mode === '條碼' || mode.includes('QR') || mode.includes('條碼') || Boolean(String(t?.raw_barcode || '').trim());
-        if (!isBarcode) return false;
         const prescDate = extractHandoverPrescriptionDate(t);
         if (!prescDate) return false;
         const execDate = toTaipeiTimeStr(t?.taipeiTime || t?.created_at).substring(0, 10) || nowTaipeiStr().substring(0, 10);
