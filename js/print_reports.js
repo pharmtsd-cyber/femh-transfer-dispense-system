@@ -415,6 +415,8 @@
                 invUpper,
                 dates[0],
                 handovers,
+                stationNormalTx,
+                station,
                 rtBalMap,
                 postStartDeltaMap
             );
