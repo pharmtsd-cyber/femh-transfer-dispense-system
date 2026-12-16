@@ -4,6 +4,7 @@
     let selectedCtrlDayOffset = 0; // 0: 今日, 1: 昨日
     let selectedCtrlOperator = null;
     let selectedCtrlDrug = null;
+    let parsedCtrlBarcodeData = null;
     let isDispenseSubmitting = false;
     let isDispenseVoiding = false;
     let opActiveIdx = -1;
@@ -63,13 +64,13 @@
         const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
 
         for (const seg of parts.slice(1)) {
-            const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
+            const mTs = seg.match(/^[A-Z](\d{4})(\d{2})(\d{2})\d{4,}$/i);
             if (mTs && isValidCalendarDate(mTs[1], mTs[2], mTs[3])) {
                 return `${mTs[1]}-${mTs[2]}-${mTs[3]}`;
             }
         }
         for (const seg of parts.slice(1)) {
-            const mDate = seg.match(/^S(\d{4})(\d{2})(\d{2})$/i);
+            const mDate = seg.match(/^[A-Z](\d{4})(\d{2})(\d{2})$/i);
             if (mDate && isValidCalendarDate(mDate[1], mDate[2], mDate[3])) {
                 return `${mDate[1]}-${mDate[2]}-${mDate[3]}`;
             }
@@ -491,6 +492,13 @@
         }
     }
 
+    function resetCtrlBarcodeConfirm() {
+        parsedCtrlBarcodeData = null;
+        document.getElementById('ctrlBarcodeConfirmSection')?.classList.add('hidden');
+        const qtyEl = document.getElementById('ctrlBarcodeQty');
+        if (qtyEl) qtyEl.value = '';
+    }
+
     function resetManualDispenseFields() {
         selectedCtrlDrug = null;
         drugActiveIdx = -1;
@@ -565,6 +573,7 @@
 
     function syncWorkItemFormLayout() {
         ensureCtrlDrugResetBtn();
+        resetCtrlBarcodeConfirm();
 
         const mode = getIpdSpecialMode();
         const batchSec = document.getElementById('ctrlIpdBatchSection');
@@ -816,8 +825,10 @@
         }
 
         const qtyInp = document.getElementById('ctrlManualQtyInput');
+        const barQtyInp = document.getElementById('ctrlBarcodeQty');
         isDispenseSubmitting = true;
         if (qtyInp) qtyInp.disabled = true;
+        if (barQtyInp) barQtyInp.disabled = true;
 
         let succeeded = false;
         try {
@@ -855,6 +866,7 @@
         } finally {
             isDispenseSubmitting = false;
             if (qtyInp) qtyInp.disabled = false;
+            if (barQtyInp) barQtyInp.disabled = false;
         }
 
         if (succeeded) {
@@ -1019,6 +1031,7 @@
         const stBadge = document.getElementById('ctrlStationDisplay');
         if (stBadge && station) stBadge.textContent = station;
         ensureCtrlDrugResetBtn();
+        resetCtrlBarcodeConfirm();
         syncDefaultCtrlOperator();
         populateCtrlWorkItems(true);
         window.loadTodayCtrlList();
@@ -1089,6 +1102,7 @@
 
         document.getElementById('ctrlModeManual')?.addEventListener('change', () => {
             ensureCtrlDrugResetBtn();
+            resetCtrlBarcodeConfirm();
             document.getElementById('ctrlBarcodeSection')?.classList.add('hidden');
             document.getElementById('ctrlManualSection')?.classList.remove('hidden');
             const pDateEl = document.getElementById('ctrlManualPrescribeDate');
@@ -1099,6 +1113,13 @@
                     renderPiReturnMatches(drugInp?.value || '');
                 }
             }, 0);
+        });
+
+        document.getElementById('ctrlCancelBarcodeBtn')?.addEventListener('click', () => {
+            resetCtrlBarcodeConfirm();
+            const barInp = document.getElementById('ctrlBarcodeInput');
+            if (barInp) barInp.value = '';
+            setTimeout(() => { barInp?.focus(); }, 0);
         });
 
         document.getElementById('ctrlResetOperatorBtn')?.addEventListener('click', () => {
@@ -1282,22 +1303,58 @@
             const patientNo = parts[0] || '';
             const prescribeNo = parts[2] || '';
             const parsedQty = parseInt(parts[3] || '', 10);
-            const qty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
+            const defaultQty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
             const prescribeDate = extractPrescribeDateFromBarcode(raw) || getTaipeiDateStr(0);
+
+            parsedCtrlBarcodeData = {
+                drug: found,
+                rawBarcode: raw,
+                prescribeDate,
+                patientNo,
+                prescribeNo
+            };
+
+            const drugLbl = document.getElementById('ctrlParsedDrug');
+            const patLbl = document.getElementById('ctrlParsedPatient');
+            const preLbl = document.getElementById('ctrlParsedPrescribe');
+            const dateLbl = document.getElementById('ctrlParsedDate');
+            const qtyInp = document.getElementById('ctrlBarcodeQty');
+
+            if (drugLbl) drugLbl.textContent = `${found.inv_code} - ${found.drug_name}`;
+            if (patLbl) patLbl.textContent = patientNo || '-';
+            if (preLbl) preLbl.textContent = prescribeNo || '-';
+            if (dateLbl) dateLbl.textContent = prescribeDate;
+            if (qtyInp) qtyInp.value = String(defaultQty);
+
+            document.getElementById('ctrlBarcodeConfirmSection')?.classList.remove('hidden');
+            setTimeout(() => {
+                qtyInp?.focus();
+                qtyInp?.select?.();
+            }, 0);
+        });
+
+        document.getElementById('ctrlBarcodeQty')?.addEventListener('keydown', async (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            if (isDispenseSubmitting) return;
+            if (!parsedCtrlBarcodeData?.drug) return;
+            const qty = parseInt(e.target.value, 10);
+            if (isNaN(qty) || qty <= 0) return;
 
             try {
                 const res = await submitCtrlDispense({
-                    drug: found,
+                    drug: parsedCtrlBarcodeData.drug,
                     qty,
                     inputMode: '條碼',
-                    rawBarcode: raw,
-                    prescribeDate,
-                    patientNo,
-                    prescribeNo
+                    rawBarcode: parsedCtrlBarcodeData.rawBarcode,
+                    prescribeDate: parsedCtrlBarcodeData.prescribeDate,
+                    patientNo: parsedCtrlBarcodeData.patientNo,
+                    prescribeNo: parsedCtrlBarcodeData.prescribeNo
                 });
-                e.target.value = '';
-                if (!res?.isPublicReset) {
-                    setTimeout(() => { e.target.focus(); }, 0);
+                resetCtrlBarcodeConfirm();
+                if (!res?.isPublicReset && barInp) {
+                    barInp.value = '';
+                    setTimeout(() => { barInp.focus(); }, 0);
                 }
             } catch (err) {
                 setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
