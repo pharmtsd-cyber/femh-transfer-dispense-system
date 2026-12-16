@@ -273,6 +273,11 @@
 
     window.resetTransferCtrlBarcodeLock = function () {
         syncAllowCtrlBarcodeUI(false);
+        if (transferWorkType !== 'general') {
+            transferWorkType = 'general';
+            applyTransferWorkCategoryUI();
+            window.applyTransferDefaultDepts();
+        }
     };
 
     function getCurrentStation() {
@@ -594,6 +599,10 @@
             }
 
             syncAllowCtrlBarcodeUI(false);
+            if (isPiReturn) {
+                transferWorkType = 'general';
+                applyTransferWorkCategoryUI();
+            }
             window.applyTransferDefaultDepts();
             await window.loadRecentTwoDaysTransfers();
             succeeded = true;
@@ -605,7 +614,7 @@
 
         if (succeeded) {
             const isPublicReset = resetPublicOperatorAndFocus();
-            if (!isPublicReset && !isPiReturn && inputMode === '條碼' && barInp) {
+            if (!isPublicReset && barInp) {
                 barInp.value = '';
                 focusTransferElement(barInp);
             }
@@ -988,11 +997,16 @@
             if (isTransferSubmitting) return;
             const qty = parseInt(e.target.value, 10);
             if (!selectedTransferDrug || isNaN(qty) || qty <= 0) return;
+            const wasPiReturn = transferWorkType === 'pi_return';
             try {
                 const res = await submitTransferRecord({ drug: selectedTransferDrug, qty, inputMode: '手動' });
                 resetManualTransferFields();
                 if (!res?.isPublicReset) {
-                    drugInp?.focus();
+                    if (wasPiReturn) {
+                        document.getElementById('barcodeInput')?.focus();
+                    } else {
+                        drugInp?.focus();
+                    }
                 }
             } catch (err) {
                 await Swal.fire('調撥失敗', err.message || '寫入失敗', 'error');
