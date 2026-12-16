@@ -240,7 +240,7 @@
 
     function isNonSameDayOpdBarcodeReturn(r) {
         if (getCurrentStationName() !== '門診藥局') return false;
-        if (!isBarcodeReturnRow(r)) return false;
+        if (!isReturnRecord(r)) return false;
         const prescDate = extractPrescriptionDateFromRow(r);
         if (!prescDate) return false;
         const execDate = toTaipeiStr(r?.created_at).substring(0, 10) || getTodayDateStr();
