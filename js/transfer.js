@@ -4,6 +4,7 @@
     let selectedTransDayOffset = 0; // 0: 今日, 1: 昨日
     let selectedTransferDrug = null;
     let selectedTransferOperator = null;
+    let parsedTransferBarcodeData = null;
     let allowCtrlBarcode = false;
     let isTransferSubmitting = false;
     let isTransferVoiding = false;
@@ -184,6 +185,13 @@
         }
     }
 
+    function resetTransferBarcodeConfirm() {
+        parsedTransferBarcodeData = null;
+        document.getElementById('transferBarcodeConfirmSection')?.classList.add('hidden');
+        const qtyEl = document.getElementById('transferBarcodeQty');
+        if (qtyEl) qtyEl.value = '';
+    }
+
     function syncDeptSelectForWorkType() {
         const outEl = document.getElementById('outDept');
         const inEl = document.getElementById('inDept');
@@ -267,12 +275,14 @@
             }
         }
 
+        resetTransferBarcodeConfirm();
         resetManualTransferFields();
         syncDeptSelectForWorkType();
     }
 
     window.resetTransferCtrlBarcodeLock = function () {
         syncAllowCtrlBarcodeUI(false);
+        resetTransferBarcodeConfirm();
         if (transferWorkType !== 'general') {
             transferWorkType = 'general';
             applyTransferWorkCategoryUI();
@@ -555,9 +565,11 @@
             : rawRemark;
 
         const qtyInp = document.getElementById('manualQtyInput');
+        const barQtyInp = document.getElementById('transferBarcodeQty');
         const barInp = document.getElementById('barcodeInput');
         isTransferSubmitting = true;
         if (qtyInp) qtyInp.disabled = true;
+        if (barQtyInp) barQtyInp.disabled = true;
 
         let succeeded = false;
         try {
@@ -609,6 +621,7 @@
         } finally {
             isTransferSubmitting = false;
             if (qtyInp) qtyInp.disabled = false;
+            if (barQtyInp) barQtyInp.disabled = false;
             if (barInp) barInp.disabled = false;
         }
 
@@ -845,9 +858,17 @@
         });
 
         document.getElementById('modeManual')?.addEventListener('change', () => {
+            resetTransferBarcodeConfirm();
             document.getElementById('barcodeSection')?.classList.add('hidden');
             document.getElementById('manualSection')?.classList.remove('hidden');
             focusTransferElement(document.getElementById('drugSearchInput'));
+        });
+
+        document.getElementById('transferCancelBarcodeBtn')?.addEventListener('click', () => {
+            resetTransferBarcodeConfirm();
+            const barInp = document.getElementById('barcodeInput');
+            if (barInp) barInp.value = '';
+            setTimeout(() => { barInp?.focus(); }, 0);
         });
 
         document.getElementById('resetOperatorBtn')?.addEventListener('click', () => {
@@ -1057,21 +1078,59 @@
 
             const parsed = parseBarcodeSegments(raw);
             const parsedQty = parseInt(parsed.qtyCandidate, 10);
-            const qty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
+            const defaultQty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
             const prescribeDate = extractPrescribeDateFromBarcode(raw);
 
+            parsedTransferBarcodeData = {
+                drug: found,
+                rawBarcode: raw,
+                patientNo: parsed.patientNo,
+                prescribeNo: parsed.orderNo,
+                prescribeDate
+            };
+
+            const drugLbl = document.getElementById('transferParsedDrug');
+            const patLbl = document.getElementById('transferParsedPatient');
+            const preLbl = document.getElementById('transferParsedPrescribe');
+            const dateLbl = document.getElementById('transferParsedDate');
+            const qtyInp = document.getElementById('transferBarcodeQty');
+
+            if (drugLbl) drugLbl.textContent = `${found.inv_code} - ${found.drug_name}`;
+            if (patLbl) patLbl.textContent = parsed.patientNo || '-';
+            if (preLbl) preLbl.textContent = parsed.orderNo || '-';
+            if (dateLbl) dateLbl.textContent = prescribeDate || '-';
+            if (qtyInp) qtyInp.value = String(defaultQty);
+
+            document.getElementById('transferBarcodeConfirmSection')?.classList.remove('hidden');
+            setTimeout(() => {
+                qtyInp?.focus();
+                qtyInp?.select?.();
+            }, 0);
+        });
+
+        document.getElementById('transferBarcodeQty')?.addEventListener('keydown', async (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            if (isTransferSubmitting) return;
+            if (!parsedTransferBarcodeData?.drug) return;
+            const qty = parseInt(e.target.value, 10);
+            if (isNaN(qty) || qty <= 0) return;
+
             try {
-                await submitTransferRecord({
-                    drug: found,
+                const res = await submitTransferRecord({
+                    drug: parsedTransferBarcodeData.drug,
                     qty,
                     inputMode: '條碼',
-                    rawBarcode: raw,
-                    patientNo: parsed.patientNo,
-                    prescribeNo: parsed.orderNo,
-                    prescribeDate
+                    rawBarcode: parsedTransferBarcodeData.rawBarcode,
+                    patientNo: parsedTransferBarcodeData.patientNo,
+                    prescribeNo: parsedTransferBarcodeData.prescribeNo,
+                    prescribeDate: parsedTransferBarcodeData.prescribeDate
                 });
-                e.target.value = '';
-                setTimeout(() => { e.target.focus(); }, 0);
+                resetTransferBarcodeConfirm();
+                if (!res?.isPublicReset && barInp) {
+                    barInp.value = '';
+                    setTimeout(() => { barInp.focus(); }, 0);
+                }
             } catch (err) {
                 setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 await Swal.fire('調撥失敗', err.message || '寫入失敗', 'error');
