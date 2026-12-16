@@ -2,6 +2,15 @@
 (function () {
     const DONE_STATUS_SET = new Set(['已覆核', '已輸入SAP', '不輸入SAP']);
 
+    function isTransactionReviewDone(r) {
+        const st = String(r?.sap_status || '').trim();
+        const act = String(r?.action_type || '').trim();
+        if (act === '管針調還') {
+            return st === '已覆核';
+        }
+        return DONE_STATUS_SET.has(st);
+    }
+
     function getDefaultPeriod() {
         const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().split('T')[0];
         return { start: `${today} 00:00:00`, end: `${today} 23:59:59` };
@@ -61,7 +70,7 @@
             return true;
         });
 
-        const unreviewed = inRangeNormal.filter(r => !DONE_STATUS_SET.has(String(r.sap_status || '').trim()));
+        const unreviewed = inRangeNormal.filter(r => !isTransactionReviewDone(r));
         return { unreviewedCount: unreviewed.length, start, end, startDate, endDate };
     }
 
