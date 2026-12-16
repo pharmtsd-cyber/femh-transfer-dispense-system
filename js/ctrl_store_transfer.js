@@ -42,6 +42,18 @@
         return s.replace('T', ' ').substring(0, 19);
     }
 
+    function formatStSapAuditHtml(r) {
+        const st = getStStatusNormalized(r);
+        if (st === '待處理' || st === '已作廢') return '<span class="text-muted">-</span>';
+        const opName = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
+        const opTime = toTaipeiTimeStr(r?.sap_updated_at || '');
+        if (!opName && !opTime) return '<span class="text-muted">-</span>';
+        return `
+            <div class="small fw-bold text-dark">${API.escapeHtml(opName || '-')}</div>
+            <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
+        `;
+    }
+
     function isStoreBatchCtrlTransferRecord(r) {
         const act = String(r?.action_type || '').trim();
         return act.includes('藥庫批次調撥') || act.includes('藥庫調撥');
@@ -378,6 +390,7 @@
                                             <th>數量</th>
                                             <th>藥師</th>
                                             <th>SAP 狀態</th>
+                                            <th>SAP 操作人／時間</th>
                                             <th>備註／原因</th>
                                         </tr>
                                     </thead>
@@ -392,6 +405,7 @@
                                                 <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                                                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
                                                 <td>${renderStBadgeHtml(r)}</td>
+                                                <td>${formatStSapAuditHtml(r)}</td>
                                                 <td class="text-start small">${API.escapeHtml(r.sap_reason || r.remark || '-')}</td>
                                             </tr>
                                         `).join('')}
