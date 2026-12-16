@@ -9,6 +9,8 @@
     let isTransferVoiding = false;
     let opActiveIdx = -1;
     let drugActiveIdx = -1;
+    let transferWorkType = 'general'; // 'general' | 'pi_return'
+    let deptOptionsSnapshotHtml = '';
 
     function escapeJsSingleQuote(val) {
         return String(val ?? '')
@@ -90,6 +92,45 @@
         return '';
     }
 
+    function isPiCtrlAmpDrug(d) {
+        if (!d) return false;
+        const inv = String(d.inv_code || '').trim().toUpperCase();
+        if (!inv.startsWith('PI')) return false;
+        return isCtrlDrugItem(inv, d.price_code);
+    }
+
+    function getSearchableDrugPool() {
+        if (transferWorkType === 'pi_return') {
+            const ctrlPool = [
+                ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
+                ...(Array.isArray(window.ctrlDrugDB) ? window.ctrlDrugDB : [])
+            ];
+            const masterByInv = new Map(
+                (Array.isArray(window.realDrugDB) ? window.realDrugDB : []).map(d => [
+                    String(d?.inv_code || '').trim().toUpperCase(),
+                    d
+                ])
+            );
+            const seen = new Set();
+            const list = [];
+            ctrlPool.forEach(d => {
+                const inv = String(d?.inv_code || '').trim().toUpperCase();
+                if (!inv || !inv.startsWith('PI') || seen.has(inv)) return;
+                seen.add(inv);
+                const master = masterByInv.get(inv) || {};
+                list.push({
+                    ...master,
+                    ...d,
+                    inv_code: d.inv_code || master.inv_code,
+                    price_code: d.price_code || master.price_code || '',
+                    drug_name: d.drug_name || master.drug_name || ''
+                });
+            });
+            return list;
+        }
+        return Array.isArray(window.realDrugDB) ? window.realDrugDB : [];
+    }
+
     function findDrugFromAllMaster(rawBarcode) {
         const { clean, parts, codeCandidate } = parseBarcodeSegments(rawBarcode);
         const candidates = Array.from(new Set([
@@ -98,7 +139,7 @@
             ...parts
         ].map(x => String(x || '').trim().toUpperCase()).filter(Boolean)));
 
-        const masterList = window.realDrugDB || [];
+        const masterList = getSearchableDrugPool();
 
         for (const cand of candidates) {
             const exact = masterList.find(d =>
@@ -141,6 +182,93 @@
                 : '🚫 管制藥條碼：預設不可刷入';
             lbl.classList.toggle('text-danger', allowCtrlBarcode);
         }
+    }
+
+    function syncDeptSelectForWorkType() {
+        const outEl = document.getElementById('outDept');
+        const inEl = document.getElementById('inDept');
+        if (!outEl || !inEl) return;
+
+        if (outEl.innerHTML && !deptOptionsSnapshotHtml) {
+            deptOptionsSnapshotHtml = outEl.innerHTML;
+        }
+
+        if (transferWorkType === 'pi_return') {
+            if (deptOptionsSnapshotHtml) {
+                if (outEl.innerHTML !== deptOptionsSnapshotHtml) outEl.innerHTML = deptOptionsSnapshotHtml;
+                if (inEl.innerHTML !== deptOptionsSnapshotHtml) inEl.innerHTML = deptOptionsSnapshotHtml;
+            }
+            [outEl, inEl].forEach(sel => {
+                Array.from(sel.querySelectorAll('option')).forEach(opt => {
+                    if (String(opt.value || '').trim() === '藥品管理組') {
+                        opt.remove();
+                    }
+                });
+                Array.from(sel.querySelectorAll('optgroup')).forEach(grp => {
+                    if (grp.children.length === 0) grp.remove();
+                });
+            });
+            const st = getCurrentStation();
+            if (st && Array.from(outEl.options).some(o => o.value === st)) {
+                outEl.value = st;
+            }
+            const fallbackIn = Array.from(inEl.options).find(o => o.value !== outEl.value);
+            if (fallbackIn) inEl.value = fallbackIn.value;
+        } else if (deptOptionsSnapshotHtml) {
+            const prevOut = outEl.value;
+            const prevIn = inEl.value;
+            outEl.innerHTML = deptOptionsSnapshotHtml;
+            inEl.innerHTML = deptOptionsSnapshotHtml;
+            if (prevOut && Array.from(outEl.options).some(o => o.value === prevOut)) outEl.value = prevOut;
+            if (prevIn && Array.from(inEl.options).some(o => o.value === prevIn)) inEl.value = prevIn;
+        }
+
+        checkTransferDeptAlert();
+    }
+
+    function applyTransferWorkCategoryUI() {
+        const isPi = transferWorkType === 'pi_return';
+        const generalRadio = document.getElementById('transferModeGeneral');
+        const piRadio = document.getElementById('transferModePiReturn');
+        const modeBarcodeRadio = document.getElementById('modeBarcode');
+        const modeManualRadio = document.getElementById('modeManual');
+        const modeGroup = modeBarcodeRadio?.closest('.btn-group');
+        const barcodeSec = document.getElementById('barcodeSection');
+        const manualSec = document.getElementById('manualSection');
+        const ctrlSwitchBox = document.getElementById('allowCtrlBarcodeSwitch')?.closest('.border');
+        const drugInp = document.getElementById('drugSearchInput');
+
+        if (generalRadio) generalRadio.checked = !isPi;
+        if (piRadio) piRadio.checked = isPi;
+
+        if (isPi) {
+            if (modeManualRadio) modeManualRadio.checked = true;
+            if (modeBarcodeRadio) modeBarcodeRadio.checked = false;
+            modeGroup?.classList.add('hidden');
+            ctrlSwitchBox?.classList.add('hidden');
+            barcodeSec?.classList.add('hidden');
+            manualSec?.classList.remove('hidden');
+            if (drugInp) {
+                drugInp.placeholder = '僅限 PI 管制藥針劑（輸入 PI 代碼或藥名搜尋，按 Enter 選取）...';
+            }
+        } else {
+            modeGroup?.classList.remove('hidden');
+            ctrlSwitchBox?.classList.remove('hidden');
+            if (drugInp) {
+                drugInp.placeholder = '輸入批價代碼、藥品代碼或藥名...';
+            }
+            if (modeManualRadio?.checked) {
+                barcodeSec?.classList.add('hidden');
+                manualSec?.classList.remove('hidden');
+            } else {
+                if (modeBarcodeRadio) modeBarcodeRadio.checked = true;
+                barcodeSec?.classList.remove('hidden');
+                manualSec?.classList.add('hidden');
+            }
+        }
+
+        resetManualTransferFields();
+        syncDeptSelectForWorkType();
     }
 
     window.resetTransferCtrlBarcodeLock = function () {
@@ -212,7 +340,16 @@
         const outEl = document.getElementById('outDept');
         const inEl = document.getElementById('inDept');
         const badge = document.getElementById('transferStationBadge');
-        if (badge && station) badge.textContent = station;
+        if (badge && station) badge.textContent = transferWorkType === 'pi_return' ? '管針調還' : station;
+
+        if (outEl && outEl.innerHTML) {
+            deptOptionsSnapshotHtml = outEl.innerHTML;
+        }
+
+        if (transferWorkType === 'pi_return') {
+            syncDeptSelectForWorkType();
+            return;
+        }
 
         if (outEl) {
             const hasStore = Array.from(outEl.options).some(o => o.value === DEFAULT_OUT_DEPT);
@@ -239,10 +376,12 @@
         if (!alertBox) return;
 
         const station = getCurrentStation();
-        const expectedOut = Array.from(document.getElementById('outDept')?.options || []).some(o => o.value === DEFAULT_OUT_DEPT)
-            ? DEFAULT_OUT_DEPT
-            : (outVal || '');
-        const expectedIn = getDefaultInDept(station);
+        const expectedOut = transferWorkType === 'pi_return'
+            ? ''
+            : (Array.from(document.getElementById('outDept')?.options || []).some(o => o.value === DEFAULT_OUT_DEPT)
+                ? DEFAULT_OUT_DEPT
+                : (outVal || ''));
+        const expectedIn = transferWorkType === 'pi_return' ? '' : getDefaultInDept(station);
 
         const warnings = [];
         if (outVal && inVal && outVal === inVal) {
@@ -265,6 +404,7 @@
     }
 
     function isTransferManualMode() {
+        if (transferWorkType === 'pi_return') return true;
         const manualRadio = document.getElementById('modeManual');
         if (manualRadio && manualRadio.checked) return true;
         const manualSec = document.getElementById('manualSection');
@@ -285,6 +425,8 @@
     window.focusTransferInitialInput = function () {
         if (window.workMode === 'public') {
             focusTransferElement(document.getElementById('operatorSearchInput'));
+        } else if (isTransferManualMode()) {
+            focusTransferElement(document.getElementById('drugSearchInput'));
         } else {
             focusTransferElement(document.getElementById('barcodeInput'));
         }
@@ -345,14 +487,19 @@
 
     async function submitTransferRecord({ drug, qty, inputMode, rawBarcode = '', patientNo = '', prescribeNo = '', prescribeDate = '' }) {
         if (isTransferSubmitting) return false;
+        const isPiReturn = transferWorkType === 'pi_return';
         const station = getCurrentStation();
         const outDept = (document.getElementById('outDept')?.value || '').trim();
         const inDept = (document.getElementById('inDept')?.value || '').trim();
-        const remark = (document.getElementById('remarkInput')?.value || '').trim();
+        const rawRemark = (document.getElementById('remarkInput')?.value || '').trim();
         const numQty = parseInt(qty, 10);
 
         if (!outDept || !inDept || outDept === inDept) {
             await Swal.fire('單位設定錯誤', '請選擇不同的撥出單位與撥入單位', 'warning');
+            return false;
+        }
+        if (isPiReturn && (outDept === '藥品管理組' || inDept === '藥品管理組')) {
+            await Swal.fire('單位限制', '管針調還不可選擇「藥品管理組」', 'warning');
             return false;
         }
         if (!selectedTransferOperator?.empId) {
@@ -364,8 +511,12 @@
             await Swal.fire('資料不完整', '請選擇藥品並輸入大於 0 的數量', 'warning');
             return false;
         }
+        if (isPiReturn && !isPiCtrlAmpDrug(drug)) {
+            await Swal.fire('品項限制', '管針調還僅限選擇管制藥針劑清單（PI 開頭）品項', 'warning');
+            return false;
+        }
 
-        const isCtrl = isCtrlDrugItem(drug.inv_code, drug.price_code) ? 1 : 0;
+        const isCtrl = isPiReturn ? 1 : (isCtrlDrugItem(drug.inv_code, drug.price_code) ? 1 : 0);
 
         if (isCtrl === 1 && outDept !== '藥品管理組') {
             let availableBalance = null;
@@ -394,6 +545,10 @@
             }
         }
 
+        const finalRemark = isPiReturn
+            ? (rawRemark ? `${rawRemark}｜管針調還` : '管針調還')
+            : rawRemark;
+
         const qtyInp = document.getElementById('manualQtyInput');
         const barInp = document.getElementById('barcodeInput');
         isTransferSubmitting = true;
@@ -401,10 +556,10 @@
 
         let succeeded = false;
         try {
-            const createdRes = await API.post('createTransaction', {
+            const payload = {
                 record_category: '調撥',
                 station: station || outDept,
-                action_type: '一般調撥',
+                action_type: isPiReturn ? '管針調還' : '一般調撥',
                 out_dept: outDept,
                 in_dept: inDept,
                 is_ctrl: isCtrl,
@@ -415,14 +570,21 @@
                 patient_no: patientNo || '',
                 prescribe_no: prescribeNo || '',
                 prescribe_date: prescribeDate || '',
-                input_mode: inputMode,
-                raw_barcode: rawBarcode,
+                input_mode: isPiReturn ? '手動' : inputMode,
+                raw_barcode: isPiReturn ? '' : rawBarcode,
                 operator_id: selectedTransferOperator.empId,
                 operator_name: selectedTransferOperator.name,
-                remark
-            });
+                remark: finalRemark
+            };
 
-            if (inputMode === '條碼' && rawBarcode) {
+            if (isPiReturn) {
+                payload.sap_status = '不輸入SAP';
+                payload.sap_reason = '管針調還';
+            }
+
+            const createdRes = await API.post('createTransaction', payload);
+
+            if (!isPiReturn && inputMode === '條碼' && rawBarcode) {
                 window.recordDuplicateBarcodeSuccess?.('transfer', {
                     id: createdRes?.id ?? '',
                     raw_barcode: rawBarcode,
@@ -443,7 +605,7 @@
 
         if (succeeded) {
             const isPublicReset = resetPublicOperatorAndFocus();
-            if (!isPublicReset && inputMode === '條碼' && barInp) {
+            if (!isPublicReset && !isPiReturn && inputMode === '條碼' && barInp) {
                 barInp.value = '';
                 focusTransferElement(barInp);
             }
@@ -507,7 +669,7 @@
             const dStr = toTaipeiDateTimeStr(r.created_at).substring(0, 10);
             if (dStr !== targetDate) return false;
             if (!kw) return true;
-            const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.operator_name || ''} ${r.record_status || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.patient_no || ''}`.toUpperCase();
+            const hay = `${r.inv_code || ''} ${r.price_code || ''} ${r.drug_name || ''} ${r.out_dept || ''} ${r.in_dept || ''} ${r.operator_name || ''} ${r.record_status || ''} ${r.prescribe_no || ''} ${r.return_no || ''} ${r.patient_no || ''} ${r.action_type || ''}`.toUpperCase();
             return hay.includes(kw);
         });
 
@@ -601,6 +763,12 @@
     }
 
     window.initTransferModule = function () {
+        const outEl = document.getElementById('outDept');
+        if (outEl && outEl.innerHTML) {
+            deptOptionsSnapshotHtml = outEl.innerHTML;
+        }
+        transferWorkType = 'general';
+        applyTransferWorkCategoryUI();
         syncAllowCtrlBarcodeUI(false);
         window.applyTransferDefaultDepts();
         syncDefaultOperator();
@@ -609,7 +777,26 @@
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        const outEl = document.getElementById('outDept');
+        if (outEl && outEl.innerHTML) {
+            deptOptionsSnapshotHtml = outEl.innerHTML;
+        }
+
         syncAllowCtrlBarcodeUI(false);
+
+        document.getElementById('transferModeGeneral')?.addEventListener('change', () => {
+            transferWorkType = 'general';
+            applyTransferWorkCategoryUI();
+            window.applyTransferDefaultDepts();
+            window.focusTransferInitialInput();
+        });
+
+        document.getElementById('transferModePiReturn')?.addEventListener('change', () => {
+            transferWorkType = 'pi_return';
+            applyTransferWorkCategoryUI();
+            window.applyTransferDefaultDepts();
+            focusTransferElement(document.getElementById('drugSearchInput'));
+        });
 
         document.getElementById('allowCtrlBarcodeSwitch')?.addEventListener('change', (e) => {
             syncAllowCtrlBarcodeUI(e.target.checked);
@@ -642,6 +829,7 @@
         });
 
         document.getElementById('modeBarcode')?.addEventListener('change', () => {
+            if (transferWorkType === 'pi_return') return;
             document.getElementById('barcodeSection')?.classList.remove('hidden');
             document.getElementById('manualSection')?.classList.add('hidden');
             focusTransferElement(document.getElementById('barcodeInput'));
@@ -729,11 +917,15 @@
             drugActiveIdx = -1;
             if (!drugList) return;
             drugList.innerHTML = '';
-            if (!q) return;
-            const matches = (window.realDrugDB || []).filter(d =>
-                (d.price_code || '').toUpperCase().includes(q) ||
-                (d.inv_code || '').toUpperCase().includes(q) ||
-                (d.drug_name || '').toUpperCase().includes(q)
+            const pool = getSearchableDrugPool();
+            if (!q && transferWorkType !== 'pi_return') return;
+            const matches = (q
+                ? pool.filter(d =>
+                    (d.price_code || '').toUpperCase().includes(q) ||
+                    (d.inv_code || '').toUpperCase().includes(q) ||
+                    (d.drug_name || '').toUpperCase().includes(q)
+                )
+                : pool
             ).slice(0, 15);
 
             matches.forEach((d, idx) => {
@@ -752,6 +944,12 @@
             if (matches.length) {
                 drugActiveIdx = 0;
                 highlightAutocomplete(drugList, 0);
+            }
+        });
+
+        drugInp?.addEventListener('focus', () => {
+            if (transferWorkType === 'pi_return' && drugInp && !drugInp.value.trim()) {
+                drugInp.dispatchEvent(new Event('input'));
             }
         });
 
