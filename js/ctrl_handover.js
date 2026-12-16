@@ -43,6 +43,21 @@
             .substring(0, 19);
     }
 
+    function toDateTimeLocalValue(taipeiStr) {
+        const norm = toTaipeiTimeStr(taipeiStr || nowTaipeiStr());
+        const m = norm.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::\d{2})?/);
+        return m ? `${m[1]}T${m[2]}` : nowTaipeiStr().substring(0, 16).replace(' ', 'T');
+    }
+
+    function fromDateTimeLocalValue(localVal) {
+        const s = String(localVal || '').trim();
+        if (!s) return '';
+        const clean = s.replace('T', ' ');
+        if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/.test(clean)) return `${clean}:00`;
+        if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(clean)) return clean;
+        return toTaipeiTimeStr(clean);
+    }
+
     function getCurrentStationName() {
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
     }
@@ -380,142 +395,196 @@
         return { totalChange, transferQty, usageExclTransferQty, nonSameDayReturnQty };
     }
 
-    const SYSTEM_START_DATE = '2026-12-14'; // 依實際系統上線日期調整，確保涵蓋所有歷史交易
-    
     window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBalance = false } = {}) {
-    const station = String(record?.station || getCurrentStationName() || '').trim();
-    if (!station || !record) {
-        currentHandoverCalcRows = [];
-        return [];
-    }
+        const station = String(record?.station || getCurrentStationName() || '').trim();
+        if (!station || !record) {
+            currentHandoverCalcRows = [];
+            return [];
+        }
 
-    if (syncActualWithBalance) {
-        actualQtyDraftMap = {};
-    }
+        if (syncActualWithBalance) {
+            actualQtyDraftMap = {};
+        }
 
-    const latestValid = getLatestValidHandover();
-    const isLatestValid = Boolean(latestValid && String(latestValid.id) === String(record.id));
-    const isEditableLatest = Boolean(isLatestValid && String(record.check_status || '').trim() === '待核對');
+        const latestValid = getLatestValidHandover();
+        const isLatestValid = Boolean(latestValid && String(latestValid.id) === String(record.id));
+        const isEditableLatest = Boolean(isLatestValid && String(record.check_status || '').trim() === '待核對');
 
-    const nowTp = nowTaipeiStr();
-    const todayPrefix = nowTp.substring(0, 10);
-    const lastCompleted = getLastCompletedHandover();
-    const defaultStart = lastCompleted ? getRecordEffectiveTime(lastCompleted) : `${todayPrefix} 00:00:00`;
+        const nowTp = nowTaipeiStr();
+        const todayPrefix = nowTp.substring(0, 10);
+        const lastCompleted = getLastCompletedHandover();
+        const defaultStart = lastCompleted ? getRecordEffectiveTime(lastCompleted) : `${todayPrefix} 00:00:00`;
 
-    // 統計起訖時間完全依據交接班紀錄本身的起訖時間
-    const periodStart = toTaipeiTimeStr(record.period_start || record.created_at || defaultStart);
-    const lockedEnd = toTaipeiTimeStr(record.locked_end || record.created_at || nowTp);
+        const periodStart = toTaipeiTimeStr(record.period_start || record.created_at || defaultStart);
+        const lockedEnd = toTaipeiTimeStr(record.locked_end || record.created_at || nowTp);
 
-    currentPeriodStartStr = periodStart;
-    currentLockedEndStr = lockedEnd;
+        currentPeriodStartStr = periodStart;
+        currentLockedEndStr = lockedEnd;
 
-    const endDateOnly = lockedEnd.substring(0, 10) || todayPrefix;
-    const queryStartDate = SYSTEM_START_DATE <= endDateOnly ? SYSTEM_START_DATE : endDateOnly;
+        const queryStartDate = periodStart.substring(0, 10) || todayPrefix;
+        const queryEndDate = (nowTp.substring(0, 10) > lockedEnd.substring(0, 10))
+            ? nowTp.substring(0, 10)
+            : (lockedEnd.substring(0, 10) || todayPrefix);
 
-    let allTx = [];
-    try {
-        const rows = await API.get('getTransactions', {
-            startDate: queryStartDate,
-            endDate: endDateOnly,
-            category: '全部',
-            isCtrl: '1'
-        });
-        allTx = Array.isArray(rows) ? rows : [];
-    } catch (_) {
-        allTx = [];
-    }
+        let allTx = [];
+        try {
+            const rows = await API.get('getTransactions', {
+                startDate: queryStartDate,
+                endDate: queryEndDate,
+                category: '全部',
+                isCtrl: '1'
+            });
+            allTx = Array.isArray(rows) ? rows : [];
+        } catch (_) {
+            allTx = [];
+        }
 
-    const stationNormalTx = allTx
-        .filter(r => {
-            if (r.record_status === '已作廢') return false;
-            const ts = toTaipeiTimeStr(r.created_at);
-            if (!ts || ts > lockedEnd) return false;
-            if (r.record_category === '調劑') return String(r.station || '').trim() === station;
-            if (r.record_category === '調撥') {
-                return String(r.out_dept || '').trim() === station || String(r.in_dept || '').trim() === station;
+        let rtBalMap = null;
+        try {
+            const balRes = await API.get('getCtrlRealtimeBalances', { station });
+            if (balRes && balRes.balances && typeof balRes.balances === 'object') {
+                rtBalMap = balRes.balances;
             }
-            return false;
-        })
-        .sort((a, b) => toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at)));
+        } catch (_) {
+            rtBalMap = null;
+        }
 
-    const calcTxDelta = (t) => {
-        if (t.record_category === '調劑') return Number(t.quantity || 0);
-        if (t.record_category === '調撥') return calcUnitSignedTransferQty(t, station);
-        return 0;
-    };
+        const calcTxDelta = (t) => {
+            if (t.record_category === '調劑') return Number(t.quantity || 0);
+            if (t.record_category === '調撥') return calcUnitSignedTransferQty(t, station);
+            return 0;
+        };
 
-    const masterPriceMap = new Map();
-    [
-        ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
-        ...(Array.isArray(window.ctrlDrugDB) ? window.ctrlDrugDB : []),
-        ...(Array.isArray(window.realDrugDB) ? window.realDrugDB : [])
-    ].forEach(d => {
-        const k = String(d?.inv_code || '').trim().toUpperCase();
-        const pc = String(d?.price_code || '').trim().toUpperCase();
-        if (k && pc && !masterPriceMap.has(k)) masterPriceMap.set(k, pc);
-    });
-
-    const drugs = [...(window.ctrlDrugDB || [])].sort((a, b) =>
-        String(a?.inv_code || '').trim().toUpperCase().localeCompare(
-            String(b?.inv_code || '').trim().toUpperCase(),
-            undefined,
-            { numeric: true, sensitivity: 'base' }
-        )
-    );
-
-    currentHandoverCalcRows = drugs.map(d => {
-        const inv = String(d.inv_code || '').trim().toUpperCase();
-        const upperPc = String(d.price_code || masterPriceMap.get(inv) || '').trim().toUpperCase();
-
-        let startPointBalance = 0;
-        let endPointBalance = 0;
-        const drugPeriodTx = [];
-
-        stationNormalTx
-            .filter(t => String(t.inv_code || '').trim().toUpperCase() === inv)
-            .forEach(t => {
-                const ts = toTaipeiTimeStr(t.created_at);
-                const delta = calcTxDelta(t);
-                if (ts <= periodStart) {
-                    startPointBalance += delta;
+        const stationNormalTx = allTx
+            .filter(r => {
+                if (r.record_status === '已作廢') return false;
+                const ts = toTaipeiTimeStr(r.created_at);
+                if (!ts) return false;
+                if (r.record_category === '調劑') return String(r.station || '').trim() === station;
+                if (r.record_category === '調撥') {
+                    return String(r.out_dept || '').trim() === station || String(r.in_dept || '').trim() === station;
                 }
-                if (ts <= lockedEnd) {
-                    endPointBalance += delta;
-                }
-                if (ts > periodStart && ts <= lockedEnd) {
-                    drugPeriodTx.push({
-                        ...t,
-                        taipeiTime: ts,
-                        delta
-                    });
+                return false;
+            })
+            .sort((a, b) => toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at)));
+
+        const prevValidHandover = (Array.isArray(window.handoverList) ? window.handoverList : [])
+            .filter(h => {
+                if (!h || String(h.check_status || '').trim() === '已作廢') return false;
+                if (station && h.station && String(h.station).trim() !== station) return false;
+                if (record.id && String(h.id) === String(record.id)) return false;
+                const hEnd = toTaipeiTimeStr(h.locked_end || h.created_at || '');
+                return !lockedEnd || hEnd <= lockedEnd;
+            })
+            .sort((a, b) => {
+                const ta = toTaipeiTimeStr(a.locked_end || a.created_at || '');
+                const tb = toTaipeiTimeStr(b.locked_end || b.created_at || '');
+                if (tb !== ta) return tb.localeCompare(ta);
+                return String(b.id || '').localeCompare(String(a.id || ''));
+            })[0] || null;
+
+        const prevSnapMap = new Map();
+        if (prevValidHandover && Array.isArray(prevValidHandover.snapshot)) {
+            prevValidHandover.snapshot.forEach(s => {
+                const k = String(s?.inv_code || '').trim().toUpperCase();
+                if (!k) return;
+                const rawVal = s.actual_qty ?? s.theoretical_qty ?? s.current_balance ?? s.prev_balance;
+                if (rawVal !== null && rawVal !== undefined && rawVal !== '' && !isNaN(Number(rawVal))) {
+                    prevSnapMap.set(k, Number(rawVal));
                 }
             });
+        }
 
-        const breakdown = computeDrugPeriodBreakdown(drugPeriodTx, station);
-        const actualQty = isEditableLatest
-            ? (syncActualWithBalance
-                ? endPointBalance
-                : (actualQtyDraftMap[inv] !== undefined ? Number(actualQtyDraftMap[inv]) : endPointBalance))
-            : endPointBalance;
+        const masterPriceMap = new Map();
+        [
+            ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
+            ...(Array.isArray(window.ctrlDrugDB) ? window.ctrlDrugDB : []),
+            ...(Array.isArray(window.realDrugDB) ? window.realDrugDB : [])
+        ].forEach(d => {
+            const k = String(d?.inv_code || '').trim().toUpperCase();
+            const pc = String(d?.price_code || '').trim().toUpperCase();
+            if (k && pc && !masterPriceMap.has(k)) masterPriceMap.set(k, pc);
+        });
 
-        return {
-            inv_code: d.inv_code,
-            price_code: upperPc,
-            drug_name: d.drug_name || '',
-            prev_balance: startPointBalance,
-            dispense_qty: breakdown.usageExclTransferQty,
-            transfer_qty: breakdown.transferQty,
-            non_same_day_return_qty: breakdown.nonSameDayReturnQty,
-            period_net_change: breakdown.totalChange,
-            current_balance: endPointBalance,
-            actual_qty: actualQty,
-            editable: isEditableLatest,
-            txList: drugPeriodTx
-        };
-    });
+        const drugs = [...(window.ctrlDrugDB || [])].sort((a, b) =>
+            String(a?.inv_code || '').trim().toUpperCase().localeCompare(
+                String(b?.inv_code || '').trim().toUpperCase(),
+                undefined,
+                { numeric: true, sensitivity: 'base' }
+            )
+        );
 
-    return currentHandoverCalcRows;
-};
+        currentHandoverCalcRows = drugs.map(d => {
+            const inv = String(d.inv_code || '').trim().toUpperCase();
+            const upperPc = String(d.price_code || masterPriceMap.get(inv) || '').trim().toUpperCase();
+
+            const drugPeriodTx = [];
+            let postLockedDeltaSum = 0;
+
+            stationNormalTx
+                .filter(t => String(t.inv_code || '').trim().toUpperCase() === inv)
+                .forEach(t => {
+                    const ts = toTaipeiTimeStr(t.created_at);
+                    const delta = calcTxDelta(t);
+                    if (ts > periodStart && ts <= lockedEnd) {
+                        drugPeriodTx.push({
+                            ...t,
+                            taipeiTime: ts,
+                            delta
+                        });
+                    } else if (ts > lockedEnd) {
+                        postLockedDeltaSum += delta;
+                    }
+                });
+
+            const breakdown = computeDrugPeriodBreakdown(drugPeriodTx, station);
+            const periodNet = Number(breakdown.totalChange ?? 0);
+
+            let rtBal = null;
+            if (rtBalMap) {
+                if (Object.prototype.hasOwnProperty.call(rtBalMap, inv)) {
+                    rtBal = Number(rtBalMap[inv] ?? 0);
+                } else {
+                    const matchedKey = Object.keys(rtBalMap).find(k => k.toUpperCase() === inv);
+                    if (matchedKey) rtBal = Number(rtBalMap[matchedKey] ?? 0);
+                }
+            }
+
+            const endPointBalance = (rtBal !== null && !isNaN(rtBal))
+                ? (rtBal - postLockedDeltaSum)
+                : (prevSnapMap.has(inv) ? (prevSnapMap.get(inv) + periodNet) : periodNet);
+
+            const startPointBalance = endPointBalance - periodNet;
+
+            const hasPrevReference = prevSnapMap.has(inv);
+            const prevRefVal = hasPrevReference ? prevSnapMap.get(inv) : null;
+            const prevBalanceMismatch = hasPrevReference && Number(startPointBalance) !== Number(prevRefVal);
+
+            const actualQty = isEditableLatest
+                ? (syncActualWithBalance
+                    ? endPointBalance
+                    : (actualQtyDraftMap[inv] !== undefined ? Number(actualQtyDraftMap[inv]) : endPointBalance))
+                : endPointBalance;
+
+            return {
+                inv_code: d.inv_code,
+                price_code: upperPc,
+                drug_name: d.drug_name || '',
+                prev_balance: startPointBalance,
+                prev_balance_mismatch: prevBalanceMismatch,
+                dispense_qty: breakdown.usageExclTransferQty,
+                transfer_qty: breakdown.transferQty,
+                non_same_day_return_qty: breakdown.nonSameDayReturnQty,
+                period_net_change: periodNet,
+                current_balance: endPointBalance,
+                actual_qty: actualQty,
+                editable: isEditableLatest,
+                txList: drugPeriodTx
+            };
+        });
+
+        return currentHandoverCalcRows;
+    };
 
     window.setHandoverActualQtyDraft = function (invCode, val) {
         const key = String(invCode || '').trim().toUpperCase();
@@ -550,6 +619,62 @@
             theoretical_qty: r.current_balance,
             actual_qty: r.actual_qty
         }));
+    }
+
+    async function saveUpdatedLockedEnd(rec, nextEndTime) {
+        const fixedStart = toTaipeiTimeStr(rec.period_start || rec.created_at);
+        const cleanEnd = toTaipeiTimeStr(nextEndTime);
+        if (!cleanEnd || (fixedStart && cleanEnd < fixedStart)) {
+            await Swal.fire('時間無效', '統計迄時間不可早於統計起時間', 'warning');
+            return false;
+        }
+
+        isHandoverActionBusy = true;
+        updateHandoverListDefaultShift();
+        Swal.fire({
+            title: '重算結存與快照中...',
+            allowOutsideClick: false,
+            allowEscapeKey: false,
+            didOpen: () => Swal.showLoading()
+        });
+
+        try {
+            const updatedRec = {
+                ...rec,
+                period_start: fixedStart,
+                locked_end: cleanEnd
+            };
+            await window.computeHandoverShiftCalcRows(updatedRec, { syncActualWithBalance: true });
+            const snapshot = buildSnapshotPayload();
+
+            await API.post('upsertPendingHandover', {
+                id: rec.id,
+                station: rec.station || getCurrentStationName(),
+                shift_type: normalizeShiftLabel(rec.shift_type),
+                handover_emp_id: rec.handover_emp_id || window.currentUser?.empId || '',
+                receiver_emp_id: rec.receiver_emp_id || '',
+                remark: rec.remark || '',
+                period_start: fixedStart,
+                locked_end: cleanEnd,
+                snapshot
+            });
+
+            await window.fetchHandoverHistoryFromDB();
+            await Swal.fire({
+                icon: 'success',
+                title: '已更新統計迄時間與快照',
+                html: `最新統計迄時間：<strong>${API.escapeHtml(cleanEnd)}</strong>`,
+                timer: 1400,
+                showConfirmButton: false
+            });
+            return true;
+        } catch (err) {
+            await Swal.fire('更新失敗', err.message || '無法更新統計迄時間', 'error');
+            return false;
+        } finally {
+            isHandoverActionBusy = false;
+            updateHandoverListDefaultShift();
+        }
     }
 
     async function createHandoverFromList() {
@@ -641,25 +766,28 @@
         }
     }
 
+    // 一鍵更新統計迄時間為現在時間
     window.promptUpdateHandoverEndTime = async function (handoverId) {
         if (isHandoverActionBusy) return;
         const latestValid = getLatestValidHandover();
         const rec = (window.handoverList || []).find(r => String(r.id) === String(handoverId));
         if (!rec || !latestValid || String(latestValid.id) !== String(rec.id) || String(rec.check_status || '').trim() !== '待核對') {
-            await Swal.fire('無法更新', '僅最新一筆「待核對」且尚未完成接班的交接紀錄可更新統計結束時間', 'warning');
+            await Swal.fire('無法更新', '僅最新一筆「待核對」且尚未完成接班的交接紀錄可更新統計迄時間', 'warning');
             return;
         }
 
+        const fixedStart = toTaipeiTimeStr(rec.period_start || rec.created_at);
         const nextEndTime = nowTaipeiStr();
+
         const ask = await Swal.fire({
             icon: 'question',
-            title: '確認更新統計結束時間？',
+            title: '確認更新統計迄時間為現在？',
             html: `
                 <div class="text-start small">
                     <div class="mb-1">交接單號：<span class="font-monospace fw-bold">${API.escapeHtml(rec.id)}</span>（${API.escapeHtml(normalizeShiftLabel(rec.shift_type))}）</div>
-                    <div class="mb-1">統計起始：<span class="font-monospace">${API.escapeHtml(toTaipeiTimeStr(rec.period_start || rec.created_at))}</span></div>
-                    <div class="mb-1">原結束時間：<span class="font-monospace text-muted">${API.escapeHtml(toTaipeiTimeStr(rec.locked_end || rec.created_at))}</span></div>
-                    <div>新結束時間：<span class="font-monospace fw-bold text-danger">${API.escapeHtml(nextEndTime)}</span></div>
+                    <div class="mb-1">統計起（固定）：<span class="font-monospace">${API.escapeHtml(fixedStart)}</span></div>
+                    <div class="mb-1">原統計迄：<span class="font-monospace text-muted">${API.escapeHtml(toTaipeiTimeStr(rec.locked_end || rec.created_at))}</span></div>
+                    <div>新統計迄：<span class="font-monospace fw-bold text-danger">${API.escapeHtml(nextEndTime)}</span></div>
                 </div>
             `,
             showCancelButton: true,
@@ -669,49 +797,67 @@
         });
         if (!ask.isConfirmed) return;
 
-        isHandoverActionBusy = true;
-        Swal.fire({
-            title: '更新統計結束時間中...',
-            allowOutsideClick: false,
-            allowEscapeKey: false,
-            didOpen: () => Swal.showLoading()
+        await saveUpdatedLockedEnd(rec, nextEndTime);
+    };
+
+    // 自行修改統計迄時間（統計起維持鎖定不可調整）
+    window.promptEditHandoverEndTime = async function (handoverId) {
+        if (isHandoverActionBusy) return;
+        const latestValid = getLatestValidHandover();
+        const rec = (window.handoverList || []).find(r => String(r.id) === String(handoverId));
+        if (!rec || !latestValid || String(latestValid.id) !== String(rec.id) || String(rec.check_status || '').trim() !== '待核對') {
+            await Swal.fire('無法修改', '僅最新一筆「待核對」且尚未完成接班的交接紀錄可修改統計迄時間', 'warning');
+            return;
+        }
+
+        const fixedStart = toTaipeiTimeStr(rec.period_start || rec.created_at);
+        const curEnd = toTaipeiTimeStr(rec.locked_end || rec.created_at || nowTaipeiStr());
+
+        const res = await Swal.fire({
+            title: '修改統計迄時間',
+            html: `
+                <div class="text-start small">
+                    <div class="mb-2">交接單號：<span class="font-monospace fw-bold">${API.escapeHtml(rec.id)}</span>（${API.escapeHtml(normalizeShiftLabel(rec.shift_type))}）</div>
+                    <div class="mb-2">
+                        <label class="form-label fw-bold mb-1">統計起時間（鎖定不可調整）</label>
+                        <input type="text" class="form-control form-control-sm font-monospace bg-light" value="${API.escapeHtml(fixedStart)}" readonly>
+                    </div>
+                    <div class="mb-1">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label for="swalCustomLockedEndInput" class="form-label fw-bold text-danger mb-0">統計迄時間</label>
+                            <button type="button" id="swalFillNowEndTimeBtn" class="btn btn-sm btn-outline-secondary py-0 px-2">帶入現在時間</button>
+                        </div>
+                        <input type="datetime-local" id="swalCustomLockedEndInput" class="form-control form-control-sm font-monospace" value="${API.escapeHtml(toDateTimeLocalValue(curEnd))}">
+                    </div>
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: '儲存並重算',
+            cancelButtonText: '取消',
+            confirmButtonColor: '#0d6efd',
+            didOpen: () => {
+                document.getElementById('swalFillNowEndTimeBtn')?.addEventListener('click', () => {
+                    const inp = document.getElementById('swalCustomLockedEndInput');
+                    if (inp) inp.value = toDateTimeLocalValue(nowTaipeiStr());
+                });
+            },
+            preConfirm: () => {
+                const rawVal = document.getElementById('swalCustomLockedEndInput')?.value || '';
+                const formatted = fromDateTimeLocalValue(rawVal);
+                if (!formatted) {
+                    Swal.showValidationMessage('請輸入有效的統計迄時間');
+                    return false;
+                }
+                if (fixedStart && formatted < fixedStart) {
+                    Swal.showValidationMessage('統計迄時間不可早於統計起時間');
+                    return false;
+                }
+                return formatted;
+            }
         });
 
-        try {
-            const updatedRec = {
-                ...rec,
-                period_start: toTaipeiTimeStr(rec.period_start || rec.created_at),
-                locked_end: nextEndTime
-            };
-            await window.computeHandoverShiftCalcRows(updatedRec, { syncActualWithBalance: true });
-            const snapshot = buildSnapshotPayload();
-
-            await API.post('upsertPendingHandover', {
-                id: rec.id,
-                station: rec.station || getCurrentStationName(),
-                shift_type: normalizeShiftLabel(rec.shift_type),
-                handover_emp_id: rec.handover_emp_id || window.currentUser?.empId || '',
-                receiver_emp_id: rec.receiver_emp_id || '',
-                remark: rec.remark || '',
-                period_start: toTaipeiTimeStr(rec.period_start || rec.created_at),
-                locked_end: nextEndTime,
-                snapshot
-            });
-
-            await window.fetchHandoverHistoryFromDB();
-            await Swal.fire({
-                icon: 'success',
-                title: '已更新統計結束時間',
-                html: `最新統計結束時間：<strong>${API.escapeHtml(nextEndTime)}</strong>`,
-                timer: 1400,
-                showConfirmButton: false
-            });
-        } catch (err) {
-            await Swal.fire('更新失敗', err.message || '無法更新統計結束時間', 'error');
-        } finally {
-            isHandoverActionBusy = false;
-            updateHandoverListDefaultShift();
-        }
+        if (!res.isConfirmed || !res.value) return;
+        await saveUpdatedLockedEnd(rec, res.value);
     };
 
     window.promptCompleteHandoverReceiver = async function (handoverId) {
@@ -1177,7 +1323,10 @@
 
         const endTimeCellHtml = isLatestValidRow && isPending && !isVoid
             ? `<div class="font-monospace small">${API.escapeHtml(endAt)}</div>
-               <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 mt-1 fw-bold" onclick="promptUpdateHandoverEndTime('${safeIdJs}')">🔄 更新</button>`
+               <div class="d-flex justify-content-center gap-1 mt-1">
+                   <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 fw-bold" onclick="promptUpdateHandoverEndTime('${safeIdJs}')">🔄 更新</button>
+                   <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold" onclick="promptEditHandoverEndTime('${safeIdJs}')">✏️ 改時間</button>
+               </div>`
             : `<span class="font-monospace small">${API.escapeHtml(endAt)}</span>`;
 
         const receiverCellHtml = isPending && !isVoid
