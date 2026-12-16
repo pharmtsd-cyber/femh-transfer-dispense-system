@@ -79,13 +79,13 @@
         const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
 
         for (const seg of parts.slice(1)) {
-            const mTs = seg.match(/^S(\d{4})(\d{2})(\d{2})\d{4,}$/i);
+            const mTs = seg.match(/^[A-Z](\d{4})(\d{2})(\d{2})\d{4,}$/i);
             if (mTs && isValidCalendarDate(mTs[1], mTs[2], mTs[3])) {
                 return `${mTs[1]}-${mTs[2]}-${mTs[3]}`;
             }
         }
         for (const seg of parts.slice(1)) {
-            const mDate = seg.match(/^S(\d{4})(\d{2})(\d{2})$/i);
+            const mDate = seg.match(/^[A-Z](\d{4})(\d{2})(\d{2})$/i);
             if (mDate && isValidCalendarDate(mDate[1], mDate[2], mDate[3])) {
                 return `${mDate[1]}-${mDate[2]}-${mDate[3]}`;
             }
