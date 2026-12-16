@@ -73,10 +73,12 @@
     }
 
     function getHandoverDerivedBounds(opts = {}) {
+        const handoverId = opts.handoverId || '';
         if (opts.startStr && opts.endStr) {
             const s = toTaipeiStr(opts.startStr);
             const e = toTaipeiStr(opts.endStr);
             return {
+                handoverId,
                 startStr: s,
                 endStr: e,
                 startDate: s.substring(0, 10),
@@ -94,8 +96,8 @@
                 return String(b.id || '').localeCompare(String(a.id || ''));
             });
 
-        const targetRec = opts.handoverId
-            ? validSorted.find(r => String(r.id) === String(opts.handoverId)) || validSorted[0]
+        const targetRec = handoverId
+            ? validSorted.find(r => String(r.id) === String(handoverId)) || validSorted[0]
             : validSorted[0];
 
         if (targetRec) {
@@ -103,6 +105,7 @@
             const e = toTaipeiStr(targetRec.locked_end || targetRec.created_at || toTaipeiStr(getTaipeiNowDateTimeLocalStr()));
             if (s && e) {
                 return {
+                    handoverId: targetRec.id || handoverId,
                     startStr: s,
                     endStr: e,
                     startDate: s.substring(0, 10),
@@ -122,6 +125,7 @@
         const endStr = toTaipeiStr(getTaipeiNowDateTimeLocalStr());
 
         return {
+            handoverId,
             startStr,
             endStr,
             startDate: startStr.substring(0, 10),
@@ -148,6 +152,7 @@
 
         if (customStart && customEnd) {
             return {
+                handoverId: overridePeriodBounds?.handoverId || '',
                 startStr: customStart,
                 endStr: customEnd,
                 startDate: customStart.substring(0, 10),
@@ -806,8 +811,12 @@
         }
     };
 
-    function findMatchingHandoverForPeriod(startStr, endStr, station) {
+    function findMatchingHandoverForPeriod(startStr, endStr, station, handoverId = '') {
         const list = Array.isArray(window.handoverList) ? window.handoverList : [];
+        if (handoverId) {
+            const byId = list.find(h => h && String(h.id) === String(handoverId));
+            if (byId) return byId;
+        }
         const matched = list.find(h => {
             if (!h || String(h.check_status || '').trim() === '已作廢') return false;
             if (station && h.station && String(h.station).trim() !== station) return false;
@@ -818,7 +827,7 @@
         if (matched) return matched;
 
         return {
-            id: '',
+            id: handoverId || '',
             station,
             shift_type: '交接班',
             check_status: '已封存',
@@ -829,8 +838,13 @@
 
     async function refreshShiftCalcRowsForCurrentPeriod() {
         const station = getCurrentStationName();
-        const { startStr, endStr } = getActiveFilterBounds();
-        const matchedHo = findMatchingHandoverForPeriod(startStr, endStr, station);
+        if (station && (!Array.isArray(window.handoverList) || !window.handoverList.length)) {
+            try {
+                window.handoverList = await API.get('getHandovers', { station });
+            } catch (_) {}
+        }
+        const { startStr, endStr, handoverId } = getActiveFilterBounds();
+        const matchedHo = findMatchingHandoverForPeriod(startStr, endStr, station, handoverId);
         const rows = typeof window.computeHandoverShiftCalcRows === 'function'
             ? await window.computeHandoverShiftCalcRows(matchedHo, { syncActualWithBalance: false })
             : [];
@@ -989,7 +1003,7 @@
                     </td>
                 </tr>`
                 : '';
-            
+
             return `
                 <tr id="shiftMainRow_${API.escapeHtml(invUpper)}" class="${hasDiff ? 'table-warning' : 'bg-white'}">
                     <td class="fw-bold font-monospace py-2">
@@ -1000,7 +1014,7 @@
                         ${pcHtml}
                     </td>
                     <td class="text-start fw-bold py-2">${API.escapeHtml(row.drug_name || '')}</td>
-                    <td class="fw-bold text-secondary py-2">${row.prev_balance}</td>
+                    <td class="fw-bold text-secondary py-2">${row.prev_balance}${row.prev_balance_mismatch ? ' <span class="text-danger fw-bold">!</span>' : ''}</td>
                     <td class="py-2 lh-sm text-start">
                         <div class="fw-bold text-secondary">調撥量：${API.escapeHtml(formatSignedNum(transferVal))}</div>
                         <div class="fw-bold text-primary mt-1">耗用量：${API.escapeHtml(formatSignedNum(usageVal))}</div>
