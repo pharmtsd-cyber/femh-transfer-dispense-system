@@ -395,7 +395,7 @@
         return { totalChange, transferQty, usageExclTransferQty, nonSameDayReturnQty };
     }
 
-    window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBalance = false } = {}) {
+window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBalance = false } = {}) {
         const station = String(record?.station || getCurrentStationName() || '').trim();
         if (!station || !record) {
             currentHandoverCalcRows = [];
@@ -408,7 +408,8 @@
 
         const latestValid = getLatestValidHandover();
         const isLatestValid = Boolean(latestValid && String(latestValid.id) === String(record.id));
-        const isEditableLatest = Boolean(isLatestValid && String(record.check_status || '').trim() === '待核對');
+        const isPendingRec = String(record.check_status || '').trim() === '待核對';
+        const isEditableLatest = Boolean(isLatestValid && isPendingRec);
 
         const nowTp = nowTaipeiStr();
         const todayPrefix = nowTp.substring(0, 10);
@@ -468,24 +469,27 @@
             })
             .sort((a, b) => toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at)));
 
-        const prevValidHandover = (Array.isArray(window.handoverList) ? window.handoverList : [])
-            .filter(h => {
-                if (!h || String(h.check_status || '').trim() === '已作廢') return false;
-                if (station && h.station && String(h.station).trim() !== station) return false;
-                if (record.id && String(h.id) === String(record.id)) return false;
-                const hEnd = toTaipeiTimeStr(h.locked_end || h.created_at || '');
-                return !lockedEnd || hEnd <= lockedEnd;
-            })
-            .sort((a, b) => {
-                const ta = toTaipeiTimeStr(a.locked_end || a.created_at || '');
-                const tb = toTaipeiTimeStr(b.locked_end || b.created_at || '');
-                if (tb !== ta) return tb.localeCompare(ta);
-                return String(b.id || '').localeCompare(String(a.id || ''));
-            })[0] || null;
+        // 僅在「待核對（正在執行交班）」時，抓上一筆「已完成」交接單的快照比對前班結存是否一致
+        const prevCompletedHandover = isPendingRec
+            ? ((Array.isArray(window.handoverList) ? window.handoverList : [])
+                .filter(h => {
+                    if (!h || String(h.check_status || '').trim() !== '已完成') return false;
+                    if (station && h.station && String(h.station).trim() !== station) return false;
+                    if (record.id && String(h.id) === String(record.id)) return false;
+                    const hEnd = toTaipeiTimeStr(h.locked_end || h.created_at || '');
+                    return !lockedEnd || hEnd <= lockedEnd;
+                })
+                .sort((a, b) => {
+                    const ta = toTaipeiTimeStr(a.locked_end || a.created_at || '');
+                    const tb = toTaipeiTimeStr(b.locked_end || b.created_at || '');
+                    if (tb !== ta) return tb.localeCompare(ta);
+                    return String(b.id || '').localeCompare(String(a.id || ''));
+                })[0] || null)
+            : null;
 
         const prevSnapMap = new Map();
-        if (prevValidHandover && Array.isArray(prevValidHandover.snapshot)) {
-            prevValidHandover.snapshot.forEach(s => {
+        if (prevCompletedHandover && Array.isArray(prevCompletedHandover.snapshot)) {
+            prevCompletedHandover.snapshot.forEach(s => {
                 const k = String(s?.inv_code || '').trim().toUpperCase();
                 if (!k) return;
                 const rawVal = s.actual_qty ?? s.theoretical_qty ?? s.current_balance ?? s.prev_balance;
@@ -556,7 +560,7 @@
 
             const startPointBalance = endPointBalance - periodNet;
 
-            const hasPrevReference = prevSnapMap.has(inv);
+            const hasPrevReference = isPendingRec && prevSnapMap.has(inv);
             const prevRefVal = hasPrevReference ? prevSnapMap.get(inv) : null;
             const prevBalanceMismatch = hasPrevReference && Number(startPointBalance) !== Number(prevRefVal);
 
