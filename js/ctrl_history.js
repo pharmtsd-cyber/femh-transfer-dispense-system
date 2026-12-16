@@ -962,7 +962,7 @@
             </div>`;
 
             const abnBtnHtml = row.editable
-                ? `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1 mt-1 fw-bold" onclick="onShiftMarkAbnormalClick('${escapeJsSingleQuote(row.inv_code)}')">異常</button>`
+                ? `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1 mt-1 fw-bold" onclick="onShiftMarkAbnormalClick('${escapeJsSingleQuote(row.inv_code)}')">標記異常</button>`
                 : '';
 
             const detailRowId = `shiftDrugDetailRow_${idx}`;
