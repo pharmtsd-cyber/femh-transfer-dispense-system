@@ -78,6 +78,62 @@
         return '';
     }
 
+    function findDuplicateCtrlBarcodeRecord(rawBarcode) {
+        const targetBc = sanitizeBarcodeText(rawBarcode).toUpperCase();
+        if (!targetBc) return null;
+
+        const pool = [
+            ...(Array.isArray(ctrlRowsCache) ? ctrlRowsCache : []),
+            ...(Array.isArray(window.todayCtrlList) ? window.todayCtrlList : [])
+        ];
+
+        const seenIds = new Set();
+        for (const r of pool) {
+            if (!r) continue;
+            const idKey = r.id !== undefined && r.id !== null ? String(r.id) : `${r.created_at || ''}__${r.raw_barcode || ''}`;
+            if (seenIds.has(idKey)) continue;
+            seenIds.add(idKey);
+
+            if (r.record_status === '已作廢') continue;
+            const rowBc = sanitizeBarcodeText(r.raw_barcode || '').toUpperCase();
+            if (rowBc && rowBc === targetBc) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    async function confirmDuplicateCtrlBarcodeOrBlock(rawBarcode, foundDrug) {
+        const dupRow = findDuplicateCtrlBarcodeRecord(rawBarcode);
+        if (!dupRow) return true;
+
+        const dupTime = toTaipeiTimeStr(dupRow.created_at || '') || '-';
+        const dupOp = dupRow.operator_name || '-';
+        const dupOrder = dupRow.prescribe_no || dupRow.return_no || '-';
+
+        const ask = await Swal.fire({
+            icon: 'warning',
+            title: '同個條碼已刷入過',
+            html: `
+                <div class="text-start small">
+                    <div class="mb-2 text-danger fw-bold">此條碼已存在於正常調劑紀錄中，預設阻擋輸入，請確認是否離開。</div>
+                    <div class="mb-1"><strong>藥品：</strong>${API.escapeHtml(foundDrug?.inv_code || dupRow.inv_code || '')} - ${API.escapeHtml(foundDrug?.drug_name || dupRow.drug_name || '')}</div>
+                    <div class="mb-1"><strong>前次時間：</strong><span class="font-monospace">${API.escapeHtml(dupTime)}</span></div>
+                    <div class="mb-1"><strong>領藥號／操作人：</strong>${API.escapeHtml(dupOrder)} ／ ${API.escapeHtml(dupOp)}</div>
+                    <div class="text-muted text-break"><strong>條碼：</strong><span class="font-monospace">${API.escapeHtml(rawBarcode)}</span></div>
+                </div>
+            `,
+            showCancelButton: true,
+            cancelButtonText: '離開',
+            confirmButtonText: '仍要輸入',
+            confirmButtonColor: '#dc3545',
+            focusCancel: true,
+            allowOutsideClick: false
+        });
+
+        return Boolean(ask.isConfirmed);
+    }
+
     function getActiveCtrlDrugsOnly() {
         return (window.ctrlDrugDB || []).filter(d => d && (d.status === '可用' || d.status === '啟用'));
     }
@@ -1289,11 +1345,20 @@
                 return;
             }
 
+            const allowedByLocalDup = await confirmDuplicateCtrlBarcodeOrBlock(raw, found);
+            if (!allowedByLocalDup) {
+                resetCtrlBarcodeConfirm();
+                e.target.value = '';
+                setTimeout(() => { e.target.focus(); }, 0);
+                return;
+            }
+
             const canProceed = await window.checkDuplicateBarcodeBeforeProceed?.('ctrl-drug', raw, {
                 inv_code: found.inv_code,
                 drug_name: found.drug_name || ''
             });
             if (canProceed === false) {
+                resetCtrlBarcodeConfirm();
                 e.target.value = '';
                 setTimeout(() => { e.target.focus(); }, 0);
                 return;
