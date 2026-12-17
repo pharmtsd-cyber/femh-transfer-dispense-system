@@ -88,6 +88,13 @@
                                 <span class="badge bg-primary" id="transferStationBadge">調撥</span>
                             </div>
 
+                            <div class="btn-group w-100 mb-2" role="group" aria-label="調撥作業類別">
+                                <input type="radio" class="btn-check" name="transferWorkCategory" id="transferModeGeneral" checked>
+                                <label class="btn btn-outline-primary fw-bold" for="transferModeGeneral">一般調撥</label>
+                                <input type="radio" class="btn-check" name="transferWorkCategory" id="transferModePiReturn">
+                                <label class="btn btn-outline-danger fw-bold" for="transferModePiReturn">💉 管針調還</label>
+                            </div>
+
                             <div class="mb-3">
                                 <label for="outDept" class="form-label small fw-bold mb-1">撥出單位</label>
                                 <select class="form-select form-select-sm" id="outDept"></select>
@@ -121,13 +128,6 @@
                                 <div class="form-check form-switch m-0">
                                     <input class="form-check-input" type="checkbox" id="allowCtrlBarcodeSwitch" style="cursor: pointer;">
                                 </div>
-                            </div>
-
-                            <div class="btn-group w-100 mb-2" role="group" aria-label="調撥作業類別">
-                                <input type="radio" class="btn-check" name="transferWorkCategory" id="transferModeGeneral" checked>
-                                <label class="btn btn-outline-primary fw-bold" for="transferModeGeneral">一般調撥</label>
-                                <input type="radio" class="btn-check" name="transferWorkCategory" id="transferModePiReturn">
-                                <label class="btn btn-outline-danger fw-bold" for="transferModePiReturn">💉 管針調還</label>
                             </div>
 
                             <div class="btn-group w-100 mb-3" role="group" aria-label="調撥輸入模式">
