@@ -40,16 +40,64 @@
         return '待處理';
     }
 
-    function formatSapAuditHtml(r) {
-        const st = getSapStatusNormalized(r);
-        if (st === '待處理' || st === '已作廢') return '<span class="text-muted">-</span>';
-        const opName = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
-        const opTime = toTaipeiTimeStr(r?.sap_updated_at || '');
-        const note = String(r?.sap_reason || '').trim();
+    function formatReviewStatusNoteCell(r) {
+        if (r && r.record_status === '已作廢') {
+            return '<span class="badge bg-light text-muted border">免覆核</span>';
+        }
+        const rawSt = String(r?.review_status ?? '').trim();
+        const st = (rawSt === '已覆核' || rawSt === '異常') ? rawSt : '待處理';
+        const note = String(r?.review_reason ?? '').trim();
+        const badge = st === '已覆核'
+            ? '<span class="badge bg-success">已覆核</span>'
+            : (st === '異常'
+                ? '<span class="badge bg-warning text-dark">異常</span>'
+                : '<span class="badge bg-secondary">待處理</span>');
+        return `
+            <div>${badge}</div>
+            ${note ? `<div class="small text-danger mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+        `;
+    }
+
+    function formatReviewerUserTimeCell(r) {
+        if (!r || r.record_status === '已作廢') return '<span class="text-muted">-</span>';
+        const rawSt = String(r?.review_status ?? '').trim();
+        if (rawSt !== '已覆核' && rawSt !== '異常') return '<span class="text-muted">-</span>';
+        const opName = String(r?.reviewed_by_name || r?.reviewed_by_id || '').trim();
+        const opTime = toTaipeiTimeStr(r?.reviewed_at || '');
+        if (!opName && !opTime) return '<span class="text-muted">-</span>';
         return `
             <div class="small fw-bold text-dark">${API.escapeHtml(opName || '-')}</div>
             <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
+        `;
+    }
+
+    function formatSapStatusNoteCell(r) {
+        if (r && r.record_status === '已作廢') {
+            return '<span class="badge bg-secondary">已作廢</span>';
+        }
+        const st = getSapStatusNormalized(r);
+        const note = String(r?.sap_reason ?? '').trim();
+        const badge = st === '已入SAP'
+            ? '<span class="badge bg-success">已入SAP</span>'
+            : (st === '未入SAP'
+                ? '<span class="badge bg-warning text-dark">未入SAP</span>'
+                : '<span class="badge bg-secondary">待處理</span>');
+        return `
+            <div>${badge}</div>
             ${note ? `<div class="small text-primary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+        `;
+    }
+
+    function formatSapUserTimeCell(r) {
+        if (!r || r.record_status === '已作廢') return '<span class="text-muted">-</span>';
+        const st = getSapStatusNormalized(r);
+        if (st !== '已入SAP' && st !== '未入SAP') return '<span class="text-muted">-</span>';
+        const opName = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
+        const opTime = toTaipeiTimeStr(r?.sap_updated_at || '');
+        if (!opName && !opTime) return '<span class="text-muted">-</span>';
+        return `
+            <div class="small fw-bold text-dark">${API.escapeHtml(opName || '-')}</div>
+            <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
         `;
     }
 
@@ -399,8 +447,10 @@
                                             <th class="text-start">藥品名稱</th>
                                             <th>數量</th>
                                             <th>藥師</th>
-                                            <th>SAP 狀態</th>
-                                            <th>SAP 操作人／時間／Note</th>
+                                            <th>覆核狀態/Note</th>
+                                            <th>覆核人／時間</th>
+                                            <th>SAP狀態/Note</th>
+                                            <th>操作人／時間</th>
                                             <th>調撥備註</th>
                                         </tr>
                                     </thead>
@@ -414,8 +464,10 @@
                                                 <td class="text-start">${API.escapeHtml(r.drug_name || '')}</td>
                                                 <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                                                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
-                                                <td>${renderSapBadgeHtml(r)}</td>
-                                                <td>${formatSapAuditHtml(r)}</td>
+                                                <td>${formatReviewStatusNoteCell(r)}</td>
+                                                <td>${formatReviewerUserTimeCell(r)}</td>
+                                                <td>${formatSapStatusNoteCell(r)}</td>
+                                                <td>${formatSapUserTimeCell(r)}</td>
                                                 <td class="text-start small">${API.escapeHtml(r.remark || '-')}</td>
                                             </tr>
                                         `).join('')}
