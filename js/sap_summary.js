@@ -32,15 +32,24 @@
         return s.replace('T', ' ').substring(0, 19);
     }
 
+    // SAP 狀態僅認「已入SAP」、「未入SAP」；其餘皆為「待處理」
+    function getSapStatusNormalized(r) {
+        if (r && r.record_status === '已作廢') return '已作廢';
+        const raw = String(r?.sap_status || '').trim();
+        if (raw === '已入SAP' || raw === '未入SAP') return raw;
+        return '待處理';
+    }
+
     function formatSapAuditHtml(r) {
         const st = getSapStatusNormalized(r);
         if (st === '待處理' || st === '已作廢') return '<span class="text-muted">-</span>';
         const opName = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
         const opTime = toTaipeiTimeStr(r?.sap_updated_at || '');
-        if (!opName && !opTime) return '<span class="text-muted">-</span>';
+        const note = String(r?.sap_reason || '').trim();
         return `
             <div class="small fw-bold text-dark">${API.escapeHtml(opName || '-')}</div>
             <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
+            ${note ? `<div class="small text-primary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
         `;
     }
 
@@ -48,13 +57,6 @@
         if (Number(r?.is_ctrl || 0) === 1) return true;
         const act = String(r?.action_type || '').trim();
         return act.includes('藥庫批次調撥') || act.includes('藥庫調撥');
-    }
-
-    function getSapStatusNormalized(r) {
-        if (r && r.record_status === '已作廢') return '已作廢';
-        const raw = String(r?.sap_status || '').trim();
-        if (!raw || raw === '待處理') return '待處理';
-        return raw;
     }
 
     function buildSnapshotEntry(r) {
@@ -110,6 +112,15 @@
     function updateSapSelectedLabel() {
         const el = document.getElementById('sapSelectedCountLabel');
         if (el) el.textContent = `已選 ${selectedSapIds.size} 筆明細`;
+    }
+
+    function syncSapActionButtonsLabel() {
+        const doneBtn = document.getElementById('sapBatchMarkDoneBtn');
+        const skipBtn = document.getElementById('sapBatchMarkSkipBtn');
+        const clearBtn = document.getElementById('sapBatchClearBtn');
+        if (doneBtn) doneBtn.textContent = '標記已入SAP';
+        if (skipBtn) skipBtn.textContent = '標記未入SAP';
+        if (clearBtn) clearBtn.textContent = '退回待處理';
     }
 
     function ensureZeroOffsetToggleControl() {
@@ -285,17 +296,18 @@
 
     function renderSapBadgeHtml(r) {
         const st = getSapStatusNormalized(r);
-        if (st === '已輸入SAP' || st === '已覆核') {
-            return `<span class="badge bg-success">${API.escapeHtml(st)}</span>`;
+        if (st === '已入SAP') {
+            return '<span class="badge bg-success">已入SAP</span>';
         }
-        if (st === '不輸入SAP' || st === '異常') {
-            return `<span class="badge bg-warning text-dark">${API.escapeHtml(st)}</span>`;
+        if (st === '未入SAP') {
+            return '<span class="badge bg-warning text-dark">未入SAP</span>';
         }
-        return `<span class="badge bg-secondary">${API.escapeHtml(st)}</span>`;
+        return '<span class="badge bg-secondary">待處理</span>';
     }
 
     function renderSapGroupedView() {
         ensureZeroOffsetToggleControl();
+        syncSapActionButtonsLabel();
         const container = document.getElementById('sapGroupedContainer');
         const totalBadge = document.getElementById('sapPageTotalBadge');
         if (!container) return;
@@ -388,8 +400,8 @@
                                             <th>數量</th>
                                             <th>藥師</th>
                                             <th>SAP 狀態</th>
-                                            <th>SAP 操作人／時間</th>
-                                            <th>備註／原因</th>
+                                            <th>SAP 操作人／時間／Note</th>
+                                            <th>調撥備註</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -404,7 +416,7 @@
                                                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
                                                 <td>${renderSapBadgeHtml(r)}</td>
                                                 <td>${formatSapAuditHtml(r)}</td>
-                                                <td class="text-start small">${API.escapeHtml(r.sap_reason || r.remark || '-')}</td>
+                                                <td class="text-start small">${API.escapeHtml(r.remark || '-')}</td>
                                             </tr>
                                         `).join('')}
                                     </tbody>
@@ -595,7 +607,7 @@
             const curQty = Number(cur.quantity ?? 0);
             const curSap = getSapStatusNormalized(cur);
             if (prev && (prev.quantity !== curQty || prev.sap_status !== curSap || prev.record_status !== String(cur.record_status || '正常').trim())) {
-                conflicts.push(`${codeLabel}：資料已異動（數量 ${prev.quantity} ➔ ${curQty}，狀態 ${prev.sap_status} ➔ ${curSap}）`);
+                conflicts.push(`${codeLabel}：資料已異動（數量 ${prev.quantity} ➔ ${curQty}，SAP 狀態 ${prev.sap_status} ➔ ${curSap}）`);
             }
         });
 
@@ -609,7 +621,7 @@
             await Swal.fire('請先勾選', '請先勾選要更新 SAP 狀態的明細', 'warning');
             return;
         }
-        const reason = (document.getElementById('sapBatchReasonInput')?.value || '').trim();
+        const reason = sapStatus ? (document.getElementById('sapBatchReasonInput')?.value || '').trim() : '';
 
         isSapBatchUpdating = true;
         try {
@@ -648,7 +660,12 @@
             });
             selectedSapIds.clear();
             await fetchSapSummary({ keepSelection: false });
-            await Swal.fire({ icon: 'success', title: '已更新 SAP 狀態', timer: 1200, showConfirmButton: false });
+            await Swal.fire({
+                icon: 'success',
+                title: sapStatus ? `已更新為「${sapStatus}」` : '已退回待處理',
+                timer: 1200,
+                showConfirmButton: false
+            });
         } catch (err) {
             await Swal.fire('更新失敗', err.message || '無法更新 SAP 狀態', 'error');
         } finally {
@@ -665,11 +682,13 @@
     }
 
     window.initSapSummaryView = async function () {
+        syncSapActionButtonsLabel();
         await fetchSapSummary({ keepSelection: false });
     };
 
     document.addEventListener('DOMContentLoaded', () => {
         ensureZeroOffsetToggleControl();
+        syncSapActionButtonsLabel();
         document.getElementById('sapSearchBtn')?.addEventListener('click', () => fetchSapSummary({ keepSelection: false }));
         document.getElementById('sapTodayBtn')?.addEventListener('click', () => {
             const today = getTaipeiTodayStr();
@@ -703,8 +722,8 @@
             updateSapSelectedLabel();
         });
 
-        document.getElementById('sapBatchMarkDoneBtn')?.addEventListener('click', () => batchUpdateSapStatus('已輸入SAP'));
-        document.getElementById('sapBatchMarkSkipBtn')?.addEventListener('click', () => batchUpdateSapStatus('不輸入SAP'));
+        document.getElementById('sapBatchMarkDoneBtn')?.addEventListener('click', () => batchUpdateSapStatus('已入SAP'));
+        document.getElementById('sapBatchMarkSkipBtn')?.addEventListener('click', () => batchUpdateSapStatus('未入SAP'));
         document.getElementById('sapBatchClearBtn')?.addEventListener('click', () => batchUpdateSapStatus(''));
     });
 })();
