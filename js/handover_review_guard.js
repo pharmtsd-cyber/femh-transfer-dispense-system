@@ -1,6 +1,6 @@
 // js/handover_review_guard.js
 (function () {
-    const DONE_STATUS_SET = new Set(['已覆核', '已輸入SAP', '不輸入SAP']);
+    const DONE_STATUS_SET = new Set(['已覆核', '異常', '已輸入SAP', '不輸入SAP']);
 
     function isTransactionReviewDone(r) {
         const st = String(r?.sap_status || '').trim();
