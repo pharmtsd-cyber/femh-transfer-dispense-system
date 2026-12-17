@@ -186,9 +186,20 @@
         return { total, transfer, usageExclTransfer, nonSameDayReturn };
     }
 
+    // 覆核狀態僅認「已覆核」、「異常」；其餘皆為「待處理」
     function getReviewStatus(r) {
-        if (r.record_status === '已作廢') return '免覆核';
-        return (r.sap_status || '').trim() || '待處理';
+        if (r?.record_status === '已作廢') return '免覆核';
+        const raw = String(r?.review_status ?? '').trim();
+        if (raw === '已覆核' || raw === '異常') return raw;
+        return '待處理';
+    }
+
+    // SAP 狀態僅認「已入SAP」、「未入SAP」；其餘皆為「待處理」
+    function getSapStatus(r) {
+        if (r?.record_status === '已作廢') return '已作廢';
+        const raw = String(r?.sap_status ?? '').trim();
+        if (raw === '已入SAP' || raw === '未入SAP') return raw;
+        return '待處理';
     }
 
     function renderReviewBadgeHtml(r) {
@@ -196,14 +207,14 @@
             return '<span class="badge bg-light text-muted border">免覆核</span>';
         }
         const st = getReviewStatus(r);
-        if (st === '已覆核' || st === '已輸入SAP') {
-            return `<span class="badge bg-success">${API.escapeHtml(st)}</span>`;
+        if (st === '已覆核') {
+            return '<span class="badge bg-success">已覆核</span>';
         }
-        if (st === '不輸入SAP' || st === '異常') {
-            const title = r.sap_reason ? ` title="${API.escapeHtml(r.sap_reason)}"` : '';
-            return `<span class="badge bg-warning text-dark"${title}>${API.escapeHtml(st)}</span>`;
+        if (st === '異常') {
+            const title = r.review_reason ? ` title="${API.escapeHtml(r.review_reason)}"` : '';
+            return `<span class="badge bg-warning text-dark"${title}>異常</span>`;
         }
-        return `<span class="badge bg-secondary">${API.escapeHtml(st)}</span>`;
+        return '<span class="badge bg-secondary">待處理</span>';
     }
 
     function hasModifiedOrVoidRecord(r) {
@@ -211,7 +222,8 @@
         if (r.record_status === '已作廢') return true;
         if (String(r.updated_at || '').trim() !== '') return true;
         if (String(r.void_reason || '').trim() !== '' || String(r.void_name || '').trim() !== '') return true;
-        if (String(r.sap_updated_at || '').trim() !== '' && String(r.sap_reason || '').trim() !== '') return true;
+        if (String(r.review_status || '').trim() !== '' || String(r.review_reason || '').trim() !== '' || String(r.reviewed_at || '').trim() !== '') return true;
+        if (String(r.sap_status || '').trim() !== '' || String(r.sap_reason || '').trim() !== '' || String(r.sap_updated_at || '').trim() !== '') return true;
         return false;
     }
 
@@ -468,8 +480,16 @@
         if (!r) return;
 
         const createdTp = toTaipeiTimeStr(r.created_at);
-        const updatedTp = toTaipeiTimeStr(r.updated_at || r.sap_updated_at || '');
+        const updatedTp = toTaipeiTimeStr(r.updated_at || '');
         const revSt = getReviewStatus(r);
+        const revNote = String(r.review_reason || '').trim();
+        const revUser = String(r.reviewed_by_name || r.reviewed_by_id || '').trim();
+        const revTime = toTaipeiTimeStr(r.reviewed_at || '');
+
+        const sapSt = getSapStatus(r);
+        const sapNote = String(r.sap_reason || '').trim();
+        const sapUser = String(r.sap_updated_by_name || r.sap_updated_by_id || '').trim();
+        const sapTime = toTaipeiTimeStr(r.sap_updated_at || '');
 
         await Swal.fire({
             title: '管制藥紀錄異動／作廢明細',
@@ -477,11 +497,15 @@
                 <div class="text-start small">
                     <div class="mb-1"><strong>藥品：</strong>${API.escapeHtml(r.inv_code || '')} - ${API.escapeHtml(r.drug_name || '')}</div>
                     <div class="mb-1"><strong>建立時間：</strong><span class="font-monospace">${API.escapeHtml(createdTp || '-')}</span></div>
-                    <div class="mb-1"><strong>紀錄狀態：</strong>${API.escapeHtml(r.record_status || '正常')}｜<strong>覆核狀態：</strong>${API.escapeHtml(revSt)}</div>
-                    <div class="mb-1"><strong>數量：</strong>${API.escapeHtml(String(r.quantity ?? '-'))}｜<strong>操作人員：</strong>${API.escapeHtml(r.operator_name || '-')}</div>
+                    <div class="mb-1"><strong>紀錄狀態：</strong>${API.escapeHtml(r.record_status || '正常')}｜<strong>數量：</strong>${API.escapeHtml(String(r.quantity ?? '-'))}｜<strong>建立藥師：</strong>${API.escapeHtml(r.operator_name || '-')}</div>
                     <div class="mb-1"><strong>異動／編輯時間：</strong><span class="font-monospace">${API.escapeHtml(updatedTp || '-')}</span></div>
-                    <div class="mb-1"><strong>作廢人員／理由：</strong>${API.escapeHtml(r.void_name || '-')}${r.void_emp_id ? ` (${API.escapeHtml(r.void_emp_id)})` : ''}｜${API.escapeHtml(r.void_reason || '-')}</div>
-                    <div class="mb-1"><strong>覆核人員／備註：</strong>${API.escapeHtml(r.sap_updated_by_name || '-')}｜${API.escapeHtml(r.sap_reason || r.remark || '-')}</div>
+                    <div class="mb-2"><strong>作廢人員／理由：</strong>${API.escapeHtml(r.void_name || '-')}${r.void_emp_id ? ` (${API.escapeHtml(r.void_emp_id)})` : ''}｜${API.escapeHtml(r.void_reason || '-')}</div>
+                    <hr class="my-2">
+                    <div class="mb-1"><strong>覆核狀態/Note：</strong>${API.escapeHtml(revSt)}${revNote ? `｜<span class="text-danger">${API.escapeHtml(revNote)}</span>` : ''}</div>
+                    <div class="mb-2"><strong>覆核人／時間：</strong>${API.escapeHtml(revUser || '-')}${revTime ? `｜<span class="font-monospace text-muted">${API.escapeHtml(revTime)}</span>` : ''}</div>
+                    <div class="mb-1"><strong>SAP狀態/Note：</strong>${API.escapeHtml(sapSt)}${sapNote ? `｜<span class="text-primary">${API.escapeHtml(sapNote)}</span>` : ''}</div>
+                    <div class="mb-1"><strong>操作人／時間：</strong>${API.escapeHtml(sapUser || '-')}${sapTime ? `｜<span class="font-monospace text-muted">${API.escapeHtml(sapTime)}</span>` : ''}</div>
+                    ${r.remark ? `<div class="mt-2 text-muted"><strong>其他備註：</strong>${API.escapeHtml(r.remark)}</div>` : ''}
                 </div>
             `,
             confirmButtonText: '關閉'
