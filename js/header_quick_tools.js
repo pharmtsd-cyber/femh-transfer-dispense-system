@@ -12,13 +12,15 @@
     }
 
     function saveSessionBeforeUpdate() {
-        if (!window.currentUser) return;
+        const curStation = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+        const userObj = window.currentUser
+            ? { ...window.currentUser, station: curStation }
+            : (curStation ? { name: '', department: '', station: curStation } : null);
+        if (!userObj) return;
+
         const payload = {
             savedAt: Date.now(),
-            user: {
-                ...window.currentUser,
-                station: window.currentUser.station || document.getElementById('stationSelect')?.value || ''
-            },
+            user: userObj,
             workMode: window.workMode || 'lock',
             activeTab: getActiveTabName()
         };
@@ -61,9 +63,11 @@
 
     function syncStationBadgeText() {
         const badge = document.getElementById('userStationBadge');
+        if (!badge) return;
         const st = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
-        if (badge) {
-            badge.textContent = st ? `📍 ${st} ▾` : '📍 藥局 ▾';
+        const nextText = st ? `📍 ${st} ▾` : '📍 藥局 ▾';
+        if (badge.textContent !== nextText) {
+            badge.textContent = nextText;
         }
     }
 
@@ -100,13 +104,12 @@
     }
 
     async function handleStationBadgeClick() {
-        if (!window.currentUser) return;
         const allowedStations = getAllowedStationsForCurrentUser();
-        const currentStation = (window.currentUser.station || document.getElementById('stationSelect')?.value || '').trim();
+        const currentStation = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
 
         const optionsHtml = allowedStations.map(st => {
             const activeTag = st === currentStation ? '（目前）' : '';
-            return `<option value="${API.escapeHtml(st)}" ${st === currentStation ? 'selected' : ''}>${API.escapeHtml(st)}${activeTag}</option>`;
+            return `<option value="${escapeHtmlSimple(st)}" ${st === currentStation ? 'selected' : ''}>${escapeHtmlSimple(st)}${activeTag}</option>`;
         }).join('');
 
         const res = await Swal.fire({
@@ -136,7 +139,9 @@
         if (!res.isConfirmed || !res.value || res.value === currentStation) return;
 
         const nextStation = res.value;
+        if (!window.currentUser) window.currentUser = {};
         window.currentUser.station = nextStation;
+
         const stationSelect = document.getElementById('stationSelect');
         if (stationSelect) {
             if (!Array.from(stationSelect.options).some(o => o.value === nextStation)) {
@@ -157,6 +162,18 @@
             timer: 1000,
             showConfirmButton: false
         });
+    }
+
+    function escapeHtmlSimple(v) {
+        if (window.API && typeof window.API.escapeHtml === 'function') {
+            return window.API.escapeHtml(v);
+        }
+        return String(v ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     async function handleUpdateSystemClick() {
@@ -234,10 +251,22 @@
         }
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
-        document.getElementById('headerUpdateSystemBtn')?.addEventListener('click', handleUpdateSystemClick);
-        document.getElementById('userStationBadge')?.addEventListener('click', handleStationBadgeClick);
+    document.addEventListener('click', (e) => {
+        const updateBtn = e.target.closest?.('#headerUpdateSystemBtn');
+        if (updateBtn) {
+            e.preventDefault();
+            handleUpdateSystemClick();
+            return;
+        }
 
+        const stationBadge = e.target.closest?.('#userStationBadge');
+        if (stationBadge) {
+            e.preventDefault();
+            handleStationBadgeClick();
+        }
+    });
+
+    document.addEventListener('DOMContentLoaded', () => {
         const observer = new MutationObserver(() => syncStationBadgeText());
         const badgeEl = document.getElementById('userStationBadge');
         if (badgeEl) {
