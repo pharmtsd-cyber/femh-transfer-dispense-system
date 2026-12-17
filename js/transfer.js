@@ -599,11 +599,8 @@
                 remark: finalRemark
             };
 
-            if (isPiReturn || isCtrl === 1) {
-                payload.sap_status = '未入SAP';
-                if (isPiReturn) {
-                    payload.sap_reason = '管針調還';
-                }
+            if (isPiReturn) {
+                payload.sap_reason = '管針調還';
             }
 
             const createdRes = await API.post('createTransaction', payload);
