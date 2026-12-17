@@ -1,7 +1,7 @@
 // js/header_quick_tools.js
 (function () {
     const SESSION_KEY = 'femh_pharmacy_keep_session_v1';
-    const ALL_PHARMACY_STATIONS = ['門診藥局', '住院藥局', '急診藥局', '調配藥局'];
+    const DEFAULT_STATIONS = ['門診藥局', '住院藥局', '急診藥局', '調配藥局'];
 
     function escapeHtmlSimple(v) {
         if (window.API && typeof window.API.escapeHtml === 'function') {
@@ -23,11 +23,29 @@
         return visibleSection ? visibleSection.id.replace(/^content-/, '') : 'transfer';
     }
 
+    function resolveUserDeptName(userObj) {
+        const u = userObj || {};
+        const deptDom = String(document.getElementById('userDeptDisplay')?.textContent || '').trim();
+        return String(
+            u.department ||
+            u.dept ||
+            u.dept_name ||
+            deptDom ||
+            u.station ||
+            ''
+        ).trim();
+    }
+
     function saveSessionBeforeUpdate() {
         const curStation = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+        const deptName = resolveUserDeptName(window.currentUser);
         const userObj = window.currentUser
-            ? { ...window.currentUser, station: curStation }
-            : (curStation ? { name: '', department: '', station: curStation } : null);
+            ? {
+                ...window.currentUser,
+                department: deptName,
+                station: curStation
+            }
+            : (curStation ? { name: '', department: deptName, station: curStation } : null);
         if (!userObj) return;
 
         const payload = {
@@ -87,12 +105,36 @@
         badge.style.zIndex = '20';
     }
 
-    function getAllowedStationsForCurrentUser() {
+    function getAllSelectableStations() {
+        const set = new Set(DEFAULT_STATIONS);
+        const sel = document.getElementById('stationSelect');
+        if (sel) {
+            Array.from(sel.options || []).forEach(opt => {
+                const v = String(opt.value || '').trim();
+                if (v) set.add(v);
+            });
+        }
+        const curSt = String(window.currentUser?.station || '').trim();
+        if (curSt) set.add(curSt);
+        return Array.from(set);
+    }
+
+    // 選完並按「確認切換」後再驗收權限（比照登入權限邏輯，免輸入密碼）
+    function verifyStationPermission(targetStation) {
+        const nextSt = String(targetStation || '').trim();
+        if (!nextSt) return { allowed: false, reason: '未選擇藥局單位' };
+
         const u = window.currentUser || {};
-        if (typeof window.getAllowedStationsForUser === 'function') {
-            const customList = window.getAllowedStationsForUser(u);
-            if (Array.isArray(customList) && customList.length) {
-                return Array.from(new Set(customList.map(s => String(s || '').trim()).filter(Boolean)));
+        if (typeof window.verifyStationSwitchPermission === 'function') {
+            const custom = window.verifyStationSwitchPermission(nextSt, u);
+            if (typeof custom === 'boolean') {
+                return { allowed: custom, reason: custom ? '' : `您的帳號無權限切換至「${nextSt}」` };
+            }
+            if (custom && typeof custom === 'object') {
+                return {
+                    allowed: Boolean(custom.allowed),
+                    reason: String(custom.reason || `您的帳號無權限切換至「${nextSt}」`)
+                };
             }
         }
 
@@ -102,21 +144,24 @@
             String(u.department || '').includes('藥品管理組');
 
         if (isAdminOrLead) {
-            return [...ALL_PHARMACY_STATIONS];
+            return { allowed: true, reason: '' };
         }
 
-        const allowed = new Set();
         const dept = String(u.department || '').trim();
-        const curSt = String(u.station || document.getElementById('stationSelect')?.value || '').trim();
+        const loginStation = String(u.station || '').trim();
 
-        ALL_PHARMACY_STATIONS.forEach(st => {
-            if (dept.includes(st) || curSt === st) allowed.add(st);
-        });
-        if (curSt) allowed.add(curSt);
-        if (!allowed.size) {
-            return [...ALL_PHARMACY_STATIONS];
+        if (!dept && !loginStation) {
+            return { allowed: true, reason: '' };
         }
-        return Array.from(allowed);
+
+        if (loginStation === nextSt || dept.includes(nextSt)) {
+            return { allowed: true, reason: '' };
+        }
+
+        return {
+            allowed: false,
+            reason: `您的登入身分／部門（${dept || loginStation || '未註明'}）未開放切換至「${nextSt}」`
+        };
     }
 
     async function applyStationChange(nextStation) {
@@ -140,20 +185,24 @@
     }
 
     async function handleStationBadgeClick() {
-        const allowedStations = getAllowedStationsForCurrentUser();
+        const selectableStations = getAllSelectableStations();
         const currentStation = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
 
         if (typeof Swal === 'undefined' || typeof Swal.fire !== 'function') {
-            const tip = `請輸入要切換的藥局：\n${allowedStations.join('、')}`;
-            const picked = window.prompt(tip, currentStation || allowedStations[0] || '');
+            const tip = `請輸入要切換的藥局：\n${selectableStations.join('、')}`;
+            const picked = window.prompt(tip, currentStation || selectableStations[0] || '');
             const cleanPicked = String(picked || '').trim();
-            if (cleanPicked && allowedStations.includes(cleanPicked) && cleanPicked !== currentStation) {
-                await applyStationChange(cleanPicked);
+            if (!cleanPicked || cleanPicked === currentStation) return;
+            const check = verifyStationPermission(cleanPicked);
+            if (!check.allowed) {
+                window.alert(check.reason || '無此藥局切換權限');
+                return;
             }
+            await applyStationChange(cleanPicked);
             return;
         }
 
-        const optionsHtml = allowedStations.map(st => {
+        const optionsHtml = selectableStations.map(st => {
             const activeTag = st === currentStation ? '（目前）' : '';
             return `<option value="${escapeHtmlSimple(st)}" ${st === currentStation ? 'selected' : ''}>${escapeHtmlSimple(st)}${activeTag}</option>`;
         }).join('');
@@ -162,7 +211,7 @@
             title: '切換作業藥局',
             html: `
                 <div class="text-start small">
-                    <div class="mb-2 text-muted">選擇您有權限切換的藥局單位：</div>
+                    <div class="mb-2 text-muted">請選擇要切換的藥局單位，按「確認切換」後將驗收權限：</div>
                     <select id="swalQuickStationSelect" class="form-select form-select-sm fw-bold">
                         ${optionsHtml}
                     </select>
@@ -182,13 +231,28 @@
             }
         });
 
-        if (!res.isConfirmed || !res.value || res.value === currentStation) return;
+        if (!res.isConfirmed || !res.value) return;
 
-        await applyStationChange(res.value);
+        const chosenStation = res.value;
+        if (chosenStation === currentStation) return;
+
+        const perm = verifyStationPermission(chosenStation);
+        if (!perm.allowed) {
+            await Swal.fire({
+                icon: 'error',
+                title: '權限不足，無法切換',
+                text: perm.reason || `您的帳號無權限切換至「${chosenStation}」`,
+                confirmButtonText: '確定',
+                confirmButtonColor: '#dc3545'
+            });
+            return;
+        }
+
+        await applyStationChange(chosenStation);
 
         await Swal.fire({
             icon: 'success',
-            title: `已切換至「${res.value}」`,
+            title: `已切換至「${chosenStation}」`,
             timer: 1000,
             showConfirmButton: false
         });
@@ -241,6 +305,8 @@
             return;
         }
 
+        const deptName = resolveUserDeptName(parsed.user);
+        parsed.user.department = deptName;
         window.currentUser = parsed.user;
         if (parsed.workMode) {
             window.workMode = parsed.workMode;
@@ -255,7 +321,7 @@
         const deptEl = document.getElementById('userDeptDisplay');
         const roleEl = document.getElementById('userRoleBadge');
         if (nameEl) nameEl.textContent = parsed.user.name || '';
-        if (deptEl) deptEl.textContent = parsed.user.department || '';
+        if (deptEl) deptEl.textContent = deptName;
         if (roleEl) roleEl.textContent = parsed.user.mgmt_role || (parsed.user.is_admin ? '管理員' : '藥師');
 
         const stationSelect = document.getElementById('stationSelect');
@@ -275,6 +341,12 @@
             await window.switchTab(parsed.activeTab);
         } else {
             await refreshCurrentTabAfterStationSwitch();
+        }
+
+        // 分頁初始化後再確保名字旁工作單位不會被清空
+        const deptElAfter = document.getElementById('userDeptDisplay');
+        if (deptElAfter && deptName && !String(deptElAfter.textContent || '').trim()) {
+            deptElAfter.textContent = deptName;
         }
     }
 
