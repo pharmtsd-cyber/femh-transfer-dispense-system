@@ -3,6 +3,18 @@
     const SESSION_KEY = 'femh_pharmacy_keep_session_v1';
     const ALL_PHARMACY_STATIONS = ['門診藥局', '住院藥局', '急診藥局', '調配藥局'];
 
+    function escapeHtmlSimple(v) {
+        if (window.API && typeof window.API.escapeHtml === 'function') {
+            return window.API.escapeHtml(v);
+        }
+        return String(v ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     function getActiveTabName() {
         const activeLink = document.querySelector('#mainTabs .nav-link.active');
         if (activeLink?.dataset?.tab) return activeLink.dataset.tab;
@@ -69,6 +81,10 @@
         if (badge.textContent !== nextText) {
             badge.textContent = nextText;
         }
+        badge.style.cursor = 'pointer';
+        badge.style.pointerEvents = 'auto';
+        badge.style.position = 'relative';
+        badge.style.zIndex = '20';
     }
 
     function getAllowedStationsForCurrentUser() {
@@ -103,9 +119,39 @@
         return Array.from(allowed);
     }
 
+    async function applyStationChange(nextStation) {
+        if (!nextStation) return;
+        if (!window.currentUser) window.currentUser = {};
+        window.currentUser.station = nextStation;
+
+        const stationSelect = document.getElementById('stationSelect');
+        if (stationSelect) {
+            if (!Array.from(stationSelect.options).some(o => o.value === nextStation)) {
+                const opt = document.createElement('option');
+                opt.value = nextStation;
+                opt.textContent = nextStation;
+                stationSelect.appendChild(opt);
+            }
+            stationSelect.value = nextStation;
+        }
+
+        syncStationBadgeText();
+        await refreshCurrentTabAfterStationSwitch();
+    }
+
     async function handleStationBadgeClick() {
         const allowedStations = getAllowedStationsForCurrentUser();
         const currentStation = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+
+        if (typeof Swal === 'undefined' || typeof Swal.fire !== 'function') {
+            const tip = `請輸入要切換的藥局：\n${allowedStations.join('、')}`;
+            const picked = window.prompt(tip, currentStation || allowedStations[0] || '');
+            const cleanPicked = String(picked || '').trim();
+            if (cleanPicked && allowedStations.includes(cleanPicked) && cleanPicked !== currentStation) {
+                await applyStationChange(cleanPicked);
+            }
+            return;
+        }
 
         const optionsHtml = allowedStations.map(st => {
             const activeTag = st === currentStation ? '（目前）' : '';
@@ -138,45 +184,26 @@
 
         if (!res.isConfirmed || !res.value || res.value === currentStation) return;
 
-        const nextStation = res.value;
-        if (!window.currentUser) window.currentUser = {};
-        window.currentUser.station = nextStation;
-
-        const stationSelect = document.getElementById('stationSelect');
-        if (stationSelect) {
-            if (!Array.from(stationSelect.options).some(o => o.value === nextStation)) {
-                const opt = document.createElement('option');
-                opt.value = nextStation;
-                opt.textContent = nextStation;
-                stationSelect.appendChild(opt);
-            }
-            stationSelect.value = nextStation;
-        }
-
-        syncStationBadgeText();
-        await refreshCurrentTabAfterStationSwitch();
+        await applyStationChange(res.value);
 
         await Swal.fire({
             icon: 'success',
-            title: `已切換至「${nextStation}」`,
+            title: `已切換至「${res.value}」`,
             timer: 1000,
             showConfirmButton: false
         });
     }
 
-    function escapeHtmlSimple(v) {
-        if (window.API && typeof window.API.escapeHtml === 'function') {
-            return window.API.escapeHtml(v);
-        }
-        return String(v ?? '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
-
     async function handleUpdateSystemClick() {
+        if (typeof Swal === 'undefined' || typeof Swal.fire !== 'function') {
+            if (!window.confirm('更新至最新版本？（將保留登入狀態）')) return;
+            saveSessionBeforeUpdate();
+            const url = new URL(window.location.href);
+            url.searchParams.set('_v', String(Date.now()));
+            window.location.replace(url.toString());
+            return;
+        }
+
         const confirmRes = await Swal.fire({
             icon: 'question',
             title: '更新至最新版本？',
@@ -251,31 +278,57 @@
         }
     }
 
+    function bindDirectHeaderElements() {
+        const updateBtn = document.getElementById('headerUpdateSystemBtn');
+        if (updateBtn && updateBtn.dataset.boundQuickUpdate !== '1') {
+            updateBtn.dataset.boundQuickUpdate = '1';
+            updateBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                handleUpdateSystemClick();
+            });
+        }
+
+        const badge = document.getElementById('userStationBadge');
+        if (badge && badge.dataset.boundQuickStation !== '1') {
+            badge.dataset.boundQuickStation = '1';
+            badge.addEventListener('click', (e) => {
+                e.preventDefault();
+                handleStationBadgeClick();
+            });
+        }
+        syncStationBadgeText();
+    }
+
     document.addEventListener('click', (e) => {
-        const updateBtn = e.target.closest?.('#headerUpdateSystemBtn');
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target) return;
+
+        const updateBtn = target.closest('#headerUpdateSystemBtn');
         if (updateBtn) {
             e.preventDefault();
             handleUpdateSystemClick();
             return;
         }
 
-        const stationBadge = e.target.closest?.('#userStationBadge');
+        const stationBadge = target.closest('#userStationBadge');
         if (stationBadge) {
             e.preventDefault();
             handleStationBadgeClick();
         }
-    });
+    }, true);
 
     document.addEventListener('DOMContentLoaded', () => {
-        const observer = new MutationObserver(() => syncStationBadgeText());
-        const badgeEl = document.getElementById('userStationBadge');
-        if (badgeEl) {
-            observer.observe(badgeEl, { childList: true, characterData: true, subtree: true });
+        bindDirectHeaderElements();
+
+        const observer = new MutationObserver(() => bindDirectHeaderElements());
+        const headerEl = document.querySelector('header.academic-header') || document.body;
+        if (headerEl) {
+            observer.observe(headerEl, { childList: true, characterData: true, subtree: true });
         }
 
         setTimeout(() => {
             tryRestoreSavedSession();
-            syncStationBadgeText();
+            bindDirectHeaderElements();
         }, 120);
     });
 })();
