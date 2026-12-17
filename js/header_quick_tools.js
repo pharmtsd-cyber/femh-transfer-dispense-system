@@ -1,7 +1,7 @@
 // js/header_quick_tools.js
 (function () {
     const SESSION_KEY = 'femh_pharmacy_keep_session_v1';
-    const DEFAULT_STATIONS = ['門診藥局', '住院藥局', '急診藥局', '調配藥局'];
+    const DEFAULT_STATIONS = ['門診藥局', '住院藥局', '急診藥局', '調配藥局', '藥品管理組'];
 
     function escapeHtmlSimple(v) {
         if (window.API && typeof window.API.escapeHtml === 'function') {
@@ -34,6 +34,16 @@
             u.station ||
             ''
         ).trim();
+    }
+
+    function isAdminUser(userObj) {
+        const u = userObj || {};
+        const v = u.is_admin;
+        if (v === true || v === 1) return true;
+        const s = String(v ?? '').trim().toLowerCase();
+        if (s === 'true' || s === '1' || s === 'yes' || s === 'y' || s === '是') return true;
+        const roleStr = String(u.role || u.mgmt_role || '').trim().toLowerCase();
+        return roleStr === 'admin' || roleStr.includes('管理員');
     }
 
     function saveSessionBeforeUpdate() {
@@ -119,49 +129,39 @@
         return Array.from(set);
     }
 
-    // 選完並按「確認切換」後再驗收權限（比照登入權限邏輯，免輸入密碼）
+    // 選完並按「確認切換」後驗收權限
     function verifyStationPermission(targetStation) {
         const nextSt = String(targetStation || '').trim();
         if (!nextSt) return { allowed: false, reason: '未選擇藥局單位' };
 
         const u = window.currentUser || {};
-        if (typeof window.verifyStationSwitchPermission === 'function') {
-            const custom = window.verifyStationSwitchPermission(nextSt, u);
-            if (typeof custom === 'boolean') {
-                return { allowed: custom, reason: custom ? '' : `您的帳號無權限切換至「${nextSt}」` };
-            }
-            if (custom && typeof custom === 'object') {
+
+        // 1. 先判斷 is_admin 是否為是：是則任何單位皆可切換
+        if (isAdminUser(u)) {
+            return { allowed: true, reason: '' };
+        }
+
+        // 2. 非 admin 需為「在職」狀態
+        const statusVal = String(u.status ?? '').trim();
+        if (statusVal && statusVal !== '在職') {
+            return {
+                allowed: false,
+                reason: `目前帳號狀態為「${statusVal}」，僅在職人員可切換作業藥局`
+            };
+        }
+
+        // 3. 藥品管理組僅限所屬單位為「藥品管理組」的人員進入
+        if (nextSt === '藥品管理組') {
+            const deptName = resolveUserDeptName(u);
+            if (!deptName.includes('藥品管理組')) {
                 return {
-                    allowed: Boolean(custom.allowed),
-                    reason: String(custom.reason || `您的帳號無權限切換至「${nextSt}」`)
+                    allowed: false,
+                    reason: `「藥品管理組」僅限所屬單位為藥品管理組的人員進入（目前所屬：${deptName || '未註明'}）`
                 };
             }
         }
 
-        const isAdminOrLead = Boolean(u.is_admin) ||
-            String(u.mgmt_role || '').includes('組長') ||
-            String(u.mgmt_role || '').includes('主管') ||
-            String(u.department || '').includes('藥品管理組');
-
-        if (isAdminOrLead) {
-            return { allowed: true, reason: '' };
-        }
-
-        const dept = String(u.department || '').trim();
-        const loginStation = String(u.station || '').trim();
-
-        if (!dept && !loginStation) {
-            return { allowed: true, reason: '' };
-        }
-
-        if (loginStation === nextSt || dept.includes(nextSt)) {
-            return { allowed: true, reason: '' };
-        }
-
-        return {
-            allowed: false,
-            reason: `您的登入身分／部門（${dept || loginStation || '未註明'}）未開放切換至「${nextSt}」`
-        };
+        return { allowed: true, reason: '' };
     }
 
     async function applyStationChange(nextStation) {
@@ -195,7 +195,7 @@
             if (!cleanPicked || cleanPicked === currentStation) return;
             const check = verifyStationPermission(cleanPicked);
             if (!check.allowed) {
-                window.alert(check.reason || '無此藥局切換權限');
+                window.alert(check.reason || '無權限切換至此單位');
                 return;
             }
             await applyStationChange(cleanPicked);
@@ -240,7 +240,7 @@
         if (!perm.allowed) {
             await Swal.fire({
                 icon: 'error',
-                title: '權限不足，無法切換',
+                title: '無法切換',
                 text: perm.reason || `您的帳號無權限切換至「${chosenStation}」`,
                 confirmButtonText: '確定',
                 confirmButtonColor: '#dc3545'
@@ -343,7 +343,6 @@
             await refreshCurrentTabAfterStationSwitch();
         }
 
-        // 分頁初始化後再確保名字旁工作單位不會被清空
         const deptElAfter = document.getElementById('userDeptDisplay');
         if (deptElAfter && deptName && !String(deptElAfter.textContent || '').trim()) {
             deptElAfter.textContent = deptName;
