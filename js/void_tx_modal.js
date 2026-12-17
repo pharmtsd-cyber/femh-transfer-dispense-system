@@ -260,8 +260,10 @@
     window.canVoidTransactionRow = function (r) {
         if (!r) return false;
         if (r.record_status === '已作廢') return false;
+        const revSt = String(r.review_status || '').trim();
         const sapSt = String(r.sap_status || '').trim();
-        if (sapSt === '已輸入SAP' || sapSt === '已覆核') return false;
+        if (revSt === '已覆核' || revSt === '異常') return false;
+        if (sapSt === '已入SAP' || sapSt === '未入SAP') return false;
         return true;
     };
 
@@ -272,9 +274,19 @@
         if (window.canVoidTransactionRow(r)) {
             return `<button type="button" class="btn btn-sm ${btnClass} py-0 px-2" onclick="${voidClickHandlerJs}">作廢</button>`;
         }
-        if (r && r.sap_status) {
-            return `<span class="badge bg-success">${API.escapeHtml(r.sap_status)}</span>`;
+        const sapSt = String(r?.sap_status || '').trim();
+        if (sapSt === '已入SAP' || sapSt === '未入SAP') {
+            const cls = sapSt === '已入SAP' ? 'bg-success' : 'bg-warning text-dark';
+            return `<span class="badge ${cls}">${API.escapeHtml(sapSt)}</span>`;
+        }
+        const revSt = String(r?.review_status || '').trim();
+        if (revSt === '已覆核' || revSt === '異常') {
+            const cls = revSt === '已覆核' ? 'bg-success' : 'bg-warning text-dark';
+            return `<span class="badge ${cls}">${API.escapeHtml(revSt)}</span>`;
         }
         return '-';
     };
 })();
+```[cite: 12]
+
+如果你要接著改定義 `checkHandoverUnreviewedBlock` 的那支檔案，把那段貼上來我幫你一起對齊。
