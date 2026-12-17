@@ -12,16 +12,21 @@
 
 <header class="academic-header">
     <div class="container-fluid px-3 px-md-4 d-flex justify-content-between align-items-center" style="height: 60px;">
-        <div class="d-flex align-items-center">
-            <button class="btn btn-outline-light btn-sm me-2 hidden" id="sidebarToggleBtn">☰</button>
+        <div class="d-flex align-items-center gap-2 min-w-0">
+            <button class="btn btn-outline-light btn-sm me-1 hidden" id="sidebarToggleBtn">☰</button>
             <h5 class="mb-0 fw-bold tracking-wide text-truncate">亞東紀念醫院 藥學部｜藥品調劑調撥系統</h5>
+            <button type="button" class="btn btn-sm btn-outline-light py-0 px-2 flex-shrink-0" id="headerUpdateSystemBtn" title="保留登入狀態並重新載入最新版本">
+                🔄 更新系統
+            </button>
         </div>
         <div id="headerUserInfo" class="hidden d-flex align-items-center gap-2">
             <div class="form-check form-switch d-none d-md-flex align-items-center border border-light rounded px-2 py-1 bg-white bg-opacity-25">
                 <input class="form-check-input me-2" type="checkbox" id="workModeSwitch" style="cursor: pointer;">
                 <label class="form-check-label text-light fw-bold small" for="workModeSwitch" id="workModeLabel">🔒 個人鎖定模式</label>
             </div>
-            <span class="badge bg-warning text-dark border border-dark" id="userStationBadge">📍</span>
+            <button type="button" class="btn btn-sm btn-warning text-dark border border-dark fw-bold py-0 px-2" id="userStationBadge" title="點選切換作業藥局">
+                📍 藥局
+            </button>
             <span class="badge bg-light text-dark d-none d-sm-inline" id="userRoleBadge">藥師</span>
             <strong id="userNameDisplay" class="small">姓名</strong>
             <span class="d-none d-md-inline small">(<span id="userDeptDisplay">單位</span>)</span>
