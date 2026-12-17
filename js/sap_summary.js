@@ -35,7 +35,7 @@
     // SAP 狀態僅認「已入SAP」、「未入SAP」；其餘皆為「待處理」
     function getSapStatusNormalized(r) {
         if (r && r.record_status === '已作廢') return '已作廢';
-        const raw = String(r?.sap_status || '').trim();
+        const raw = String(r?.sap_status ?? '').trim();
         if (raw === '已入SAP' || raw === '未入SAP') return raw;
         return '待處理';
     }
@@ -340,17 +340,6 @@
         });
 
         return results;
-    }
-
-    function renderSapBadgeHtml(r) {
-        const st = getSapStatusNormalized(r);
-        if (st === '已入SAP') {
-            return '<span class="badge bg-success">已入SAP</span>';
-        }
-        if (st === '未入SAP') {
-            return '<span class="badge bg-warning text-dark">未入SAP</span>';
-        }
-        return '<span class="badge bg-secondary">待處理</span>';
     }
 
     function renderSapGroupedView() {
