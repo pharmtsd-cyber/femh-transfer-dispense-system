@@ -1380,6 +1380,57 @@
         });
     }
 
+function updateReviewProgressModal(doneCount, totalCount, statusLabel = '已覆核') {
+        const safeTotal = Math.max(1, Number(totalCount || 1));
+        const safeDone = Math.min(safeTotal, Math.max(0, Number(doneCount || 0)));
+        const pct = Math.round((safeDone / safeTotal) * 100);
+
+        const barEl = document.getElementById('swalReviewProgressBar');
+        const pctEl = document.getElementById('swalReviewProgressPct');
+        const detailEl = document.getElementById('swalReviewProgressDetail');
+
+        if (barEl) {
+            barEl.style.width = `${pct}%`;
+            barEl.setAttribute('aria-valuenow', String(pct));
+        }
+        if (pctEl) {
+            pctEl.textContent = `${pct}%`;
+        }
+        if (detailEl) {
+            detailEl.textContent = `正在處理「${statusLabel || '退回待處理'}」：已完成 ${safeDone} / ${safeTotal} 筆`;
+        }
+    }
+
+    function openReviewProgressModal(totalCount, statusLabel) {
+        if (typeof Swal === 'undefined' || typeof Swal.fire !== 'function') return;
+        const actionText = statusLabel ? `批次「${statusLabel}」` : '批次「退回待處理」';
+        Swal.fire({
+            title: '作業處理中，請稍後',
+            html: `
+                <div class="text-start small">
+                    <div class="mb-2 fw-bold text-dark">${API.escapeHtml(actionText)}進行中，請勿關閉或重複點擊。</div>
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span id="swalReviewProgressDetail" class="text-muted">準備開始：0 / ${totalCount} 筆</span>
+                        <span id="swalReviewProgressPct" class="fw-bold text-primary font-monospace">0%</span>
+                    </div>
+                    <div class="progress" style="height: 18px;">
+                        <div id="swalReviewProgressBar"
+                            class="progress-bar progress-bar-striped progress-bar-animated bg-primary"
+                            role="progressbar"
+                            style="width: 0%;"
+                            aria-valuenow="0"
+                            aria-valuemin="0"
+                            aria-valuemax="100"></div>
+                    </div>
+                </div>
+            `,
+            allowOutsideClick: false,
+            allowEscapeKey: false,
+            showConfirmButton: false
+        });
+        updateReviewProgressModal(0, totalCount, statusLabel);
+    }
+
     async function updateReviewStatus(ids, reviewStatus, reviewReason) {
         if (isBatchReviewBusy) return;
         const validIds = (ids || []).filter(id => {
@@ -1392,19 +1443,46 @@
             return;
         }
 
+        const chunkSize = 5;
+        const chunks = [];
+        for (let i = 0; i < validIds.length; i += chunkSize) {
+            chunks.push(validIds.slice(i, i + chunkSize));
+        }
+
         isBatchReviewBusy = true;
+        openReviewProgressModal(validIds.length, reviewStatus);
+
         try {
-            await API.post('updateCtrlReviewStatus', {
-                ids: validIds,
-                review_status: reviewStatus,
-                review_reason: reviewReason || '',
-                station: getCurrentStationName(),
-                operator_id: window.currentUser?.empId || '',
-                operator_name: window.currentUser?.name || ''
-            });
+            let processed = 0;
+            for (const batchIds of chunks) {
+                await API.post('updateCtrlReviewStatus', {
+                    ids: batchIds,
+                    review_status: reviewStatus,
+                    review_reason: reviewReason || '',
+                    station: getCurrentStationName(),
+                    operator_id: window.currentUser?.empId || '',
+                    operator_name: window.currentUser?.name || ''
+                });
+                processed += batchIds.length;
+                updateReviewProgressModal(processed, validIds.length, reviewStatus);
+            }
+
             selectedCtrlHistIds.clear();
             await window.fetchCtrlHistoryFromDB();
             await window.refreshHandoverReviewBanner?.();
+
+            if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+                await Swal.fire({
+                    icon: 'success',
+                    title: reviewStatus ? `已完成 ${validIds.length} 筆「${reviewStatus}」` : `已完成 ${validIds.length} 筆「退回待處理」`,
+                    timer: 1100,
+                    showConfirmButton: false
+                });
+            }
+        } catch (err) {
+            if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+                await Swal.fire('覆核未完成', err.message || '無法更新覆核狀態', 'warning');
+            }
         } finally {
             isBatchReviewBusy = false;
         }
