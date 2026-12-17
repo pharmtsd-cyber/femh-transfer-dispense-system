@@ -38,16 +38,66 @@
         return outD.includes('虧損清單') || inD.includes('虧損清單');
     }
 
+    // SAP 狀態僅認「已入SAP」、「未入SAP」；其餘皆為「待處理」
     function getLossStatusNormalized(r) {
         if (r && r.record_status === '已作廢') return '已作廢';
-        const raw = String(r?.sap_status || '').trim();
-        if (!raw || raw === '待處理') return '待處理';
-        return raw;
+        const raw = String(r?.sap_status ?? '').trim();
+        if (raw === '已入SAP' || raw === '未入SAP') return raw;
+        return '待處理';
     }
 
-    function formatLossSapAuditHtml(r) {
+    function formatLossReviewStatusNoteCell(r) {
+        if (r && r.record_status === '已作廢') {
+            return '<span class="badge bg-light text-muted border">免覆核</span>';
+        }
+        const rawSt = String(r?.review_status ?? '').trim();
+        const st = (rawSt === '已覆核' || rawSt === '異常') ? rawSt : '待處理';
+        const note = String(r?.review_reason ?? '').trim();
+        const badge = st === '已覆核'
+            ? '<span class="badge bg-success">已覆核</span>'
+            : (st === '異常'
+                ? '<span class="badge bg-warning text-dark">異常</span>'
+                : '<span class="badge bg-secondary">待處理</span>');
+        return `
+            <div>${badge}</div>
+            ${note ? `<div class="small text-danger mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+        `;
+    }
+
+    function formatLossReviewerUserTimeCell(r) {
+        if (!r || r.record_status === '已作廢') return '<span class="text-muted">-</span>';
+        const rawSt = String(r?.review_status ?? '').trim();
+        if (rawSt !== '已覆核' && rawSt !== '異常') return '<span class="text-muted">-</span>';
+        const opName = String(r?.reviewed_by_name || r?.reviewed_by_id || '').trim();
+        const opTime = toTaipeiTimeStr(r?.reviewed_at || '');
+        if (!opName && !opTime) return '<span class="text-muted">-</span>';
+        return `
+            <div class="small fw-bold text-dark">${API.escapeHtml(opName || '-')}</div>
+            <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
+        `;
+    }
+
+    function formatLossSapStatusNoteCell(r) {
+        if (r && r.record_status === '已作廢') {
+            return '<span class="badge bg-secondary">已作廢</span>';
+        }
         const st = getLossStatusNormalized(r);
-        if (st === '待處理' || st === '已作廢') return '<span class="text-muted">-</span>';
+        const note = String(r?.sap_reason ?? '').trim();
+        const badge = st === '已入SAP'
+            ? '<span class="badge bg-success">已入SAP</span>'
+            : (st === '未入SAP'
+                ? '<span class="badge bg-warning text-dark">未入SAP</span>'
+                : '<span class="badge bg-secondary">待處理</span>');
+        return `
+            <div>${badge}</div>
+            ${note ? `<div class="small text-primary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+        `;
+    }
+
+    function formatLossSapUserTimeCell(r) {
+        if (!r || r.record_status === '已作廢') return '<span class="text-muted">-</span>';
+        const st = getLossStatusNormalized(r);
+        if (st !== '已入SAP' && st !== '未入SAP') return '<span class="text-muted">-</span>';
         const opName = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
         const opTime = toTaipeiTimeStr(r?.sap_updated_at || '');
         if (!opName && !opTime) return '<span class="text-muted">-</span>';
@@ -108,6 +158,15 @@
     function updateLossSelectedLabel() {
         const el = document.getElementById('lossSelectedCountLabel');
         if (el) el.textContent = `已選 ${selectedLossIds.size} 筆明細`;
+    }
+
+    function syncLossActionButtonsLabel() {
+        const doneBtn = document.getElementById('lossBatchMarkDoneBtn');
+        const skipBtn = document.getElementById('lossBatchMarkSkipBtn');
+        const clearBtn = document.getElementById('lossBatchClearBtn');
+        if (doneBtn) doneBtn.textContent = '標記已入SAP';
+        if (skipBtn) skipBtn.textContent = '標記未入SAP';
+        if (clearBtn) clearBtn.textContent = '退回待處理';
     }
 
     function ensureLossZeroOffsetToggleControl() {
@@ -274,19 +333,9 @@
         return results;
     }
 
-    function renderLossSapBadgeHtml(r) {
-        const st = getLossStatusNormalized(r);
-        if (st === '已輸入SAP' || st === '已覆核') {
-            return `<span class="badge bg-success">${API.escapeHtml(st)}</span>`;
-        }
-        if (st === '不輸入SAP' || st === '異常') {
-            return `<span class="badge bg-warning text-dark">${API.escapeHtml(st)}</span>`;
-        }
-        return `<span class="badge bg-secondary">${API.escapeHtml(st)}</span>`;
-    }
-
     function renderLossGroupedView() {
         ensureLossZeroOffsetToggleControl();
+        syncLossActionButtonsLabel();
         const container = document.getElementById('lossGroupedContainer');
         const totalBadge = document.getElementById('lossPageTotalBadge');
         if (!container) return;
@@ -378,9 +427,11 @@
                                             <th class="text-start">藥品名稱</th>
                                             <th>數量</th>
                                             <th>藥師</th>
-                                            <th>SAP 狀態</th>
-                                            <th>SAP 操作人／時間</th>
-                                            <th>備註／原因</th>
+                                            <th>覆核狀態/Note</th>
+                                            <th>覆核人／時間</th>
+                                            <th>SAP狀態/Note</th>
+                                            <th>操作人／時間</th>
+                                            <th>調撥備註</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -393,9 +444,11 @@
                                                 <td class="text-start">${API.escapeHtml(r.drug_name || '')}</td>
                                                 <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                                                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
-                                                <td>${renderLossSapBadgeHtml(r)}</td>
-                                                <td>${formatLossSapAuditHtml(r)}</td>
-                                                <td class="text-start small">${API.escapeHtml(r.sap_reason || r.remark || '-')}</td>
+                                                <td>${formatLossReviewStatusNoteCell(r)}</td>
+                                                <td>${formatLossReviewerUserTimeCell(r)}</td>
+                                                <td>${formatLossSapStatusNoteCell(r)}</td>
+                                                <td>${formatLossSapUserTimeCell(r)}</td>
+                                                <td class="text-start small">${API.escapeHtml(r.remark || '-')}</td>
                                             </tr>
                                         `).join('')}
                                     </tbody>
@@ -555,7 +608,7 @@
             await Swal.fire('請先勾選', '請先勾選要更新 SAP 狀態的明細', 'warning');
             return;
         }
-        const reason = (document.getElementById('lossBatchReasonInput')?.value || '').trim();
+        const reason = sapStatus ? (document.getElementById('lossBatchReasonInput')?.value || '').trim() : '';
 
         isLossBatchUpdating = true;
         try {
@@ -568,7 +621,12 @@
             });
             selectedLossIds.clear();
             await fetchLossList({ keepSelection: false });
-            await Swal.fire({ icon: 'success', title: '已更新 SAP 狀態', timer: 1200, showConfirmButton: false });
+            await Swal.fire({
+                icon: 'success',
+                title: sapStatus ? `已更新為「${sapStatus}」` : '已退回待處理',
+                timer: 1200,
+                showConfirmButton: false
+            });
         } catch (err) {
             await Swal.fire('更新失敗', err.message || '無法更新 SAP 狀態', 'error');
         } finally {
@@ -585,11 +643,13 @@
     }
 
     window.initLossListView = async function () {
+        syncLossActionButtonsLabel();
         await fetchLossList({ keepSelection: false });
     };
 
     document.addEventListener('DOMContentLoaded', () => {
         ensureLossZeroOffsetToggleControl();
+        syncLossActionButtonsLabel();
         document.getElementById('lossSearchBtn')?.addEventListener('click', () => fetchLossList({ keepSelection: false }));
         document.getElementById('lossTodayBtn')?.addEventListener('click', () => {
             const today = getTaipeiTodayStr();
@@ -623,8 +683,8 @@
             updateLossSelectedLabel();
         });
 
-        document.getElementById('lossBatchMarkDoneBtn')?.addEventListener('click', () => batchUpdateLossSapStatus('已輸入SAP'));
-        document.getElementById('lossBatchMarkSkipBtn')?.addEventListener('click', () => batchUpdateLossSapStatus('不輸入SAP'));
+        document.getElementById('lossBatchMarkDoneBtn')?.addEventListener('click', () => batchUpdateLossSapStatus('已入SAP'));
+        document.getElementById('lossBatchMarkSkipBtn')?.addEventListener('click', () => batchUpdateLossSapStatus('未入SAP'));
         document.getElementById('lossBatchClearBtn')?.addEventListener('click', () => batchUpdateLossSapStatus(''));
     });
 })();
