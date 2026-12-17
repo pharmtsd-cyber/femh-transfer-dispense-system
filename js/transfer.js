@@ -302,9 +302,11 @@
         return outD === station || inD === station || st === station;
     }
 
-    function isEnteredSapRecord(r) {
+    function isLockedByAuditOrSap(r) {
+        if (!r) return false;
+        const revSt = String(r?.review_status || '').trim();
         const sapSt = String(r?.sap_status || '').trim();
-        return sapSt === '已輸入SAP' || sapSt === '已覆核';
+        return revSt === '已覆核' || revSt === '異常' || sapSt === '已入SAP' || sapSt === '未入SAP';
     }
 
     function renderActionCellWithSapGuard(r, voidFnName) {
@@ -313,12 +315,15 @@
             return `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showVoidDetailModal('${escapeJsSingleQuote(r.void_name || '')}','${escapeJsSingleQuote(r.void_emp_id || '')}','${escapeJsSingleQuote(voidDt)}','${escapeJsSingleQuote(r.void_reason || '')}')">詳細</button>`;
         }
 
-        if (isEnteredSapRecord(r)) {
+        if (isLockedByAuditOrSap(r)) {
             const sapSt = String(r.sap_status || '').trim();
-            const sapReason = String(r.sap_reason || '').trim();
+            const revSt = String(r.review_status || '').trim();
+            const label = (sapSt === '已入SAP' || sapSt === '未入SAP') ? sapSt : revSt;
+            const cls = (label === '已入SAP' || label === '已覆核') ? 'bg-success' : 'bg-warning text-dark';
+            const note = String((sapSt ? r.sap_reason : r.review_reason) || '').trim();
             return `
-                <div><span class="badge bg-success">${API.escapeHtml(sapSt)}</span></div>
-                ${sapReason ? `<div class="small text-secondary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">備註：${API.escapeHtml(sapReason)}</div>` : ''}
+                <div><span class="badge ${cls}">${API.escapeHtml(label)}</span></div>
+                ${note ? `<div class="small text-secondary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
             `;
         }
 
@@ -594,9 +599,11 @@
                 remark: finalRemark
             };
 
-            if (isPiReturn) {
-                payload.sap_status = '不輸入SAP';
-                payload.sap_reason = '管針調還';
+            if (isPiReturn || isCtrl === 1) {
+                payload.sap_status = '未入SAP';
+                if (isPiReturn) {
+                    payload.sap_reason = '管針調還';
+                }
             }
 
             const createdRes = await API.post('createTransaction', payload);
@@ -724,8 +731,8 @@
     window.voidRecentTransferRecord = async function (id) {
         if (isTransferVoiding) return;
         const target = allTwoDaysTransfers.find(r => String(r.id) === String(id));
-        if (target && isEnteredSapRecord(target)) {
-            await Swal.fire('無法作廢', '此筆紀錄已入 SAP，不可作廢', 'warning');
+        if (target && isLockedByAuditOrSap(target)) {
+            await Swal.fire('無法作廢', '此筆紀錄已有覆核或 SAP 處理進度，不可作廢', 'warning');
             return;
         }
 
