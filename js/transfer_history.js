@@ -19,6 +19,68 @@
         return s.replace('T', ' ').substring(0, 19);
     }
 
+    function formatTransReviewStatusNote(r) {
+        if (r?.record_status === '已作廢') {
+            return '<span class="badge bg-light text-muted border">免覆核</span>';
+        }
+        const rawSt = String(r?.review_status ?? '').trim();
+        const st = (rawSt === '已覆核' || rawSt === '異常') ? rawSt : '待處理';
+        const note = String(r?.review_reason ?? '').trim();
+        const badge = st === '已覆核'
+            ? '<span class="badge bg-success">已覆核</span>'
+            : (st === '異常'
+                ? '<span class="badge bg-warning text-dark">異常</span>'
+                : '<span class="badge bg-secondary">待處理</span>');
+        return `
+            <div>${badge}</div>
+            ${note ? `<div class="small text-danger mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+        `;
+    }
+
+    function formatTransReviewerUserTime(r) {
+        if (!r || r.record_status === '已作廢') return '<span class="text-muted">-</span>';
+        const rawSt = String(r?.review_status ?? '').trim();
+        if (rawSt !== '已覆核' && rawSt !== '異常') return '<span class="text-muted">-</span>';
+        const user = String(r?.reviewed_by_name || r?.reviewed_by_id || '').trim();
+        const time = toTaipeiTimeStr(r?.reviewed_at || '');
+        if (!user && !time) return '<span class="text-muted">-</span>';
+        return `
+            <div class="small fw-bold text-dark">${API.escapeHtml(user || '-')}</div>
+            <div class="font-monospace small text-muted">${API.escapeHtml(time || '-')}</div>
+        `;
+    }
+
+    function formatTransSapStatusNote(r) {
+        if (r?.record_status === '已作廢') {
+            return '<span class="badge bg-secondary">已作廢</span>';
+        }
+        const rawSt = String(r?.sap_status ?? '').trim();
+        const st = (rawSt === '已入SAP' || rawSt === '未入SAP') ? rawSt : '待處理';
+        const note = String(r?.sap_reason ?? '').trim();
+        const badge = st === '已入SAP'
+            ? '<span class="badge bg-success">已入SAP</span>'
+            : (st === '未入SAP'
+                ? '<span class="badge bg-warning text-dark">未入SAP</span>'
+                : '<span class="badge bg-secondary">待處理</span>');
+        return `
+            <div>${badge}</div>
+            ${note ? `<div class="small text-primary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+        `;
+    }
+
+    function formatTransSapUserTime(r) {
+        if (!r || r.record_status === '已作廢') return '<span class="text-muted">-</span>';
+        const rawSt = String(r?.sap_status ?? '').trim();
+        if (rawSt !== '已入SAP' && rawSt !== '未入SAP') return '<span class="text-muted">-</span>';
+        const user = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
+        const time = toTaipeiTimeStr(r?.sap_updated_at || '');
+        if (!user && !time) return '<span class="text-muted">-</span>';
+        return `
+            <div class="small fw-bold text-dark">${API.escapeHtml(user || '-')}</div>
+            <div class="font-monospace small text-muted">${API.escapeHtml(time || '-')}</div>
+        `;
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         const today = getTaipeiTodayStr();
         const sEl = document.getElementById('transHistStartDate');
@@ -36,16 +98,37 @@
         if (!tbody) return;
 
         try {
+            const tableEl = tbody.closest('table');
+            const theadRow = tableEl?.querySelector('thead tr');
+            if (theadRow && !theadRow.dataset.splitAuditCols) {
+                theadRow.dataset.splitAuditCols = '1';
+                theadRow.innerHTML = `
+                    <th>時間（台灣）</th>
+                    <th>流向（撥出 ➔ 撥入）</th>
+                    <th>藥品代碼</th>
+                    <th class="text-start">藥品名稱</th>
+                    <th>數量</th>
+                    <th>藥師</th>
+                    <th>紀錄狀態</th>
+                    <th>覆核狀態/Note</th>
+                    <th>覆核人／時間</th>
+                    <th>SAP狀態/Note</th>
+                    <th>操作人／時間</th>
+                    <th>操作</th>
+                `;
+            }
+
             const rows = await API.get('getTransactions', { startDate, endDate, category: '調撥' });
             const list = Array.isArray(rows) ? rows : [];
             tbody.innerHTML = list.map(r => {
                 const isVoid = r.record_status === '已作廢';
+                const revSt = String(r.review_status || '').trim();
                 const sapSt = String(r.sap_status || '').trim();
-                const lockedBySap = sapSt === '已輸入SAP' || sapSt === '已覆核';
+                const hasProgress = Boolean(revSt || sapSt);
                 const actionHtml = isVoid
                     ? `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="showVoidDetailModal('${API.escapeHtml(r.void_name || '')}','${API.escapeHtml(r.void_emp_id || '')}','${API.escapeHtml(toTaipeiTimeStr(r.updated_at || ''))}','${API.escapeHtml(r.void_reason || '')}')">詳細</button>`
-                    : (lockedBySap
-                        ? `<span class="badge bg-success">${API.escapeHtml(sapSt)}</span>`
+                    : (hasProgress
+                        ? `<span class="badge bg-info text-dark">已處理</span>`
                         : `<button type="button" class="btn btn-sm btn-outline-danger" onclick="voidTxItem(${r.id}, 'trans')">🗑️</button>`);
 
                 return `
@@ -57,10 +140,14 @@
                         <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                         <td>${API.escapeHtml(r.operator_name || '-')}</td>
                         <td>${API.escapeHtml(r.record_status || '正常')}</td>
+                        <td>${formatTransReviewStatusNote(r)}</td>
+                        <td>${formatTransReviewerUserTime(r)}</td>
+                        <td>${formatTransSapStatusNote(r)}</td>
+                        <td>${formatTransSapUserTime(r)}</td>
                         <td>${actionHtml}</td>
                     </tr>
                 `;
-            }).join('') || '<tr><td colspan="8" class="text-muted py-4">查無資料</td></tr>';
+            }).join('') || '<tr><td colspan="12" class="text-muted py-4">查無資料</td></tr>';
         } catch (err) {
             await Swal.fire('查詢失敗', err.message || '無法載入調撥紀錄', 'error');
         }
