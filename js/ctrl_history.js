@@ -336,17 +336,32 @@
         `;
     }
 
-    function formatSapAuditHtml(r) {
+    function formatSapStatusNoteCell(r) {
         const sapSt = String(r?.sap_status || '').trim();
-        if (!sapSt || sapSt === '待處理') return '<span class="text-muted">-</span>';
+        const st = (sapSt === '已入SAP' || sapSt === '未入SAP') ? sapSt : '待處理';
+        const note = String(r?.sap_reason || '').trim();
+        const badge = st === '已入SAP'
+            ? '<span class="badge bg-success">已入SAP</span>'
+            : (st === '未入SAP'
+                ? '<span class="badge bg-warning text-dark">未入SAP</span>'
+                : '<span class="badge bg-secondary">待處理</span>');
+        return `
+            <div>${badge}</div>
+            ${note ? `<div class="small text-primary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+        `;
+    }
+
+    function formatSapUserTimeCell(r) {
+        const sapSt = String(r?.sap_status || '').trim();
+        if (sapSt !== '已入SAP' && sapSt !== '未入SAP') {
+            return '<span class="text-muted">-</span>';
+        }
         const opName = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
         const opTime = toTaipeiStr(r?.sap_updated_at || '');
-        const note = String(r?.sap_reason || '').trim();
+        if (!opName && !opTime) return '<span class="text-muted">-</span>';
         return `
-            <div class="small fw-bold text-primary">${API.escapeHtml(sapSt)}</div>
-            <div class="small text-dark">${API.escapeHtml(opName || '-')}</div>
+            <div class="small fw-bold text-dark">${API.escapeHtml(opName || '-')}</div>
             <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
-            ${note ? `<div class="small text-secondary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
         `;
     }
 
@@ -671,7 +686,8 @@
                 <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
                 <td>${renderStatusBadge(r)}</td>
                 <td>${voided ? '-' : formatReviewerAuditHtml(r)}</td>
-                <td>${voided ? '-' : formatSapAuditHtml(r)}</td>
+                <td>${voided ? '<span class="badge bg-secondary">已作廢</span>' : formatSapStatusNoteCell(r)}</td>
+                <td>${voided ? '-' : formatSapUserTimeCell(r)}</td>
                 <td>${actionBtn}</td>
             </tr>
         `;
@@ -692,9 +708,10 @@
                     <th>結存量</th>
                     <th>藥師</th>
                     <th>紀錄狀態</th>
-                    <th>覆核狀態／Note</th>
+                    <th>覆核狀態/Note</th>
                     <th>覆核人／時間</th>
-                    <th>SAP 狀態／操作人／時間</th>
+                    <th>SAP狀態/Note</th>
+                    <th>操作人／時間</th>
                     <th>操作</th>
                 </tr>
             </thead>
