@@ -4,7 +4,6 @@
     let selectedCtrlDayOffset = 0; // 0: 今日, 1: 昨日
     let selectedCtrlOperator = null;
     let selectedCtrlDrug = null;
-    let parsedCtrlBarcodeData = null;
     let isDispenseSubmitting = false;
     let isDispenseVoiding = false;
     let opActiveIdx = -1;
@@ -78,23 +77,17 @@
         return '';
     }
 
-    function findDuplicateCtrlBarcodeRecord(rawBarcode) {
-        const targetBc = sanitizeBarcodeText(rawBarcode).toUpperCase();
-        if (!targetBc) return null;
-
-        const pool = [
-            ...(Array.isArray(ctrlRowsCache) ? ctrlRowsCache : []),
-            ...(Array.isArray(window.todayCtrlList) ? window.todayCtrlList : [])
-        ];
-
+    function matchDuplicateCtrlBarcodeInRows(rows, targetBc) {
+        const list = Array.isArray(rows) ? rows : [];
         const seenIds = new Set();
-        for (const r of pool) {
+        for (const r of list) {
             if (!r) continue;
             const idKey = r.id !== undefined && r.id !== null ? String(r.id) : `${r.created_at || ''}__${r.raw_barcode || ''}`;
             if (seenIds.has(idKey)) continue;
             seenIds.add(idKey);
 
             if (r.record_status === '已作廢') continue;
+            if (String(r.record_category || '').trim() !== '調劑') continue;
             const rowBc = sanitizeBarcodeText(r.raw_barcode || '').toUpperCase();
             if (rowBc && rowBc === targetBc) {
                 return r;
@@ -103,13 +96,38 @@
         return null;
     }
 
+    async function findDuplicateCtrlBarcodeRecord(rawBarcode) {
+        const targetBc = sanitizeBarcodeText(rawBarcode).toUpperCase();
+        if (!targetBc) return null;
+
+        const localPool = [
+            ...(Array.isArray(ctrlRowsCache) ? ctrlRowsCache : []),
+            ...(Array.isArray(window.todayCtrlList) ? window.todayCtrlList : [])
+        ];
+        const localHit = matchDuplicateCtrlBarcodeInRows(localPool, targetBc);
+        if (localHit) return localHit;
+
+        try {
+            const remoteRows = await API.get('getTransactions', {
+                startDate: getTaipeiDateStr(1),
+                endDate: getTaipeiDateStr(0),
+                category: '調劑',
+                isCtrl: '1'
+            });
+            return matchDuplicateCtrlBarcodeInRows(remoteRows, targetBc);
+        } catch (_) {
+            return null;
+        }
+    }
+
     async function confirmDuplicateCtrlBarcodeOrBlock(rawBarcode, foundDrug) {
-        const dupRow = findDuplicateCtrlBarcodeRecord(rawBarcode);
+        const dupRow = await findDuplicateCtrlBarcodeRecord(rawBarcode);
         if (!dupRow) return true;
 
         const dupTime = toTaipeiTimeStr(dupRow.created_at || '') || '-';
         const dupOp = dupRow.operator_name || '-';
         const dupOrder = dupRow.prescribe_no || dupRow.return_no || '-';
+        const dupStation = String(dupRow.station || '').trim();
 
         const ask = await Swal.fire({
             icon: 'warning',
@@ -118,7 +136,7 @@
                 <div class="text-start small">
                     <div class="mb-2 text-danger fw-bold">此條碼已存在於正常調劑紀錄中，預設阻擋輸入，請確認是否離開。</div>
                     <div class="mb-1"><strong>藥品：</strong>${API.escapeHtml(foundDrug?.inv_code || dupRow.inv_code || '')} - ${API.escapeHtml(foundDrug?.drug_name || dupRow.drug_name || '')}</div>
-                    <div class="mb-1"><strong>前次時間：</strong><span class="font-monospace">${API.escapeHtml(dupTime)}</span></div>
+                    <div class="mb-1"><strong>前次時間：</strong><span class="font-monospace">${API.escapeHtml(dupTime)}</span>${dupStation ? `（${API.escapeHtml(dupStation)}）` : ''}</div>
                     <div class="mb-1"><strong>領藥號／操作人：</strong>${API.escapeHtml(dupOrder)} ／ ${API.escapeHtml(dupOp)}</div>
                     <div class="text-muted text-break"><strong>條碼：</strong><span class="font-monospace">${API.escapeHtml(rawBarcode)}</span></div>
                 </div>
@@ -548,13 +566,6 @@
         }
     }
 
-    function resetCtrlBarcodeConfirm() {
-        parsedCtrlBarcodeData = null;
-        document.getElementById('ctrlBarcodeConfirmSection')?.classList.add('hidden');
-        const qtyEl = document.getElementById('ctrlBarcodeQty');
-        if (qtyEl) qtyEl.value = '';
-    }
-
     function resetManualDispenseFields() {
         selectedCtrlDrug = null;
         drugActiveIdx = -1;
@@ -629,7 +640,6 @@
 
     function syncWorkItemFormLayout() {
         ensureCtrlDrugResetBtn();
-        resetCtrlBarcodeConfirm();
 
         const mode = getIpdSpecialMode();
         const batchSec = document.getElementById('ctrlIpdBatchSection');
@@ -881,10 +891,8 @@
         }
 
         const qtyInp = document.getElementById('ctrlManualQtyInput');
-        const barQtyInp = document.getElementById('ctrlBarcodeQty');
         isDispenseSubmitting = true;
         if (qtyInp) qtyInp.disabled = true;
-        if (barQtyInp) barQtyInp.disabled = true;
 
         let succeeded = false;
         try {
@@ -922,7 +930,6 @@
         } finally {
             isDispenseSubmitting = false;
             if (qtyInp) qtyInp.disabled = false;
-            if (barQtyInp) barQtyInp.disabled = false;
         }
 
         if (succeeded) {
@@ -1087,7 +1094,6 @@
         const stBadge = document.getElementById('ctrlStationDisplay');
         if (stBadge && station) stBadge.textContent = station;
         ensureCtrlDrugResetBtn();
-        resetCtrlBarcodeConfirm();
         syncDefaultCtrlOperator();
         populateCtrlWorkItems(true);
         window.loadTodayCtrlList();
@@ -1158,7 +1164,6 @@
 
         document.getElementById('ctrlModeManual')?.addEventListener('change', () => {
             ensureCtrlDrugResetBtn();
-            resetCtrlBarcodeConfirm();
             document.getElementById('ctrlBarcodeSection')?.classList.add('hidden');
             document.getElementById('ctrlManualSection')?.classList.remove('hidden');
             const pDateEl = document.getElementById('ctrlManualPrescribeDate');
@@ -1169,13 +1174,6 @@
                     renderPiReturnMatches(drugInp?.value || '');
                 }
             }, 0);
-        });
-
-        document.getElementById('ctrlCancelBarcodeBtn')?.addEventListener('click', () => {
-            resetCtrlBarcodeConfirm();
-            const barInp = document.getElementById('ctrlBarcodeInput');
-            if (barInp) barInp.value = '';
-            setTimeout(() => { barInp?.focus(); }, 0);
         });
 
         document.getElementById('ctrlResetOperatorBtn')?.addEventListener('click', () => {
@@ -1345,9 +1343,8 @@
                 return;
             }
 
-            const allowedByLocalDup = await confirmDuplicateCtrlBarcodeOrBlock(raw, found);
-            if (!allowedByLocalDup) {
-                resetCtrlBarcodeConfirm();
+            const allowedByDup = await confirmDuplicateCtrlBarcodeOrBlock(raw, found);
+            if (!allowedByDup) {
                 e.target.value = '';
                 setTimeout(() => { e.target.focus(); }, 0);
                 return;
@@ -1358,7 +1355,6 @@
                 drug_name: found.drug_name || ''
             });
             if (canProceed === false) {
-                resetCtrlBarcodeConfirm();
                 e.target.value = '';
                 setTimeout(() => { e.target.focus(); }, 0);
                 return;
@@ -1368,58 +1364,22 @@
             const patientNo = parts[0] || '';
             const prescribeNo = parts[2] || '';
             const parsedQty = parseInt(parts[3] || '', 10);
-            const defaultQty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
+            const qty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
             const prescribeDate = extractPrescribeDateFromBarcode(raw) || getTaipeiDateStr(0);
-
-            parsedCtrlBarcodeData = {
-                drug: found,
-                rawBarcode: raw,
-                prescribeDate,
-                patientNo,
-                prescribeNo
-            };
-
-            const drugLbl = document.getElementById('ctrlParsedDrug');
-            const patLbl = document.getElementById('ctrlParsedPatient');
-            const preLbl = document.getElementById('ctrlParsedPrescribe');
-            const dateLbl = document.getElementById('ctrlParsedDate');
-            const qtyInp = document.getElementById('ctrlBarcodeQty');
-
-            if (drugLbl) drugLbl.textContent = `${found.inv_code} - ${found.drug_name}`;
-            if (patLbl) patLbl.textContent = patientNo || '-';
-            if (preLbl) preLbl.textContent = prescribeNo || '-';
-            if (dateLbl) dateLbl.textContent = prescribeDate;
-            if (qtyInp) qtyInp.value = String(defaultQty);
-
-            document.getElementById('ctrlBarcodeConfirmSection')?.classList.remove('hidden');
-            setTimeout(() => {
-                qtyInp?.focus();
-                qtyInp?.select?.();
-            }, 0);
-        });
-
-        document.getElementById('ctrlBarcodeQty')?.addEventListener('keydown', async (e) => {
-            if (e.key !== 'Enter') return;
-            e.preventDefault();
-            if (isDispenseSubmitting) return;
-            if (!parsedCtrlBarcodeData?.drug) return;
-            const qty = parseInt(e.target.value, 10);
-            if (isNaN(qty) || qty <= 0) return;
 
             try {
                 const res = await submitCtrlDispense({
-                    drug: parsedCtrlBarcodeData.drug,
+                    drug: found,
                     qty,
                     inputMode: '條碼',
-                    rawBarcode: parsedCtrlBarcodeData.rawBarcode,
-                    prescribeDate: parsedCtrlBarcodeData.prescribeDate,
-                    patientNo: parsedCtrlBarcodeData.patientNo,
-                    prescribeNo: parsedCtrlBarcodeData.prescribeNo
+                    rawBarcode: raw,
+                    prescribeDate,
+                    patientNo,
+                    prescribeNo
                 });
-                resetCtrlBarcodeConfirm();
-                if (!res?.isPublicReset && barInp) {
-                    barInp.value = '';
-                    setTimeout(() => { barInp.focus(); }, 0);
+                e.target.value = '';
+                if (!res?.isPublicReset) {
+                    setTimeout(() => { e.target.focus(); }, 0);
                 }
             } catch (err) {
                 setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
