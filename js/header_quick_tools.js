@@ -1,6 +1,7 @@
 // js/header_quick_tools.js
 (function () {
-    const SESSION_KEY = 'femh_pharmacy_keep_session_v1';
+    const AUTO_RELOGIN_KEY = 'femh_pharmacy_auto_relogin_v1';
+    const SWITCH_STATION_KEY = 'femh_pharmacy_switch_station_v1';
     const DEFAULT_STATIONS = ['門診藥局', '住院藥局', '急診藥局', '調配藥局', '藥品管理組'];
 
     function escapeHtmlSimple(v) {
@@ -23,96 +24,30 @@
         return visibleSection ? visibleSection.id.replace(/^content-/, '') : 'transfer';
     }
 
-    function resolveUserDeptName(userObj) {
-        const u = userObj || {};
-        const deptDom = String(document.getElementById('userDeptDisplay')?.textContent || '').trim();
+    function getCurrentEmpId() {
         return String(
-            u.department ||
-            u.dept ||
-            u.dept_name ||
-            deptDom ||
-            u.station ||
+            window.currentUser?.user_id ||
+            window.currentUser?.empId ||
+            document.getElementById('empIdInput')?.value ||
             ''
         ).trim();
     }
 
-    function isAdminUser(userObj) {
-        const u = userObj || {};
-        const v = u.is_admin;
-        if (v === true || v === 1) return true;
-        const s = String(v ?? '').trim().toLowerCase();
-        if (s === 'true' || s === '1' || s === 'yes' || s === 'y' || s === '是') return true;
-        const roleStr = String(u.role || u.mgmt_role || '').trim().toLowerCase();
-        return roleStr === 'admin' || roleStr.includes('管理員');
+    function getCurrentPassword() {
+        return String(
+            window.currentUser?.password ||
+            window.currentUser?.sec_key ||
+            document.getElementById('pwdInput')?.value ||
+            ''
+        );
     }
 
-    function saveSessionBeforeUpdate() {
-        const curStation = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
-        const deptName = resolveUserDeptName(window.currentUser);
-        const userObj = window.currentUser
-            ? {
-                ...window.currentUser,
-                department: deptName,
-                station: curStation
-            }
-            : (curStation ? { name: '', department: deptName, station: curStation } : null);
-        if (!userObj) return;
-
-        const payload = {
-            savedAt: Date.now(),
-            user: userObj,
-            workMode: window.workMode || 'lock',
-            activeTab: getActiveTabName()
-        };
-        try {
-            sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload));
-        } catch (_) {}
-    }
-
-    async function refreshCurrentTabAfterStationSwitch() {
-        const tab = getActiveTabName();
-        window.applyTransferDefaultDepts?.();
-        if (tab === 'transfer') {
-            window.initTransferModule?.();
-        } else if (tab === 'ctrl-drug') {
-            window.initCtrlDrugSection?.();
-        } else if (tab === 'ctrl-return') {
-            window.initCtrlReturnSection?.();
-        } else if (tab === 'ctrl-history') {
-            await window.fetchCtrlHistoryFromDB?.();
-        } else if (tab === 'ctrl-handover-history') {
-            await window.initCtrlHandoverHistorySection?.();
-        } else if (tab === 'ctrl-handover') {
-            await window.initCtrlHandoverSection?.();
-        } else if (tab === 'ctrl-print-report') {
-            await window.initCtrlPrintReportView?.();
-        } else if (tab === 'ctrl-query-only') {
-            await window.initCtrlQueryOnlySection?.();
-        } else if (tab === 'export-summary') {
-            await window.initExportSummarySection?.();
-        } else if (tab === 'sap-summary') {
-            await window.initSapSummarySection?.();
-        } else if (tab === 'loss-list') {
-            await window.initLossListView?.();
-        } else if (tab === 'ctrl-store-transfer') {
-            await window.initCtrlStoreTransferSection?.();
-        } else if (tab === 'ctrl-amp-pre-sap') {
-            await window.initCtrlAmpPreSapSection?.();
-        }
-    }
-
-    function syncStationBadgeText() {
-        const badge = document.getElementById('userStationBadge');
-        if (!badge) return;
-        const st = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
-        const nextText = st ? `📍 ${st} ▾` : '📍 藥局 ▾';
-        if (badge.textContent !== nextText) {
-            badge.textContent = nextText;
-        }
-        badge.style.cursor = 'pointer';
-        badge.style.pointerEvents = 'auto';
-        badge.style.position = 'relative';
-        badge.style.zIndex = '20';
+    function getCurrentStation() {
+        return String(
+            window.currentUser?.station ||
+            document.getElementById('stationSelect')?.value ||
+            ''
+        ).trim();
     }
 
     function getAllSelectableStations() {
@@ -124,81 +59,79 @@
                 if (v) set.add(v);
             });
         }
-        const curSt = String(window.currentUser?.station || '').trim();
+        const curSt = getCurrentStation();
         if (curSt) set.add(curSt);
         return Array.from(set);
     }
 
-    // 選完並按「確認切換」後驗收權限
-    function verifyStationPermission(targetStation) {
-        const nextSt = String(targetStation || '').trim();
-        if (!nextSt) return { allowed: false, reason: '未選擇藥局單位' };
+    function triggerRealLoginVerification({ station, empId, password }) {
+        const stationSel = document.getElementById('stationSelect');
+        const empInp = document.getElementById('empIdInput');
+        const pwdInp = document.getElementById('pwdInput');
+        const form = document.getElementById('loginForm');
+        const loginBtn = document.getElementById('loginBtn');
 
-        const u = window.currentUser || {};
-
-        // 1. 先判斷 is_admin 是否為是：是則任何單位皆可切換
-        if (isAdminUser(u)) {
-            return { allowed: true, reason: '' };
-        }
-
-        // 2. 非 admin 需為「在職」狀態
-        const statusVal = String(u.status ?? '').trim();
-        if (statusVal && statusVal !== '在職') {
-            return {
-                allowed: false,
-                reason: `目前帳號狀態為「${statusVal}」，僅在職人員可切換作業藥局`
-            };
-        }
-
-        // 3. 藥品管理組僅限所屬單位為「藥品管理組」的人員進入
-        if (nextSt === '藥品管理組') {
-            const deptName = resolveUserDeptName(u);
-            if (!deptName.includes('藥品管理組')) {
-                return {
-                    allowed: false,
-                    reason: `「藥品管理組」僅限所屬單位為藥品管理組的人員進入（目前所屬：${deptName || '未註明'}）`
-                };
-            }
-        }
-
-        return { allowed: true, reason: '' };
-    }
-
-    async function applyStationChange(nextStation) {
-        if (!nextStation) return;
-        if (!window.currentUser) window.currentUser = {};
-        window.currentUser.station = nextStation;
-
-        const stationSelect = document.getElementById('stationSelect');
-        if (stationSelect) {
-            if (!Array.from(stationSelect.options).some(o => o.value === nextStation)) {
+        if (station && stationSel) {
+            if (!Array.from(stationSel.options).some(o => o.value === station)) {
                 const opt = document.createElement('option');
-                opt.value = nextStation;
-                opt.textContent = nextStation;
-                stationSelect.appendChild(opt);
+                opt.value = station;
+                opt.textContent = station;
+                stationSel.appendChild(opt);
             }
-            stationSelect.value = nextStation;
+            stationSel.value = station;
+            stationSel.dispatchEvent(new Event('change', { bubbles: true }));
         }
 
-        syncStationBadgeText();
-        await refreshCurrentTabAfterStationSwitch();
+        if (empInp && empId !== undefined && empId !== null) {
+            empInp.value = String(empId);
+            empInp.dispatchEvent(new Event('input', { bubbles: true }));
+            empInp.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        if (pwdInp && password !== undefined && password !== null) {
+            pwdInp.value = String(password);
+            pwdInp.dispatchEvent(new Event('input', { bubbles: true }));
+            pwdInp.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        if (form && typeof form.requestSubmit === 'function') {
+            form.requestSubmit(loginBtn || undefined);
+        } else if (loginBtn) {
+            loginBtn.click();
+        } else if (form) {
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        }
     }
 
-    async function handleStationBadgeClick() {
-        const selectableStations = getAllSelectableStations();
-        const currentStation = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    function syncStationBadgeText() {
+        const badge = document.getElementById('userStationBadge');
+        if (!badge) return;
+        const st = getCurrentStation();
+        const nextText = st ? `📍 ${st} ▾` : '📍 藥局 ▾';
+        if (badge.textContent !== nextText) {
+            badge.textContent = nextText;
+        }
+        badge.style.cursor = 'pointer';
+        badge.style.pointerEvents = 'auto';
+        badge.style.position = 'relative';
+        badge.style.zIndex = '20';
+    }
 
-        if (typeof Swal === 'undefined' || typeof Swal.fire !== 'function') {
-            const tip = `請輸入要切換的藥局：\n${selectableStations.join('、')}`;
-            const picked = window.prompt(tip, currentStation || selectableStations[0] || '');
-            const cleanPicked = String(picked || '').trim();
-            if (!cleanPicked || cleanPicked === currentStation) return;
-            const check = verifyStationPermission(cleanPicked);
-            if (!check.allowed) {
-                window.alert(check.reason || '無權限切換至此單位');
-                return;
-            }
-            await applyStationChange(cleanPicked);
+    // 1. 點選藥局標籤：彈窗與登入首頁相同模組，員編與密碼隱藏，選好單位後執行登入驗證
+    async function handleStationBadgeClick() {
+        const empId = getCurrentEmpId();
+        const password = getCurrentPassword();
+        const currentStation = getCurrentStation();
+        const selectableStations = getAllSelectableStations();
+
+        if (!empId) {
+            await Swal.fire('缺少登入資訊', '無法取得目前登入者的員工編號，請重新登入。', 'warning');
+            return;
+        }
+
+        if (!password) {
+            await Swal.fire('需重新登入', '目前工作階段未保留密碼，將帶您返回登入首頁。', 'info');
+            document.getElementById('logoutBtn')?.click();
             return;
         }
 
@@ -208,70 +141,82 @@
         }).join('');
 
         const res = await Swal.fire({
-            title: '切換作業藥局',
+            title: '切換作業單位',
             html: `
-                <div class="text-start small">
-                    <div class="mb-2 text-muted">請選擇要切換的藥局單位，按「確認切換」後將驗收權限：</div>
-                    <select id="swalQuickStationSelect" class="form-select form-select-sm fw-bold">
-                        ${optionsHtml}
-                    </select>
-                </div>
+                <form id="swalStationSwitchLoginForm" class="text-start">
+                    <div class="mb-3">
+                        <label for="swalSwitchStationSelect" class="form-label fw-bold">📍 本機作業單位 (藥學部)</label>
+                        <select class="form-select form-select-lg bg-light border-secondary" id="swalSwitchStationSelect">
+                            ${optionsHtml}
+                        </select>
+                    </div>
+                    <div class="mb-3 d-none">
+                        <input type="text" id="swalHiddenEmpId" value="${escapeHtmlSimple(empId)}">
+                    </div>
+                    <div class="mb-3 d-none">
+                        <input type="password" id="swalHiddenPwd" value="${escapeHtmlSimple(password)}">
+                    </div>
+                    <div class="small text-muted">已帶入目前登入者身分，選好單位後按「登入驗證」重新進入。</div>
+                </form>
             `,
             showCancelButton: true,
-            confirmButtonText: '確認切換',
+            confirmButtonText: '登入驗證',
             cancelButtonText: '取消',
             confirmButtonColor: '#0d6efd',
+            didOpen: () => {
+                const popup = Swal.getPopup();
+                const sel = popup?.querySelector('#swalSwitchStationSelect');
+                sel?.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        Swal.clickConfirm();
+                    }
+                });
+                sel?.focus();
+            },
             preConfirm: () => {
-                const val = String(document.getElementById('swalQuickStationSelect')?.value || '').trim();
-                if (!val) {
-                    Swal.showValidationMessage('請選擇藥局單位');
+                const chosen = String(document.getElementById('swalSwitchStationSelect')?.value || '').trim();
+                if (!chosen) {
+                    Swal.showValidationMessage('請選擇作業單位');
                     return false;
                 }
-                return val;
+                return chosen;
             }
         });
 
         if (!res.isConfirmed || !res.value) return;
 
-        const chosenStation = res.value;
-        if (chosenStation === currentStation) return;
+        const targetStation = res.value;
+        try {
+            sessionStorage.setItem(SWITCH_STATION_KEY, JSON.stringify({
+                savedAt: Date.now(),
+                station: targetStation,
+                activeTab: getActiveTabName()
+            }));
+        } catch (_) {}
 
-        const perm = verifyStationPermission(chosenStation);
-        if (!perm.allowed) {
-            await Swal.fire({
-                icon: 'error',
-                title: '無法切換',
-                text: perm.reason || `您的帳號無權限切換至「${chosenStation}」`,
-                confirmButtonText: '確定',
-                confirmButtonColor: '#dc3545'
-            });
-            return;
-        }
+        // 先顯示登入首頁區域並透過真實登入驗證流程進入目標單位
+        document.getElementById('mainSection')?.classList.add('hidden');
+        document.getElementById('loginSection')?.classList.remove('hidden');
 
-        await applyStationChange(chosenStation);
-
-        await Swal.fire({
-            icon: 'success',
-            title: `已切換至「${chosenStation}」`,
-            timer: 1000,
-            showConfirmButton: false
+        triggerRealLoginVerification({
+            station: targetStation,
+            empId,
+            password
         });
     }
 
+    // 2. 更新系統：強制重新載入（Ctrl+F5 / 清快取重載）後，自動填入目前登入者員編與密碼並點選登入驗證
     async function handleUpdateSystemClick() {
-        if (typeof Swal === 'undefined' || typeof Swal.fire !== 'function') {
-            if (!window.confirm('更新至最新版本？（將保留登入狀態）')) return;
-            saveSessionBeforeUpdate();
-            const url = new URL(window.location.href);
-            url.searchParams.set('_v', String(Date.now()));
-            window.location.replace(url.toString());
-            return;
-        }
+        const empId = getCurrentEmpId();
+        const password = getCurrentPassword();
+        const station = getCurrentStation();
+        const activeTab = getActiveTabName();
 
         const confirmRes = await Swal.fire({
             icon: 'question',
             title: '更新至最新版本？',
-            text: '將保留目前登入狀態並重新載入最新程式，不會回到登入畫面。',
+            text: '將強制重新載入最新程式，並自動填入您的員編與密碼執行登入驗證。',
             showCancelButton: true,
             confirmButtonText: '立即更新',
             cancelButtonText: '取消',
@@ -279,19 +224,48 @@
         });
         if (!confirmRes.isConfirmed) return;
 
-        saveSessionBeforeUpdate();
+        if (empId && password) {
+            try {
+                sessionStorage.setItem(AUTO_RELOGIN_KEY, JSON.stringify({
+                    savedAt: Date.now(),
+                    empId,
+                    password,
+                    station,
+                    activeTab
+                }));
+            } catch (_) {}
+        }
+
         const url = new URL(window.location.href);
-        url.searchParams.set('_v', String(Date.now()));
+        url.searchParams.set('_reload', String(Date.now()));
         window.location.replace(url.toString());
     }
 
-    async function tryRestoreSavedSession() {
+    function consumePendingStationTabRestore() {
         let raw = '';
         try {
-            raw = sessionStorage.getItem(SESSION_KEY) || '';
-            if (raw) sessionStorage.removeItem(SESSION_KEY);
+            raw = sessionStorage.getItem(SWITCH_STATION_KEY) || '';
+            if (raw) sessionStorage.removeItem(SWITCH_STATION_KEY);
         } catch (_) {}
+        if (!raw) return;
 
+        try {
+            const parsed = JSON.parse(raw);
+            if (!parsed?.savedAt || (Date.now() - Number(parsed.savedAt)) > 60 * 1000) return;
+            if (parsed.activeTab && typeof window.switchTab === 'function') {
+                setTimeout(() => {
+                    window.switchTab(parsed.activeTab);
+                }, 250);
+            }
+        } catch (_) {}
+    }
+
+    function tryAutoReloginAfterReload() {
+        let raw = '';
+        try {
+            raw = sessionStorage.getItem(AUTO_RELOGIN_KEY) || '';
+            if (raw) sessionStorage.removeItem(AUTO_RELOGIN_KEY);
+        } catch (_) {}
         if (!raw) return;
 
         let parsed = null;
@@ -301,73 +275,42 @@
             return;
         }
 
-        if (!parsed?.user || !parsed?.savedAt || (Date.now() - Number(parsed.savedAt)) > 15 * 60 * 1000) {
+        if (!parsed?.empId || !parsed?.password || !parsed?.savedAt || (Date.now() - Number(parsed.savedAt)) > 2 * 60 * 1000) {
             return;
         }
 
-        const deptName = resolveUserDeptName(parsed.user);
-        parsed.user.department = deptName;
-        window.currentUser = parsed.user;
-        if (parsed.workMode) {
-            window.workMode = parsed.workMode;
+        if (parsed.activeTab) {
+            try {
+                sessionStorage.setItem(SWITCH_STATION_KEY, JSON.stringify({
+                    savedAt: Date.now(),
+                    station: parsed.station || '',
+                    activeTab: parsed.activeTab
+                }));
+            } catch (_) {}
         }
 
-        document.getElementById('loginSection')?.classList.add('hidden');
-        document.getElementById('mainSection')?.classList.remove('hidden');
-        document.getElementById('headerUserInfo')?.classList.remove('hidden');
-        document.getElementById('sidebarToggleBtn')?.classList.remove('hidden');
-
-        const nameEl = document.getElementById('userNameDisplay');
-        const deptEl = document.getElementById('userDeptDisplay');
-        const roleEl = document.getElementById('userRoleBadge');
-        if (nameEl) nameEl.textContent = parsed.user.name || '';
-        if (deptEl) deptEl.textContent = deptName;
-        if (roleEl) roleEl.textContent = parsed.user.mgmt_role || (parsed.user.is_admin ? '管理員' : '藥師');
-
-        const stationSelect = document.getElementById('stationSelect');
-        if (stationSelect && parsed.user.station) {
-            if (!Array.from(stationSelect.options).some(o => o.value === parsed.user.station)) {
-                const opt = document.createElement('option');
-                opt.value = parsed.user.station;
-                opt.textContent = parsed.user.station;
-                stationSelect.appendChild(opt);
+        const attemptLogin = (retryCount = 0) => {
+            const form = document.getElementById('loginForm');
+            const empInp = document.getElementById('empIdInput');
+            const pwdInp = document.getElementById('pwdInput');
+            if (!form || !empInp || !pwdInp) {
+                if (retryCount < 20) {
+                    setTimeout(() => attemptLogin(retryCount + 1), 100);
+                }
+                return;
             }
-            stationSelect.value = parsed.user.station;
-        }
 
-        syncStationBadgeText();
+            document.getElementById('mainSection')?.classList.add('hidden');
+            document.getElementById('loginSection')?.classList.remove('hidden');
 
-        if (parsed.activeTab && typeof window.switchTab === 'function') {
-            await window.switchTab(parsed.activeTab);
-        } else {
-            await refreshCurrentTabAfterStationSwitch();
-        }
-
-        const deptElAfter = document.getElementById('userDeptDisplay');
-        if (deptElAfter && deptName && !String(deptElAfter.textContent || '').trim()) {
-            deptElAfter.textContent = deptName;
-        }
-    }
-
-    function bindDirectHeaderElements() {
-        const updateBtn = document.getElementById('headerUpdateSystemBtn');
-        if (updateBtn && updateBtn.dataset.boundQuickUpdate !== '1') {
-            updateBtn.dataset.boundQuickUpdate = '1';
-            updateBtn.addEventListener('click', (e) => {
-                e.preventDefault();
-                handleUpdateSystemClick();
+            triggerRealLoginVerification({
+                station: parsed.station || '',
+                empId: parsed.empId,
+                password: parsed.password
             });
-        }
+        };
 
-        const badge = document.getElementById('userStationBadge');
-        if (badge && badge.dataset.boundQuickStation !== '1') {
-            badge.dataset.boundQuickStation = '1';
-            badge.addEventListener('click', (e) => {
-                e.preventDefault();
-                handleStationBadgeClick();
-            });
-        }
-        syncStationBadgeText();
+        setTimeout(() => attemptLogin(0), 120);
     }
 
     document.addEventListener('click', (e) => {
@@ -389,17 +332,14 @@
     }, true);
 
     document.addEventListener('DOMContentLoaded', () => {
-        bindDirectHeaderElements();
+        syncStationBadgeText();
+        tryAutoReloginAfterReload();
+        consumePendingStationTabRestore();
 
-        const observer = new MutationObserver(() => bindDirectHeaderElements());
+        const observer = new MutationObserver(() => syncStationBadgeText());
         const headerEl = document.querySelector('header.academic-header') || document.body;
         if (headerEl) {
             observer.observe(headerEl, { childList: true, characterData: true, subtree: true });
         }
-
-        setTimeout(() => {
-            tryRestoreSavedSession();
-            bindDirectHeaderElements();
-        }, 120);
     });
 })();
