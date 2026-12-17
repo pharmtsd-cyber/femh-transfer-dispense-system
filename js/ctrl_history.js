@@ -230,14 +230,6 @@
         return '';
     }
 
-    function isBarcodeReturnRow(r) {
-        if (!isReturnRecord(r)) return false;
-        const mode = String(r?.input_mode || '').trim();
-        if (mode === '手動') return false;
-        if (mode === '條碼' || mode.includes('QR') || mode.includes('條碼')) return true;
-        return Boolean(String(r?.raw_barcode || '').trim());
-    }
-
     function isNonSameDayOpdBarcodeReturn(r) {
         if (getCurrentStationName() !== '門診藥局') return false;
         if (!isReturnRecord(r)) return false;
@@ -317,43 +309,44 @@
         return st === station;
     }
 
+    // 覆核狀態僅認「已覆核」、「異常」；其餘皆為「待處理」
     function getReviewStatusText(r) {
         if (isVoidRow(r)) return '免覆核';
-        const raw = String(r?.sap_status || '').trim();
-        if (isPiReturnRow(r)) {
-            if (raw === '已覆核') return '已覆核';
-            if (raw === '異常') return '異常';
-            if (raw === '單邊已覆核') {
-                const st = getCurrentStationName();
-                const reason = String(r?.sap_reason || '');
-                if ((st && st === String(r.out_dept || '').trim() && reason.includes('[撥出已核]')) ||
-                    (st && st === String(r.in_dept || '').trim() && reason.includes('[撥入已核]'))) {
-                    return '待另一方覆核';
-                }
-                return '待處理';
-            }
-            return '待處理';
-        }
-        if (!raw || raw === '待處理') return '待處理';
-        return raw;
+        const raw = String(r?.review_status ?? '').trim();
+        if (raw === '已覆核' || raw === '異常') return raw;
+        return '待處理';
     }
 
     function isCtrlReviewedOrDone(r) {
         if (!r || isVoidRow(r)) return false;
-        if (isPiReturnRow(r)) {
-            return String(r?.sap_status || '').trim() === '已覆核';
-        }
-        return getReviewStatusText(r) !== '待處理';
+        const st = getReviewStatusText(r);
+        return st === '已覆核' || st === '異常';
     }
 
-    function formatSecondReviewerHtml(r) {
-        if (!isPiReturnRow(r)) return '<span class="text-muted">-</span>';
-        const opName = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
-        const opTime = toTaipeiStr(r?.sap_updated_at || '');
-        if (!opName && !opTime) return '<span class="text-muted">-</span>';
+    function formatReviewerAuditHtml(r) {
+        const st = getReviewStatusText(r);
+        if (st === '待處理' || st === '免覆核') return '<span class="text-muted">-</span>';
+        const opName = String(r?.reviewed_by_name || r?.reviewed_by_id || '').trim();
+        const opTime = toTaipeiStr(r?.reviewed_at || '');
+        const note = String(r?.review_reason || '').trim();
         return `
             <div class="small fw-bold text-dark">${API.escapeHtml(opName || '-')}</div>
             <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
+            ${note ? `<div class="small text-danger mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+        `;
+    }
+
+    function formatSapAuditHtml(r) {
+        const sapSt = String(r?.sap_status || '').trim();
+        if (!sapSt || sapSt === '待處理') return '<span class="text-muted">-</span>';
+        const opName = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
+        const opTime = toTaipeiStr(r?.sap_updated_at || '');
+        const note = String(r?.sap_reason || '').trim();
+        return `
+            <div class="small fw-bold text-primary">${API.escapeHtml(sapSt)}</div>
+            <div class="small text-dark">${API.escapeHtml(opName || '-')}</div>
+            <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
+            ${note ? `<div class="small text-secondary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
         `;
     }
 
@@ -480,6 +473,61 @@
             : 'btn btn-sm btn-outline-primary';
     }
 
+    function ensureBatchReviewActionControls() {
+        const clearBtn = document.getElementById('ctrlHistBatchClearBtn');
+        if (!clearBtn) return;
+
+        clearBtn.textContent = '退回待處理';
+
+        let abnBatchBtn = document.getElementById('ctrlHistBatchAbnormalBtn');
+        if (!abnBatchBtn && clearBtn.parentElement) {
+            abnBatchBtn = document.createElement('button');
+            abnBatchBtn.type = 'button';
+            abnBatchBtn.id = 'ctrlHistBatchAbnormalBtn';
+            abnBatchBtn.className = 'btn btn-sm btn-warning text-dark fw-bold';
+            abnBatchBtn.textContent = '標記異常';
+            clearBtn.insertAdjacentElement('beforebegin', abnBatchBtn);
+        }
+
+        if (abnBatchBtn && abnBatchBtn.dataset.boundBatchAbn !== '1') {
+            abnBatchBtn.dataset.boundBatchAbn = '1';
+            abnBatchBtn.addEventListener('click', async () => {
+                const ids = Array.from(selectedCtrlHistIds);
+                if (!ids.length) {
+                    await Swal.fire('請先勾選紀錄', '請先勾選要標記異常的紀錄', 'warning');
+                    return;
+                }
+                const defaultNote = String(document.getElementById('ctrlHistBatchReasonInput')?.value || '').trim();
+                const ask = await Swal.fire({
+                    title: '批次標記異常',
+                    html: `
+                        <div class="text-start small">
+                            <div class="mb-2">已勾選 <strong>${ids.length}</strong> 筆紀錄，請輸入異常 Note：</div>
+                            <input type="text" id="swalBatchReviewNoteInput" class="form-control form-control-sm" value="${API.escapeHtml(defaultNote)}" placeholder="請輸入異常原因 Note（必填）">
+                        </div>
+                    `,
+                    showCancelButton: true,
+                    confirmButtonText: '確認標記異常',
+                    cancelButtonText: '取消',
+                    confirmButtonColor: '#f59e0b',
+                    preConfirm: () => {
+                        const val = String(document.getElementById('swalBatchReviewNoteInput')?.value || '').trim();
+                        if (!val) {
+                            Swal.showValidationMessage('異常 Note 不可空白');
+                            return false;
+                        }
+                        return val;
+                    }
+                });
+                if (!ask.isConfirmed || !ask.value) return;
+                const reasonInp = document.getElementById('ctrlHistBatchReasonInput');
+                if (reasonInp) reasonInp.value = ask.value;
+                await updateReviewStatus(ids, '異常', ask.value);
+                await Swal.fire({ icon: 'success', title: '已標記為異常', timer: 1100, showConfirmButton: false });
+            });
+        }
+    }
+
     function getCtrlDrugCandidates() {
         const rawList = [
             ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
@@ -552,8 +600,8 @@
                 if (isVoidRow(r)) return false;
                 const curStatus = getReviewStatusText(r);
                 if (revFilter === '待處理') {
-                    if (curStatus !== '待處理' && curStatus !== '待另一方覆核') return false;
-                } else if (revFilter === '已覆核' || revFilter === '已完成') {
+                    if (curStatus !== '待處理') return false;
+                } else if (revFilter === '已完成') {
                     if (!isCtrlReviewedOrDone(r)) return false;
                 } else if (curStatus !== revFilter) {
                     return false;
@@ -567,10 +615,12 @@
         if (isVoidRow(r)) return '<span class="badge bg-light text-muted border">免覆核（已作廢）</span>';
         const st = getReviewStatusText(r);
         if (st === '已覆核') return '<span class="badge bg-success">已覆核</span>';
-        if (st === '待另一方覆核') return '<span class="badge bg-info text-dark">待另一方覆核</span>';
         if (st === '異常') {
-            const title = r.sap_reason ? ` title="${API.escapeHtml(r.sap_reason)}"` : '';
-            return `<span class="badge bg-warning text-dark"${title}>異常</span>`;
+            const note = String(r?.review_reason || '').trim();
+            return `
+                <span class="badge bg-warning text-dark">異常</span>
+                ${note ? `<div class="small text-danger mt-1" style="max-width:150px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+            `;
         }
         return '<span class="badge bg-secondary">待處理</span>';
     }
@@ -619,13 +669,35 @@
                 <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
                 <td><span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
-                <td>
-                    ${renderStatusBadge(r)}
-                    ${!voided && r.sap_reason ? `<div class="small text-muted text-truncate" style="max-width:140px;" title="${API.escapeHtml(r.sap_reason)}">${API.escapeHtml(r.sap_reason)}</div>` : ''}
-                </td>
-                <td>${voided ? '-' : formatSecondReviewerHtml(r)}</td>
+                <td>${renderStatusBadge(r)}</td>
+                <td>${voided ? '-' : formatReviewerAuditHtml(r)}</td>
+                <td>${voided ? '-' : formatSapAuditHtml(r)}</td>
                 <td>${actionBtn}</td>
             </tr>
+        `;
+    }
+
+    function getDetailTableHead() {
+        return `
+            <thead class="table-light">
+                <tr>
+                    <th style="width:36px;">選</th>
+                    <th>時間（台灣）</th>
+                    <th>作業／項目</th>
+                    <th>處方日期</th>
+                    <th>領藥號/退藥號</th>
+                    <th>病歷號</th>
+                    <th>藥品</th>
+                    <th>數量</th>
+                    <th>結存量</th>
+                    <th>藥師</th>
+                    <th>紀錄狀態</th>
+                    <th>覆核狀態／Note</th>
+                    <th>覆核人／時間</th>
+                    <th>SAP 狀態／操作人／時間</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
         `;
     }
 
@@ -723,6 +795,7 @@
     function syncModeButtonsLabel() {
         ensureShiftModeButton();
         ensureExpandCollapseButtons();
+        ensureBatchReviewActionControls();
         hideModeSideBadges();
 
         const shiftBtn = document.getElementById('ctrlHistModeShiftBtn');
@@ -782,8 +855,8 @@
                 <div class="text-start small">
                     <div class="mb-2"><strong>藥品：</strong>${API.escapeHtml(row.drug_name || '')}</div>
                     <div class="mb-2"><strong>當班結存（理論）：</strong><span class="fw-bold text-primary">${row.current_balance}</span></div>
-                    <label for="swalShiftAbnReason" class="form-label fw-bold text-danger mb-1">差異／交班理由（必填）：</label>
-                    <input type="text" id="swalShiftAbnReason" class="form-control form-control-sm" value="${API.escapeHtml(currentReason)}" placeholder="請輸入差異原因或交班理由">
+                    <label for="swalShiftAbnReason" class="form-label fw-bold text-danger mb-1">差異／交班 Note（必填）：</label>
+                    <input type="text" id="swalShiftAbnReason" class="form-control form-control-sm" value="${API.escapeHtml(currentReason)}" placeholder="請輸入差異原因或交班 Note">
                 </div>
             `,
             showCancelButton: true,
@@ -793,7 +866,7 @@
             preConfirm: () => {
                 const reason = String(document.getElementById('swalShiftAbnReason')?.value || '').trim();
                 if (!reason) {
-                    Swal.showValidationMessage('請先輸入差異／交班理由');
+                    Swal.showValidationMessage('請先輸入差異／交班 Note');
                     return false;
                 }
                 return reason;
@@ -841,7 +914,7 @@
         if (diffBox) {
             if (diff !== 0) {
                 const sign = diff > 0 ? `+${diff}` : `${diff}`;
-                const rText = shiftAbnormalReasonMap[key] ? `｜理由：${shiftAbnormalReasonMap[key]}` : '';
+                const rText = shiftAbnormalReasonMap[key] ? `｜Note：${shiftAbnormalReasonMap[key]}` : '';
                 diffBox.innerHTML = `<span class="badge bg-warning text-dark">差 ${API.escapeHtml(sign)}</span>${rText ? `<div class="small text-danger mt-1">${API.escapeHtml(rText)}</div>` : ''}`;
                 diffBox.classList.remove('hidden');
             } else {
@@ -905,29 +978,6 @@
                 abnormalUnlocked: isUnlockedByAbnormal
             };
         });
-    }
-
-    function getDetailTableHead() {
-        return `
-            <thead class="table-light">
-                <tr>
-                    <th style="width:36px;">選</th>
-                    <th>時間（台灣）</th>
-                    <th>作業／項目</th>
-                    <th>處方日期</th>
-                    <th>領藥號/退藥號</th>
-                    <th>病歷號</th>
-                    <th>藥品</th>
-                    <th>數量</th>
-                    <th>結存量</th>
-                    <th>藥師</th>
-                    <th>紀錄狀態</th>
-                    <th>覆核狀態</th>
-                    <th>SAP 操作人／時間</th>
-                    <th>操作</th>
-                </tr>
-            </thead>
-        `;
     }
 
     function renderShiftModeView() {
@@ -1003,7 +1053,7 @@
 
             const diffBadgeHtml = `<div id="shiftDiffBadge_${API.escapeHtml(invUpper)}" class="mt-1 ${hasDiff ? '' : 'hidden'}">
                 <span class="badge bg-warning text-dark">${API.escapeHtml(hasDiff ? `差 ${diff > 0 ? '+' + diff : diff}` : '')}</span>
-                ${reasonText ? `<div class="small text-danger mt-1">交班理由：${API.escapeHtml(reasonText)}</div>` : ''}
+                ${reasonText ? `<div class="small text-danger mt-1">Note：${API.escapeHtml(reasonText)}</div>` : ''}
             </div>`;
 
             const abnBtnLabel = (row.abnormalUnlocked || hasDiff) ? '已標記異常' : '標記異常';
@@ -1389,8 +1439,8 @@
                         <input type="password" id="swalAbnPwdInput" class="form-control form-control-sm" autocomplete="new-password">
                     </div>
                     <div>
-                        <label for="swalAbnReasonInput" class="form-label fw-bold text-danger mb-1">異常原因說明（不可空白）：</label>
-                        <input type="text" id="swalAbnReasonInput" class="form-control form-control-sm" autocomplete="off" value="${API.escapeHtml(row.sap_reason || '')}">
+                        <label for="swalAbnReasonInput" class="form-label fw-bold text-danger mb-1">異常 Note 說明（不可空白）：</label>
+                        <input type="text" id="swalAbnReasonInput" class="form-control form-control-sm" autocomplete="off" value="${API.escapeHtml(row.review_reason || '')}">
                     </div>
                 </div>
             `,
@@ -1483,7 +1533,7 @@
                     return false;
                 }
                 if (!reason) {
-                    Swal.showValidationMessage('異常原因說明不可空白');
+                    Swal.showValidationMessage('異常 Note 說明不可空白');
                     return false;
                 }
                 return { empId: selectedOp.empId, name: selectedOp.name, password: pwd, reason };
@@ -1514,6 +1564,7 @@
         bindCtrlDrugFuzzyFilter();
         ensureShiftModeButton();
         ensureExpandCollapseButtons();
+        ensureBatchReviewActionControls();
         hideModeSideBadges();
 
         const station = getCurrentStationName();
@@ -1599,13 +1650,31 @@
             Swal.fire('無資料可匯出', '目前篩選條件下沒有紀錄', 'info');
             return;
         }
-        const headers = ['時間（台灣）', '分類', '項目', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
+        const headers = ['時間（台灣）', '分類', '項目', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態', '覆核 Note', '覆核人', '覆核時間', 'SAP 狀態', 'SAP Note', 'SAP 操作人', 'SAP 時間'];
         const csvLines = [headers.join(',')].concat(rows.map(r => {
             const voided = isVoidRow(r);
             const balCsv = voided ? '-' : (r.balance_after ?? '-');
             return [
-                toTaipeiStr(r.created_at), classifyCtrlCategory(r), r.action_type, getDisplayPrescribeDateText(r), getOrderNoText(r), getPatientNoText(r),
-                r.inv_code, r.drug_name, r.quantity, balCsv, r.operator_name, r.record_status, getReviewStatusText(r), voided ? '' : r.sap_reason
+                toTaipeiStr(r.created_at),
+                classifyCtrlCategory(r),
+                r.action_type,
+                getDisplayPrescribeDateText(r),
+                getOrderNoText(r),
+                getPatientNoText(r),
+                r.inv_code,
+                r.drug_name,
+                r.quantity,
+                balCsv,
+                r.operator_name,
+                r.record_status,
+                getReviewStatusText(r),
+                voided ? '' : (r.review_reason || ''),
+                voided ? '' : (r.reviewed_by_name || r.reviewed_by_id || ''),
+                voided ? '' : toTaipeiStr(r.reviewed_at || ''),
+                voided ? '' : (r.sap_status || ''),
+                voided ? '' : (r.sap_reason || ''),
+                voided ? '' : (r.sap_updated_by_name || r.sap_updated_by_id || ''),
+                voided ? '' : toTaipeiStr(r.sap_updated_at || '')
             ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
         }));
 
@@ -1661,6 +1730,7 @@
         bindCtrlDrugFuzzyFilter();
         ensureShiftModeButton();
         ensureExpandCollapseButtons();
+        ensureBatchReviewActionControls();
         hideModeSideBadges();
         syncModeButtonsLabel();
         ensureReviewRangeButtons();
@@ -1736,12 +1806,12 @@
             updateSelectedCountUI();
         });
 
-        document.getElementById('ctrlHistBatchApproveBtn')?.addEventListener('click', () => {
+        document.getElementById('ctrlHistBatchApproveBtn')?.addEventListener('click', async () => {
             const reason = String(document.getElementById('ctrlHistBatchReasonInput')?.value || '').trim();
-            updateReviewStatus(Array.from(selectedCtrlHistIds), '已覆核', reason);
+            await updateReviewStatus(Array.from(selectedCtrlHistIds), '已覆核', reason);
         });
-        document.getElementById('ctrlHistBatchClearBtn')?.addEventListener('click', () => {
-            updateReviewStatus(Array.from(selectedCtrlHistIds), '', '');
+        document.getElementById('ctrlHistBatchClearBtn')?.addEventListener('click', async () => {
+            await updateReviewStatus(Array.from(selectedCtrlHistIds), '', '');
         });
     });
 })();
