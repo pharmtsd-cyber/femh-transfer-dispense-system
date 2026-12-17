@@ -1485,19 +1485,31 @@ function updateReviewProgressModal(doneCount, totalCount, statusLabel = '已覆�
             }
 
             selectedCtrlHistIds.clear();
-            await window.fetchCtrlHistoryFromDB();
-            await window.refreshHandoverReviewBanner?.();
+
+            try {
+                await window.fetchCtrlHistoryFromDB();
+            } catch (refreshErr) {
+                console.warn('重新載入覆核列表失敗:', refreshErr);
+            }
+
+            try {
+                await window.refreshHandoverReviewBanner?.();
+            } catch (bannerErr) {
+                console.warn('更新交接覆核提示失敗:', bannerErr);
+            }
 
             if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+                Swal.close();
                 await Swal.fire({
                     icon: 'success',
                     title: reviewStatus ? `已完成 ${validIds.length} 筆「${reviewStatus}」` : `已完成 ${validIds.length} 筆「退回待處理」`,
-                    timer: 1100,
+                    timer: 1200,
                     showConfirmButton: false
                 });
             }
         } catch (err) {
             if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+                Swal.close();
                 await Swal.fire('覆核未完成', err.message || '無法更新覆核狀態', 'warning');
             }
         } finally {
