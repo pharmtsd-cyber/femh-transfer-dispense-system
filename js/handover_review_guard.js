@@ -1,14 +1,12 @@
 // js/handover_review_guard.js
 (function () {
-    const DONE_STATUS_SET = new Set(['已覆核', '異常', '已輸入SAP', '不輸入SAP']);
+    const REVIEW_DONE_SET = new Set(['已覆核', '異常']);
 
     function isTransactionReviewDone(r) {
-        const st = String(r?.sap_status || '').trim();
-        const act = String(r?.action_type || '').trim();
-        if (act === '管針調還') {
-            return st === '已覆核';
-        }
-        return DONE_STATUS_SET.has(st);
+        if (!r) return true;
+        if (String(r.record_status || '').trim() === '已作廢') return true;
+        const st = String(r.review_status ?? '').trim();
+        return REVIEW_DONE_SET.has(st);
     }
 
     function getDefaultPeriod() {
@@ -79,8 +77,8 @@
         if (info.unreviewedCount > 0) {
             const go = await Swal.fire({
                 icon: 'warning',
-                title: '尚有未完成紀錄',
-                text: `交接統計區間內仍有 ${info.unreviewedCount} 筆管制藥紀錄尚未完成覆核／入 SAP，請先處理後再封存。`,
+                title: '尚有未覆核紀錄',
+                text: `交接統計區間內仍有 ${info.unreviewedCount} 筆管制藥紀錄尚未完成覆核，請先處理後再封存。`,
                 showCancelButton: true,
                 confirmButtonText: '前往覆核',
                 cancelButtonText: '留在交接頁',
