@@ -69,6 +69,20 @@
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
+    function getReviewStatusText(r) {
+        if (r?.record_status === '已作廢') return '免覆核';
+        const raw = String(r?.review_status ?? '').trim();
+        if (raw === '已覆核' || raw === '異常') return raw;
+        return '待處理';
+    }
+
+    function getSapStatusText(r) {
+        if (r?.record_status === '已作廢') return '已作廢';
+        const raw = String(r?.sap_status ?? '').trim();
+        if (raw === '已入SAP' || raw === '未入SAP') return raw;
+        return '待處理';
+    }
+
     function getRecordEffectiveTime(rec) {
         if (!rec) return '';
         return toTaipeiTimeStr(rec.locked_end || rec.completed_at || rec.created_at || '');
@@ -142,7 +156,6 @@
             })
             .sort((a, b) => getRecordEffectiveTime(a).localeCompare(getRecordEffectiveTime(b)));
 
-        // 找當日最早一筆有快照的交接單，取其 prev_balance 作為當日「前班結存」
         let dayOpening = fallbackOpeningBalance;
         for (const h of dayHandovers) {
             if (!Array.isArray(h.snapshot)) continue;
@@ -158,7 +171,6 @@
             }
         }
 
-        // 若當日有已完成交接單快照，把當日已完成交接單的進出加總拼起來；否則統計當日正常交易
         const doneDayHandovers = dayHandovers.filter(
             h => String(h.check_status || '').trim() === '已完成' && Array.isArray(h.snapshot)
         );
@@ -173,7 +185,7 @@
                 );
                 if (!snapItem) return;
                 const tr = Number(snapItem.transfer_qty ?? 0);
-                const dp = Number(snapItem.dispense_qty ?? 0); // 調劑耗用通常為負數
+                const dp = Number(snapItem.dispense_qty ?? 0);
                 const ret = Number(snapItem.non_same_day_return_qty ?? 0);
                 if (tr > 0) inSum += tr;
                 else if (tr < 0) outSum += Math.abs(tr);
@@ -514,6 +526,7 @@
                 const workLabel = t.record_category === '調撥'
                     ? `${t.action_type || '調撥'} (${t.out_dept || '-'}➔${t.in_dept || '-'})`
                     : (t.action_type || (io.isReturn ? '退藥' : '調劑'));
+                const noteText = t.remark || t.review_reason || t.sap_reason || '-';
 
                 return `
                     <tr class="${zebraCls}">
@@ -528,7 +541,7 @@
                         <td class="right">${io.inQty > 0 ? io.inQty : '-'}</td>
                         <td class="right">${io.outQty > 0 ? io.outQty : '-'}</td>
                         <td class="right bold bal-col">${esc(balVal)}</td>
-                        <td class="left small-tx">${esc(t.sap_reason || t.remark || '-')}</td>
+                        <td class="left small-tx">${esc(noteText)}</td>
                     </tr>
                 `;
             }).join('');
@@ -833,13 +846,19 @@
             return;
         }
         const todayStr = getTaipeiTodayStr();
-        const headers = ['時間（台灣）', '撥出單位', '撥入單位', '領藥號/退藥號', '病歷號', '處方日期', '藥品代碼', '藥品名稱', '數量', '藥師', 'SAP狀態', '紀錄狀態'];
+        const headers = [
+            '時間（台灣）', '撥出單位', '撥入單位', '領藥號/退藥號', '病歷號', '處方日期',
+            '藥品代碼', '藥品名稱', '數量', '藥師',
+            '覆核狀態', '覆核 Note', '覆核人', '覆核時間',
+            'SAP 狀態', 'SAP Note', 'SAP 操作人', 'SAP 時間',
+            '紀錄狀態'
+        ];
         const csvRows = list.map(r => {
+            const voided = r.record_status === '已作廢';
             const isReturn = String(r.action_type || '').includes('退藥') || Number(r.quantity) > 0;
             const orderNo = String((isReturn ? (r.return_no || r.prescribe_no) : (r.prescribe_no || r.return_no)) || '').trim() || '-';
             const pDate = String(r.prescribe_date || '').trim();
             const nonToday = (!pDate || pDate === todayStr) ? '-' : pDate;
-            const sapLabel = r.record_status === '已作廢' ? '已作廢' : ((r.sap_status || '').trim() || '待處理');
             return [
                 toTaipeiTimeStr(r.created_at),
                 r.out_dept || '',
@@ -851,7 +870,14 @@
                 r.drug_name || '',
                 r.quantity ?? '',
                 r.operator_name || '',
-                sapLabel,
+                getReviewStatusText(r),
+                voided ? '' : (r.review_reason || ''),
+                voided ? '' : (r.reviewed_by_name || r.reviewed_by_id || ''),
+                voided ? '' : toTaipeiTimeStr(r.reviewed_at || ''),
+                getSapStatusText(r),
+                voided ? '' : (r.sap_reason || ''),
+                voided ? '' : (r.sap_updated_by_name || r.sap_updated_by_id || ''),
+                voided ? '' : toTaipeiTimeStr(r.sap_updated_at || ''),
                 r.record_status || '正常'
             ];
         });
@@ -865,9 +891,14 @@
             return;
         }
         const todayStr = getTaipeiTodayStr();
-        const headers = ['時間（台灣）', '撥出單位', '撥入單位', '藥品代碼', '批價代碼', '藥品名稱', '數量', '藥師', 'SAP狀態', '備註'];
+        const headers = [
+            '時間（台灣）', '撥出單位', '撥入單位', '藥品代碼', '批價代碼', '藥品名稱', '數量', '藥師',
+            '覆核狀態', '覆核 Note', '覆核人', '覆核時間',
+            'SAP 狀態', 'SAP Note', 'SAP 操作人', 'SAP 時間',
+            '調撥備註', '紀錄狀態'
+        ];
         const csvRows = list.map(r => {
-            const st = r.record_status === '已作廢' ? '已作廢' : ((r.sap_status || '').trim() || '待處理');
+            const voided = r.record_status === '已作廢';
             return [
                 toTaipeiTimeStr(r.created_at),
                 r.out_dept || '',
@@ -877,8 +908,16 @@
                 r.drug_name || '',
                 r.quantity ?? '',
                 r.operator_name || '',
-                st,
-                r.sap_reason || r.remark || ''
+                getReviewStatusText(r),
+                voided ? '' : (r.review_reason || ''),
+                voided ? '' : (r.reviewed_by_name || r.reviewed_by_id || ''),
+                voided ? '' : toTaipeiTimeStr(r.reviewed_at || ''),
+                getSapStatusText(r),
+                voided ? '' : (r.sap_reason || ''),
+                voided ? '' : (r.sap_updated_by_name || r.sap_updated_by_id || ''),
+                voided ? '' : toTaipeiTimeStr(r.sap_updated_at || ''),
+                r.remark || '',
+                r.record_status || '正常'
             ];
         });
         triggerCsvDownload(`藥庫SAP登帳匯總_${todayStr}.csv`, headers, csvRows);
@@ -891,7 +930,12 @@
             return;
         }
         const todayStr = getTaipeiTodayStr();
-        const headers = ['時間（台灣）', '分類', '項目', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態', '覆核備註'];
+        const headers = [
+            '時間（台灣）', '分類', '項目', '處方日期', '領藥號/退藥號', '病歷號',
+            '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態',
+            '覆核狀態', '覆核 Note', '覆核人', '覆核時間',
+            'SAP 狀態', 'SAP Note', 'SAP 操作人', 'SAP 時間'
+        ];
         const csvRows = list.map(r => {
             const voided = r.record_status === '已作廢';
             const cat = String(r.record_category || '').trim() === '調撥' || String(r.action_type || '').includes('調撥')
@@ -902,7 +946,6 @@
             const pDate = String(r.prescribe_date || '').trim();
             const nonToday = (!pDate || pDate === todayStr) ? '-' : pDate;
             const balCsv = voided ? '-' : (r.balance_after ?? '-');
-            const revText = voided ? '免覆核' : ((r.sap_status || '').trim() || '待處理');
             return [
                 toTaipeiTimeStr(r.created_at),
                 cat,
@@ -916,8 +959,14 @@
                 balCsv,
                 r.operator_name || '',
                 r.record_status || '正常',
-                revText,
-                voided ? '' : (r.sap_reason || '')
+                getReviewStatusText(r),
+                voided ? '' : (r.review_reason || ''),
+                voided ? '' : (r.reviewed_by_name || r.reviewed_by_id || ''),
+                voided ? '' : toTaipeiTimeStr(r.reviewed_at || ''),
+                getSapStatusText(r),
+                voided ? '' : (r.sap_reason || ''),
+                voided ? '' : (r.sap_updated_by_name || r.sap_updated_by_id || ''),
+                voided ? '' : toTaipeiTimeStr(r.sap_updated_at || '')
             ];
         });
         const station = getCurrentStationName() || '全部';
@@ -931,7 +980,11 @@
             return;
         }
         const todayStr = getTaipeiTodayStr();
-        const headers = ['班別分段', '時間（台灣）', '單位', '撥出', '撥入', '作業類別', '工作項目', '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態', '覆核狀態'];
+        const headers = [
+            '班別分段', '時間（台灣）', '單位', '撥出', '撥入', '作業類別', '工作項目',
+            '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量',
+            '藥師', '紀錄狀態', '覆核狀態', '覆核 Note', '覆核人', '覆核時間'
+        ];
         const csvRows = list.map(r => {
             const voided = r.record_status === '已作廢';
             const cat = String(r.record_category || '').trim() === '調撥' || String(r.action_type || '').includes('調撥')
@@ -942,7 +995,6 @@
             const pDate = String(r.prescribe_date || '').trim();
             const nonToday = (!pDate || pDate === todayStr) ? '-' : pDate;
             const balCsv = voided ? '-' : (r.balance_after ?? '-');
-            const revText = voided ? '免覆核' : ((r.sap_status || '').trim() || '待處理');
             const seg = typeof resolveShiftSegmentFn === 'function' ? resolveShiftSegmentFn(r) : '其他／未分班';
             return [
                 seg,
@@ -961,7 +1013,10 @@
                 balCsv,
                 r.operator_name || '',
                 r.record_status || '正常',
-                revText
+                getReviewStatusText(r),
+                voided ? '' : (r.review_reason || ''),
+                voided ? '' : (r.reviewed_by_name || r.reviewed_by_id || ''),
+                voided ? '' : toTaipeiTimeStr(r.reviewed_at || '')
             ];
         });
         triggerCsvDownload(`管制藥紀錄查詢_${todayStr}.csv`, headers, csvRows);
