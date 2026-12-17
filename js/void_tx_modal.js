@@ -287,6 +287,3 @@
         return '-';
     };
 })();
-```[cite: 12]
-
-如果你要接著改定義 `checkHandoverUnreviewedBlock` 的那支檔案，把那段貼上來我幫你一起對齊。
