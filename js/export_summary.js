@@ -66,32 +66,91 @@
         return `${r.out_dept || '-'} ➔ ${r.in_dept || '-'}`;
     }
 
-    function getSapLabel(r) {
-        if (r.record_status === '已作廢') return '已作廢';
-        return (r.sap_status || '').trim() || '待處理';
+    // 覆核狀態僅認「已覆核」、「異常」；其餘皆為「待處理」
+    function getReviewLabel(r) {
+        if (r?.record_status === '已作廢') return '免覆核';
+        const raw = String(r?.review_status ?? '').trim();
+        if (raw === '已覆核' || raw === '異常') return raw;
+        return '待處理';
     }
 
-    function isLockedBySap(r) {
-        const sapSt = String(r?.sap_status || '').trim();
-        return sapSt === '已輸入SAP' || sapSt === '已覆核';
+    // SAP 狀態僅認「已入SAP」、「未入SAP」；其餘皆為「待處理」
+    function getSapLabel(r) {
+        if (r?.record_status === '已作廢') return '已作廢';
+        const raw = String(r?.sap_status ?? '').trim();
+        if (raw === '已入SAP' || raw === '未入SAP') return raw;
+        return '待處理';
+    }
+
+    function isLockedByAuditOrSap(r) {
+        if (!r) return false;
+        const revSt = String(r?.review_status ?? '').trim();
+        const sapSt = String(r?.sap_status ?? '').trim();
+        return revSt === '已覆核' || revSt === '異常' || sapSt === '已入SAP' || sapSt === '未入SAP';
     }
 
     function isSelectableRow(r) {
-        return Boolean(r && r.record_status !== '已作廢' && !isLockedBySap(r));
+        return Boolean(r && r.record_status !== '已作廢' && !isLockedByAuditOrSap(r));
     }
 
-    function renderSapBadgeHtml(r) {
-        if (r.record_status === '已作廢') {
+    function formatExportReviewStatusNoteCell(r) {
+        if (r && r.record_status === '已作廢') {
+            return '<span class="badge bg-light text-muted border">免覆核</span>';
+        }
+        const st = getReviewLabel(r);
+        const note = String(r?.review_reason ?? '').trim();
+        const badge = st === '已覆核'
+            ? '<span class="badge bg-success">已覆核</span>'
+            : (st === '異常'
+                ? '<span class="badge bg-warning text-dark">異常</span>'
+                : '<span class="badge bg-secondary">待處理</span>');
+        return `
+            <div>${badge}</div>
+            ${note ? `<div class="small text-danger mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+        `;
+    }
+
+    function formatExportReviewerUserTimeCell(r) {
+        if (!r || r.record_status === '已作廢') return '<span class="text-muted">-</span>';
+        const st = getReviewLabel(r);
+        if (st !== '已覆核' && st !== '異常') return '<span class="text-muted">-</span>';
+        const opName = String(r?.reviewed_by_name || r?.reviewed_by_id || '').trim();
+        const opTime = toTaipeiTimeStr(r?.reviewed_at || '');
+        if (!opName && !opTime) return '<span class="text-muted">-</span>';
+        return `
+            <div class="small fw-bold text-dark">${API.escapeHtml(opName || '-')}</div>
+            <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
+        `;
+    }
+
+    function formatExportSapStatusNoteCell(r) {
+        if (r && r.record_status === '已作廢') {
             return '<span class="badge bg-secondary">已作廢</span>';
         }
         const st = getSapLabel(r);
-        if (st === '已覆核' || st === '已輸入SAP') {
-            return `<span class="badge bg-success">${API.escapeHtml(st)}</span>`;
-        }
-        if (st === '不輸入SAP' || st === '異常') {
-            return `<span class="badge bg-warning text-dark">${API.escapeHtml(st)}</span>`;
-        }
-        return `<span class="badge bg-secondary">${API.escapeHtml(st)}</span>`;
+        const note = String(r?.sap_reason ?? '').trim();
+        const badge = st === '已入SAP'
+            ? '<span class="badge bg-success">已入SAP</span>'
+            : (st === '未入SAP'
+                ? '<span class="badge bg-warning text-dark">未入SAP</span>'
+                : '<span class="badge bg-secondary">待處理</span>');
+        return `
+            <div>${badge}</div>
+            ${note ? `<div class="small text-primary mt-1" style="max-width:160px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+        `;
+    }
+
+    function formatExportSapUserTimeCell(r) {
+        if (!r || r.record_status === '已作廢') return '<span class="text-muted">-</span>';
+        const st = getSapLabel(r);
+        if (st !== '已入SAP' && st !== '未入SAP') return '<span class="text-muted">-</span>';
+        const opName = String(r?.sap_updated_by_name || r?.sap_updated_by_id || '').trim();
+        const opTime = toTaipeiTimeStr(r?.sap_updated_at || '');
+        if (!opName && !opTime) return '<span class="text-muted">-</span>';
+        return `
+            <div class="small fw-bold text-dark">${API.escapeHtml(opName || '-')}</div>
+            <div class="font-monospace small text-muted">${API.escapeHtml(opTime || '-')}</div>
+        `;
     }
 
     function hasModifiedOrVoidRecord(r) {
@@ -99,7 +158,8 @@
         if (r.record_status === '已作廢') return true;
         if (String(r.updated_at || '').trim() !== '') return true;
         if (String(r.void_reason || '').trim() !== '' || String(r.void_name || '').trim() !== '') return true;
-        if (String(r.sap_updated_at || '').trim() !== '' && String(r.sap_reason || '').trim() !== '') return true;
+        if (String(r.review_status || '').trim() !== '' || String(r.review_reason || '').trim() !== '' || String(r.reviewed_at || '').trim() !== '') return true;
+        if (String(r.sap_status || '').trim() !== '' || String(r.sap_reason || '').trim() !== '' || String(r.sap_updated_at || '').trim() !== '') return true;
         return false;
     }
 
@@ -108,8 +168,16 @@
         if (!r) return;
 
         const createdTp = toTaipeiTimeStr(r.created_at);
-        const updatedTp = toTaipeiTimeStr(r.updated_at || r.sap_updated_at || '');
+        const updatedTp = toTaipeiTimeStr(r.updated_at || '');
+        const revSt = getReviewLabel(r);
+        const revNote = String(r.review_reason || '').trim();
+        const revUser = String(r.reviewed_by_name || r.reviewed_by_id || '').trim();
+        const revTime = toTaipeiTimeStr(r.reviewed_at || '');
+
         const sapSt = getSapLabel(r);
+        const sapNote = String(r.sap_reason || '').trim();
+        const sapUser = String(r.sap_updated_by_name || r.sap_updated_by_id || '').trim();
+        const sapTime = toTaipeiTimeStr(r.sap_updated_at || '');
 
         await Swal.fire({
             title: '調撥紀錄異動／作廢明細',
@@ -118,11 +186,15 @@
                     <div class="mb-1"><strong>流向：</strong>${API.escapeHtml(getFlowKey(r))}</div>
                     <div class="mb-1"><strong>藥品：</strong>${API.escapeHtml(r.inv_code || '')} - ${API.escapeHtml(r.drug_name || '')}</div>
                     <div class="mb-1"><strong>建立時間：</strong><span class="font-monospace">${API.escapeHtml(createdTp || '-')}</span></div>
-                    <div class="mb-1"><strong>紀錄狀態：</strong>${API.escapeHtml(r.record_status || '正常')}｜<strong>SAP 狀態：</strong>${API.escapeHtml(sapSt)}</div>
-                    <div class="mb-1"><strong>數量：</strong>${API.escapeHtml(String(r.quantity ?? '-'))}｜<strong>操作人員：</strong>${API.escapeHtml(r.operator_name || '-')}</div>
+                    <div class="mb-1"><strong>紀錄狀態：</strong>${API.escapeHtml(r.record_status || '正常')}｜<strong>數量：</strong>${API.escapeHtml(String(r.quantity ?? '-'))}｜<strong>操作人員：</strong>${API.escapeHtml(r.operator_name || '-')}</div>
                     <div class="mb-1"><strong>異動／編輯時間：</strong><span class="font-monospace">${API.escapeHtml(updatedTp || '-')}</span></div>
-                    <div class="mb-1"><strong>作廢人員／理由：</strong>${API.escapeHtml(r.void_name || '-')}${r.void_emp_id ? ` (${API.escapeHtml(r.void_emp_id)})` : ''}｜${API.escapeHtml(r.void_reason || '-')}</div>
-                    <div class="mb-1"><strong>SAP／備註：</strong>${API.escapeHtml(r.sap_updated_by_name || '-')}｜${API.escapeHtml(r.sap_reason || r.remark || '-')}</div>
+                    <div class="mb-2"><strong>作廢人員／理由：</strong>${API.escapeHtml(r.void_name || '-')}${r.void_emp_id ? ` (${API.escapeHtml(r.void_emp_id)})` : ''}｜${API.escapeHtml(r.void_reason || '-')}</div>
+                    <hr class="my-2">
+                    <div class="mb-1"><strong>覆核狀態/Note：</strong>${API.escapeHtml(revSt)}${revNote ? `｜<span class="text-danger">${API.escapeHtml(revNote)}</span>` : ''}</div>
+                    <div class="mb-2"><strong>覆核人／時間：</strong>${API.escapeHtml(revUser || '-')}${revTime ? `｜<span class="font-monospace text-muted">${API.escapeHtml(revTime)}</span>` : ''}</div>
+                    <div class="mb-1"><strong>SAP狀態/Note：</strong>${API.escapeHtml(sapSt)}${sapNote ? `｜<span class="text-primary">${API.escapeHtml(sapNote)}</span>` : ''}</div>
+                    <div class="mb-1"><strong>操作人／時間：</strong>${API.escapeHtml(sapUser || '-')}${sapTime ? `｜<span class="font-monospace text-muted">${API.escapeHtml(sapTime)}</span>` : ''}</div>
+                    ${r.remark ? `<div class="mt-2 text-muted"><strong>其他備註：</strong>${API.escapeHtml(r.remark)}</div>` : ''}
                 </div>
             `,
             confirmButtonText: '關閉'
@@ -237,7 +309,10 @@
                 </td>
                 <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
                 <td class="small">${API.escapeHtml(r.operator_name || '-')}</td>
-                <td>${renderSapBadgeHtml(r)}</td>
+                <td>${formatExportReviewStatusNoteCell(r)}</td>
+                <td>${formatExportReviewerUserTimeCell(r)}</td>
+                <td>${formatExportSapStatusNoteCell(r)}</td>
+                <td>${formatExportSapUserTimeCell(r)}</td>
                 <td>
                     <span class="badge ${voided ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span>
                     ${detailBtnHtml}
@@ -258,7 +333,10 @@
                     <th>藥品</th>
                     <th>數量</th>
                     <th>藥師</th>
-                    <th>SAP 狀態</th>
+                    <th>覆核狀態/Note</th>
+                    <th>覆核人／時間</th>
+                    <th>SAP狀態/Note</th>
+                    <th>操作人／時間</th>
                     <th>紀錄狀態</th>
                 </tr>
             </thead>
@@ -548,21 +626,37 @@
             Swal.fire('無資料', '目前沒有可匯出的明細', 'info');
             return;
         }
-        const headers = ['時間（台灣）', '撥出單位', '撥入單位', '領藥號/退藥號', '病歷號', '處方日期', '藥品代碼', '藥品名稱', '數量', '藥師', 'SAP狀態', '紀錄狀態'];
-        const lines = [headers.join(',')].concat(rows.map(r => [
-            toTaipeiTimeStr(r.created_at),
-            r.out_dept || '',
-            r.in_dept || '',
-            formatOrderNo(r),
-            formatPatientNo(r),
-            formatNonTodayPrescribeDate(r),
-            r.inv_code || '',
-            r.drug_name || '',
-            r.quantity ?? '',
-            r.operator_name || '',
-            getSapLabel(r),
-            r.record_status || '正常'
-        ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')));
+        const headers = [
+            '時間（台灣）', '撥出單位', '撥入單位', '領藥號/退藥號', '病歷號', '處方日期',
+            '藥品代碼', '藥品名稱', '數量', '藥師',
+            '覆核狀態', '覆核 Note', '覆核人', '覆核時間',
+            'SAP 狀態', 'SAP Note', 'SAP 操作人', 'SAP 時間',
+            '紀錄狀態'
+        ];
+        const lines = [headers.join(',')].concat(rows.map(r => {
+            const voided = r.record_status === '已作廢';
+            return [
+                toTaipeiTimeStr(r.created_at),
+                r.out_dept || '',
+                r.in_dept || '',
+                formatOrderNo(r),
+                formatPatientNo(r),
+                formatNonTodayPrescribeDate(r),
+                r.inv_code || '',
+                r.drug_name || '',
+                r.quantity ?? '',
+                r.operator_name || '',
+                getReviewLabel(r),
+                voided ? '' : (r.review_reason || ''),
+                voided ? '' : (r.reviewed_by_name || r.reviewed_by_id || ''),
+                voided ? '' : toTaipeiTimeStr(r.reviewed_at || ''),
+                getSapLabel(r),
+                voided ? '' : (r.sap_reason || ''),
+                voided ? '' : (r.sap_updated_by_name || r.sap_updated_by_id || ''),
+                voided ? '' : toTaipeiTimeStr(r.sap_updated_at || ''),
+                r.record_status || '正常'
+            ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+        }));
 
         const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
         const a = document.createElement('a');
@@ -647,7 +741,7 @@
                 return isSelectableRow(r);
             });
             if (!ids.length) {
-                await Swal.fire('請先勾選', '請勾選可作廢的調撥明細（已作廢或已入 SAP 不可作廢）', 'warning');
+                await Swal.fire('請先勾選', '請勾選可作廢的調撥明細（已作廢或已有覆核／SAP 狀態不可作廢）', 'warning');
                 return;
             }
             const reason = (document.getElementById('expBatchVoidReasonInput')?.value || '').trim();
