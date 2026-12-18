@@ -201,36 +201,21 @@
         return ampNotesList.filter(n => n.inv_code === invUpper);
     }
 
-    function resolveDayFinalBalance(invUpper, dayStr, station, allValidTx, fallbackRunningBal) {
-        const dayEndBoundary = `${dayStr} 23:59:59`;
-        const dayTx = (allValidTx || [])
-            .filter(t => {
-                if (String(t.inv_code || '').trim().toUpperCase() !== invUpper) return false;
-                const ts = toTaipeiTimeStr(t.created_at);
-                return ts.substring(0, 10) === dayStr && ts <= dayEndBoundary;
-            })
-            .sort((a, b) => {
-                const ta = toTaipeiTimeStr(a.created_at);
-                const tb = toTaipeiTimeStr(b.created_at);
-                if (ta !== tb) return ta.localeCompare(tb);
-                return Number(a.id || 0) - Number(b.id || 0);
-            });
-
-        let calcBal = fallbackRunningBal;
-        let lastRowBalanceAfter = null;
-
-        dayTx.forEach(t => {
-            const io = classifyTxInOut(t, station);
-            calcBal = calcBal + io.inQty - io.outQty;
-            if (t.balance_after !== null && t.balance_after !== undefined && t.balance_after !== '') {
-                const parsedBal = Number(t.balance_after);
-                if (!isNaN(parsedBal)) {
-                    lastRowBalanceAfter = parsedBal;
-                }
-            }
-        });
-
-        return lastRowBalanceAfter !== null ? lastRowBalanceAfter : calcBal;
+    function calcSignedDeltaForStation(tx, station) {
+        const cat = String(tx?.record_category || '').trim();
+        const rawQ = Number(tx?.quantity || 0);
+        const absQ = Math.abs(rawQ);
+        if (cat === '調撥') {
+            const outD = String(tx?.out_dept || '').trim();
+            const inD = String(tx?.in_dept || '').trim();
+            if (inD === station && outD !== station) return absQ;
+            if (outD === station && inD !== station) return -absQ;
+            return 0;
+        }
+        if (cat === '調劑') {
+            return String(tx?.station || '').trim() === station ? rawQ : 0;
+        }
+        return 0;
     }
 
     async function collectAmpReport(startDate, endDate, station = '住院藥局') {
@@ -244,20 +229,26 @@
             return null;
         }
 
-        let handovers = Array.isArray(window.handoverList) ? window.handoverList : [];
-        if (!handovers.length) {
-            handovers = await API.get('getHandovers', { station }).catch(() => []);
-        }
+        const todayStr = getTaipeiTodayStr();
+        const queryEndDate = todayStr > dates[dates.length - 1] ? todayStr : dates[dates.length - 1];
 
-        const rawTx = await API.get('getTransactions', {
-            startDate: dates[0],
-            endDate: dates[dates.length - 1],
-            category: '全部',
-            isCtrl: '1'
-        }).catch(() => []);
+        // 1. 取得住院藥局「當下」真正的即時結存 + 從起日到今天的全部正常管制藥異動
+        const [rtRes, rawTx] = await Promise.all([
+            API.get('getCtrlRealtimeBalances', { station }).catch(() => null),
+            API.get('getTransactions', {
+                startDate: dates[0],
+                endDate: queryEndDate,
+                category: '全部',
+                isCtrl: '1'
+            }).catch(() => [])
+        ]);
+
+        const rtBalMap = (rtRes && rtRes.balances && typeof rtRes.balances === 'object')
+            ? rtRes.balances
+            : null;
 
         const validTx = (Array.isArray(rawTx) ? rawTx : []).filter(t => {
-            if (t.record_status === '已作廢') return false;
+            if (!t || t.record_status === '已作廢') return false;
             const ts = toTaipeiTimeStr(t.created_at);
             if (!ts) return false;
             if (t.record_category === '調劑') return (t.station || '').trim() === station;
@@ -273,13 +264,35 @@
         const rows = piDrugs.map(d => {
             const inv = String(d.inv_code || '').trim();
             const invUpper = inv.toUpperCase();
-            const openingBalance = resolveOpeningBalanceBeforeDate(invUpper, dates[0], handovers);
-            let runningBal = openingBalance;
             const drugNotes = getNotesForDrug(invUpper);
 
+            // 取得此藥品目前在住院藥局的即時結存
+            let currentRtBal = null;
+            if (rtBalMap) {
+                if (Object.prototype.hasOwnProperty.call(rtBalMap, invUpper)) {
+                    currentRtBal = Number(rtBalMap[invUpper] ?? 0);
+                } else {
+                    const matchedKey = Object.keys(rtBalMap).find(k => k.toUpperCase() === invUpper);
+                    if (matchedKey) currentRtBal = Number(rtBalMap[matchedKey] ?? 0);
+                }
+            }
+
+            const drugTx = validTx.filter(t => String(t.inv_code || '').trim().toUpperCase() === invUpper);
+
             const dayCols = dates.map(dayStr => {
-                const actualQty = resolveDayFinalBalance(invUpper, dayStr, station, validTx, runningBal);
-                runningBal = actualQty;
+                const dayEndBoundary = `${dayStr} 23:59:59`;
+                // 核心公式：當天最後結存 = 目前即時結存 - (當天 23:59:59 之後的所有異動淨額)
+                let postDayDeltaSum = 0;
+                drugTx.forEach(t => {
+                    const ts = toTaipeiTimeStr(t.created_at);
+                    if (ts && ts > dayEndBoundary) {
+                        postDayDeltaSum += calcSignedDeltaForStation(t, station);
+                    }
+                });
+
+                const actualQty = (currentRtBal !== null && !isNaN(currentRtBal))
+                    ? (currentRtBal - postDayDeltaSum)
+                    : 0;
 
                 const key = `${dayStr}__${invUpper}`;
                 const persisted = ampDailyMap.get(key);
