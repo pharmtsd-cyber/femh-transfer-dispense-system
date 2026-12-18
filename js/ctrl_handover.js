@@ -575,6 +575,7 @@
 
         const shouldDisable = isHandoverActionBusy || !state.canCreate || Boolean(state.todayShiftSet.has(normalizeShiftLabel(select?.value || '')));
         if (createBtn) {
+            createBtn.textContent = '新增交接班';
             createBtn.disabled = shouldDisable;
             createBtn.classList.toggle('disabled', shouldDisable);
         }
