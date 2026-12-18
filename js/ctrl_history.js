@@ -1792,18 +1792,63 @@ function updateReviewProgressModal(doneCount, totalCount, statusLabel = '已覆�
         a.click();
     }
 
-    function ensureReviewRangeButtons() {
-        const nowBtn = document.getElementById('ctrlHistNowBtn');
-        if (nowBtn) nowBtn.textContent = '交接班至現在';
+    function resolveTargetSameDayStr() {
+        const sInp = document.getElementById('ctrlHistStartDateTime');
+        const fromInput = parseFromDateTimeLocal(sInp?.value, false).substring(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(fromInput)) return fromInput;
 
-        let todayBtn = document.getElementById('ctrlHistTodayBtn');
-        if (!todayBtn && nowBtn?.parentElement) {
-            todayBtn = document.createElement('button');
-            todayBtn.type = 'button';
-            todayBtn.id = 'ctrlHistTodayBtn';
-            todayBtn.className = 'btn btn-sm btn-outline-primary';
+        const fromOverride = String(overridePeriodBounds?.startDate || overridePeriodBounds?.startStr || '').substring(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(fromOverride)) return fromOverride;
+
+        const derived = getHandoverDerivedBounds();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(derived.startDate)) return derived.startDate;
+
+        return getTodayDateStr();
+    }
+
+    function ensureReviewRangeButtons() {
+        const resetBtn = document.getElementById('ctrlHistResetPeriodBtn');
+        const nowBtn = document.getElementById('ctrlHistNowBtn');
+        const todayBtn = document.getElementById('ctrlHistTodayBtn');
+
+        if (resetBtn) resetBtn.className = 'btn btn-sm btn-outline-dark py-0 px-2';
+        if (nowBtn) {
+            nowBtn.textContent = '交接班至現在';
+            nowBtn.className = 'btn btn-sm btn-outline-dark py-0 px-2';
+        }
+        if (todayBtn) {
             todayBtn.textContent = '本日';
-            nowBtn.insertAdjacentElement('afterend', todayBtn);
+            todayBtn.className = 'btn btn-sm btn-outline-primary py-0 px-2';
+        }
+
+        let sameDayBtn = document.getElementById('ctrlHistSameDayBtn');
+        if (!sameDayBtn && todayBtn?.parentElement) {
+            sameDayBtn = document.createElement('button');
+            sameDayBtn.type = 'button';
+            sameDayBtn.id = 'ctrlHistSameDayBtn';
+            sameDayBtn.textContent = '當日';
+            sameDayBtn.title = '將區間設為所選交接／統計日期的 00:00:00 至 23:59:59';
+            todayBtn.parentElement.insertBefore(sameDayBtn, todayBtn);
+        }
+
+        if (sameDayBtn) {
+            sameDayBtn.className = 'btn btn-sm btn-outline-dark py-0 px-2';
+            if (sameDayBtn.dataset.boundSameDay !== '1') {
+                sameDayBtn.dataset.boundSameDay = '1';
+                sameDayBtn.addEventListener('click', async () => {
+                    const targetDay = resolveTargetSameDayStr();
+                    const bounds = {
+                        handoverId: '',
+                        startStr: `${targetDay} 00:00:00`,
+                        endStr: `${targetDay} 23:59:59`,
+                        startDate: targetDay,
+                        endDate: targetDay
+                    };
+                    overridePeriodBounds = bounds;
+                    syncPeriodInputsFromBounds(bounds);
+                    await window.fetchCtrlHistoryFromDB();
+                });
+            }
         }
 
         if (todayBtn && todayBtn.dataset.boundToday !== '1') {
@@ -1811,6 +1856,7 @@ function updateReviewProgressModal(doneCount, totalCount, statusLabel = '已覆�
             todayBtn.addEventListener('click', async () => {
                 const todayStr = getTodayDateStr();
                 const bounds = {
+                    handoverId: '',
                     startStr: `${todayStr} 00:00:00`,
                     endStr: toTaipeiStr(getTaipeiNowDateTimeLocalStr()),
                     startDate: todayStr,
