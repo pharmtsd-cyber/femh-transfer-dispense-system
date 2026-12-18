@@ -8,6 +8,10 @@
     let lastVoidOperatorMap = {};
     let isHandoverActionBusy = false;
 
+    let selectedHandoverFromUser = null; // { empId, name }
+    let selectedHandoverToUser = null;   // { empId, name }
+    let staffDraftHandoverId = '';
+
     function escapeJsSingleQuote(val) {
         return String(val ?? '')
             .replace(/\\/g, '\\\\')
@@ -60,6 +64,12 @@
 
     function getCurrentStationName() {
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    }
+
+    function getCurrentLoginUser() {
+        const empId = String(window.currentUser?.empId || window.currentUser?.user_id || '').trim();
+        const name = String(window.currentUser?.name || '').trim();
+        return empId ? { empId, name: name || empId } : null;
     }
 
     function normalizeShiftLabel(rawShift) {
@@ -131,31 +141,294 @@
         return completedList[0];
     }
 
-    function getLatestValidCloseHandover() {
-        const closeList = getSortedValidHandovers().filter(
-            r => normalizeShiftLabel(r.shift_type) === '關門班'
-        );
-        return closeList.length ? closeList[0] : null;
+    function findPreviousValidReceiver(station = '', excludeHandoverId = '') {
+        const st = String(station || getCurrentStationName() || '').trim();
+        const validPrev = (window.handoverList || [])
+            .filter(h => {
+                if (!h) return false;
+                if (excludeHandoverId && String(h.id) === String(excludeHandoverId)) return false;
+                if (String(h.check_status || '').trim() === '已作廢') return false;
+                if (st && h.station && String(h.station).trim() !== st) return false;
+                return Boolean(String(h.receiver_emp_id || h.receiver_name || '').trim());
+            })
+            .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
+
+        if (!validPrev.length) return null;
+        const top = validPrev[0];
+        let empId = String(top.receiver_emp_id || '').trim();
+        const name = String(top.receiver_name || '').trim();
+        if (!empId && name && Array.isArray(window.realUserDB)) {
+            const matched = window.realUserDB.find(u => String(u.name || '').trim() === name);
+            if (matched) empId = String(matched.user_id || '').trim();
+        }
+        return (empId || name) ? { empId, name: name || empId } : null;
     }
 
-    function resolveDefaultHandoverOpForShift(shiftType) {
-        const normShift = normalizeShiftLabel(shiftType);
-        const loginEmpId = String(window.currentUser?.empId || '').trim();
-        const loginName = String(window.currentUser?.name || '').trim();
+    function resolveDefaultHandoverFromUser(station = '', excludeHandoverId = '') {
+        const loginUser = getCurrentLoginUser();
+        const prevReceiver = findPreviousValidReceiver(station, excludeHandoverId);
+        return prevReceiver || (loginUser ? { ...loginUser } : null);
+    }
 
-        if (normShift === '開門班') {
-            const lastClose = getLatestValidCloseHandover();
-            let closeEmpId = String(lastClose?.receiver_emp_id || lastClose?.handover_emp_id || '').trim();
-            const closeName = String(lastClose?.receiver_name || lastClose?.handover_name || '').trim();
-            if (!closeEmpId && closeName && Array.isArray(window.realUserDB)) {
-                const matched = window.realUserDB.find(u => String(u.name || '').trim() === closeName);
-                if (matched) closeEmpId = String(matched.user_id || '').trim();
+    function resolveDefaultHandoverToUser() {
+        const loginUser = getCurrentLoginUser();
+        return loginUser ? { ...loginUser } : null;
+    }
+
+    function renderHandoverStaffBar() {
+        const station = getCurrentStationName();
+        const pending = getPendingHandover();
+        const loginUser = getCurrentLoginUser();
+        const pendingId = pending ? String(pending.id) : '';
+
+        if (staffDraftHandoverId !== pendingId) {
+            staffDraftHandoverId = pendingId;
+            if (pending) {
+                const fId = String(pending.handover_emp_id || '').trim();
+                const fName = String(pending.handover_name || '').trim() || fId;
+                selectedHandoverFromUser = (fId || fName)
+                    ? { empId: fId, name: fName }
+                    : resolveDefaultHandoverFromUser(station, pending.id);
+
+                const tId = String(pending.receiver_emp_id || '').trim();
+                const tName = String(pending.receiver_name || '').trim() || tId;
+                selectedHandoverToUser = (tId || tName)
+                    ? { empId: tId, name: tName }
+                    : resolveDefaultHandoverToUser();
+            } else {
+                selectedHandoverFromUser = resolveDefaultHandoverFromUser(station);
+                selectedHandoverToUser = resolveDefaultHandoverToUser();
             }
-            if (closeEmpId || closeName) {
-                return { empId: closeEmpId, name: closeName };
+        } else {
+            if (!selectedHandoverFromUser) {
+                selectedHandoverFromUser = resolveDefaultHandoverFromUser(station, pendingId);
+            }
+            if (!selectedHandoverToUser) {
+                selectedHandoverToUser = resolveDefaultHandoverToUser();
             }
         }
-        return { empId: loginEmpId, name: loginName };
+
+        const fromDisp = document.getElementById('hoFromDisplay') || document.getElementById('handoverFromDisplay');
+        const toDisp = document.getElementById('hoToDisplay') || document.getElementById('handoverToDisplay');
+        const targetBadge = document.getElementById('hoStaffTargetBadge');
+
+        if (fromDisp) {
+            fromDisp.textContent = selectedHandoverFromUser
+                ? `${selectedHandoverFromUser.name} (${selectedHandoverFromUser.empId || '-'})`
+                : (loginUser ? `${loginUser.name} (${loginUser.empId})` : '-');
+        }
+        if (toDisp) {
+            toDisp.textContent = selectedHandoverToUser
+                ? `${selectedHandoverToUser.name} (${selectedHandoverToUser.empId || '-'})`
+                : (loginUser ? `${loginUser.name} (${loginUser.empId})` : '-');
+        }
+        if (targetBadge) {
+            targetBadge.textContent = pending
+                ? `待核對單 ${pending.id}（可即時修改）`
+                : '新交接預設人員';
+            targetBadge.className = pending
+                ? 'badge bg-warning text-dark'
+                : 'badge bg-light text-dark border';
+        }
+    }
+
+    async function persistStaffIfPending(nextFrom, nextTo) {
+        const pending = getPendingHandover();
+        if (!pending) return;
+        const fromUser = nextFrom || selectedHandoverFromUser || resolveDefaultHandoverFromUser(getCurrentStationName(), pending.id);
+        const toUser = nextTo || selectedHandoverToUser || resolveDefaultHandoverToUser();
+        if (!fromUser?.empId) return;
+
+        await API.post('upsertPendingHandover', {
+            id: pending.id,
+            station: pending.station || getCurrentStationName(),
+            shift_type: normalizeShiftLabel(pending.shift_type),
+            handover_emp_id: fromUser.empId,
+            receiver_emp_id: toUser?.empId || '',
+            remark: pending.remark || '',
+            period_start: toTaipeiTimeStr(pending.period_start || pending.created_at),
+            locked_end: toTaipeiTimeStr(pending.locked_end || pending.created_at),
+            snapshot: Array.isArray(pending.snapshot) ? pending.snapshot : []
+        });
+        await window.fetchHandoverHistoryFromDB();
+    }
+
+    async function promptVerifyUserByPassword(modalTitle, labelText) {
+        if (typeof Swal === 'undefined') return null;
+
+        const res = await Swal.fire({
+            title: modalTitle,
+            html: `
+                <div class="text-start small text-muted mb-2">${API.escapeHtml(labelText)}：請輸入欲取代人員的員工編號與密碼</div>
+                <div class="text-start mb-2">
+                    <label for="swalVerifyStaffEmpId" class="form-label small fw-bold mb-1">員工編號</label>
+                    <input type="text" id="swalVerifyStaffEmpId" class="form-control form-control-sm font-monospace" placeholder="請輸入員工編號" autocomplete="off">
+                </div>
+                <div class="text-start">
+                    <label for="swalVerifyStaffPassword" class="form-label small fw-bold mb-1">密碼</label>
+                    <input type="password" id="swalVerifyStaffPassword" class="form-control form-control-sm" placeholder="請輸入密碼" autocomplete="new-password">
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: '驗證並取代',
+            cancelButtonText: '取消',
+            confirmButtonColor: '#0d6efd',
+            didOpen: () => {
+                const idInp = document.getElementById('swalVerifyStaffEmpId');
+                const pwInp = document.getElementById('swalVerifyStaffPassword');
+                idInp?.focus();
+                const onEnter = (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        Swal.clickConfirm();
+                    }
+                };
+                idInp?.addEventListener('keydown', onEnter);
+                pwInp?.addEventListener('keydown', onEnter);
+            },
+            preConfirm: async () => {
+                const empId = String(document.getElementById('swalVerifyStaffEmpId')?.value || '').trim();
+                const password = String(document.getElementById('swalVerifyStaffPassword')?.value || '');
+                if (!empId) {
+                    Swal.showValidationMessage('請輸入員工編號');
+                    return false;
+                }
+                if (!password) {
+                    Swal.showValidationMessage('請輸入密碼');
+                    return false;
+                }
+                try {
+                    const verifyRes = await API.post('verifyUserPassword', {
+                        user_id: empId,
+                        password
+                    });
+                    const u = verifyRes?.user;
+                    if (!verifyRes?.success || !u?.user_id) {
+                        Swal.showValidationMessage(verifyRes?.error || '驗證失敗');
+                        return false;
+                    }
+                    return {
+                        empId: String(u.user_id).trim(),
+                        name: String(u.name || u.user_id).trim()
+                    };
+                } catch (err) {
+                    Swal.showValidationMessage(err?.message || '員工編號或密碼驗證失敗');
+                    return false;
+                }
+            }
+        });
+
+        return res.isConfirmed && res.value ? res.value : null;
+    }
+
+    function ensureHandoverStaffControlBar() {
+        const flowEl = document.getElementById('handoverFlowStepper');
+        const host = flowEl?.parentElement || document.getElementById('handoverListShiftSelect')?.closest('.card-body');
+        if (!host) return;
+
+        let bar = document.getElementById('hoStaffControlBar');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'hoStaffControlBar';
+            bar.className = 'mt-2 pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2 small';
+            bar.innerHTML = `
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span id="hoStaffTargetBadge" class="badge bg-light text-dark border">交接人員</span>
+                    <span>
+                        <strong>交班人：</strong>
+                        <span id="hoFromDisplay" class="fw-bold text-primary">-</span>
+                    </span>
+                    <button type="button" id="hoFromToLoginBtn" class="btn btn-sm btn-outline-dark py-0 px-2">改為登入者</button>
+                    <button type="button" id="hoFromChangeOtherBtn" class="btn btn-sm btn-outline-primary py-0 px-2">換其他人</button>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span>
+                        <strong>接班人：</strong>
+                        <span id="hoToDisplay" class="fw-bold text-success">-</span>
+                    </span>
+                    <button type="button" id="hoToChangeOtherBtn" class="btn btn-sm btn-outline-primary py-0 px-2">換其他人</button>
+                </div>
+            `;
+            if (flowEl && flowEl.parentElement === host) {
+                flowEl.insertAdjacentElement('afterend', bar);
+            } else {
+                host.appendChild(bar);
+            }
+        }
+
+        const fromLoginBtn = document.getElementById('hoFromToLoginBtn');
+        if (fromLoginBtn && fromLoginBtn.dataset.boundStaff !== '1') {
+            fromLoginBtn.dataset.boundStaff = '1';
+            fromLoginBtn.addEventListener('click', async () => {
+                if (isHandoverActionBusy) return;
+                const loginUser = getCurrentLoginUser();
+                if (!loginUser) {
+                    await Swal.fire('無法取得登入者', '目前尚未取得登入者資訊', 'warning');
+                    return;
+                }
+                const ask = await Swal.fire({
+                    title: '確認改為登入者',
+                    text: `確定將「交班人」取代為目前登入者：${loginUser.name} (${loginUser.empId})？`,
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: '確認取代',
+                    cancelButtonText: '取消'
+                });
+                if (!ask.isConfirmed) return;
+
+                selectedHandoverFromUser = { ...loginUser };
+                renderHandoverStaffBar();
+                if (getPendingHandover()) {
+                    await persistStaffIfPending(selectedHandoverFromUser, selectedHandoverToUser);
+                }
+            });
+        }
+
+        const fromOtherBtn = document.getElementById('hoFromChangeOtherBtn');
+        if (fromOtherBtn && fromOtherBtn.dataset.boundStaff !== '1') {
+            fromOtherBtn.dataset.boundStaff = '1';
+            fromOtherBtn.addEventListener('click', async () => {
+                if (isHandoverActionBusy) return;
+                const picked = await promptVerifyUserByPassword('更換交班人', '交班人身分驗證');
+                if (!picked) return;
+
+                selectedHandoverFromUser = picked;
+                renderHandoverStaffBar();
+                if (getPendingHandover()) {
+                    await persistStaffIfPending(selectedHandoverFromUser, selectedHandoverToUser);
+                }
+                await Swal.fire({
+                    icon: 'success',
+                    title: `交班人已取代為 ${picked.name}`,
+                    timer: 1000,
+                    showConfirmButton: false
+                });
+            });
+        }
+
+        const toOtherBtn = document.getElementById('hoToChangeOtherBtn');
+        if (toOtherBtn && toOtherBtn.dataset.boundStaff !== '1') {
+            toOtherBtn.dataset.boundStaff = '1';
+            toOtherBtn.addEventListener('click', async () => {
+                if (isHandoverActionBusy) return;
+                const picked = await promptVerifyUserByPassword('更換接班人', '接班人身分驗證');
+                if (!picked) return;
+
+                selectedHandoverToUser = picked;
+                renderHandoverStaffBar();
+                if (getPendingHandover()) {
+                    await persistStaffIfPending(selectedHandoverFromUser, selectedHandoverToUser);
+                }
+                await Swal.fire({
+                    icon: 'success',
+                    title: `接班人已取代為 ${picked.name}`,
+                    timer: 1000,
+                    showConfirmButton: false
+                });
+            });
+        }
+
+        renderHandoverStaffBar();
     }
 
     function evaluateHandoverCycleState() {
@@ -281,6 +554,7 @@
     }
 
     function updateHandoverListDefaultShift() {
+        ensureHandoverStaffControlBar();
         window.syncHandoverShiftOptionsForStation?.();
         const select = document.getElementById('handoverListShiftSelect');
         const hint = document.getElementById('handoverNextShiftHint');
@@ -391,7 +665,7 @@
         return { totalChange, transferQty, usageExclTransferQty, nonSameDayReturnQty };
     }
 
-window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBalance = false } = {}) {
+    window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBalance = false } = {}) {
         const station = String(record?.station || getCurrentStationName() || '').trim();
         if (!station || !record) {
             currentHandoverCalcRows = [];
@@ -465,7 +739,6 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
             })
             .sort((a, b) => toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at)));
 
-        // 僅在「待核對（正在執行交班）」時，抓上一筆「已完成」交接單的快照比對前班結存是否一致
         const prevCompletedHandover = isPendingRec
             ? ((Array.isArray(window.handoverList) ? window.handoverList : [])
                 .filter(h => {
@@ -646,13 +919,20 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
             };
             await window.computeHandoverShiftCalcRows(updatedRec, { syncActualWithBalance: true });
             const snapshot = buildSnapshotPayload();
+            const station = rec.station || getCurrentStationName();
+            const fromUser = selectedHandoverFromUser?.empId
+                ? selectedHandoverFromUser
+                : { empId: rec.handover_emp_id || window.currentUser?.empId || '', name: rec.handover_name || '' };
+            const toUser = selectedHandoverToUser?.empId
+                ? selectedHandoverToUser
+                : { empId: rec.receiver_emp_id || '', name: rec.receiver_name || '' };
 
             await API.post('upsertPendingHandover', {
                 id: rec.id,
-                station: rec.station || getCurrentStationName(),
+                station,
                 shift_type: normalizeShiftLabel(rec.shift_type),
-                handover_emp_id: rec.handover_emp_id || window.currentUser?.empId || '',
-                receiver_emp_id: rec.receiver_emp_id || '',
+                handover_emp_id: fromUser.empId,
+                receiver_emp_id: toUser.empId || '',
                 remark: rec.remark || '',
                 period_start: fixedStart,
                 locked_end: cleanEnd,
@@ -681,8 +961,7 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
         if (isHandoverActionBusy) return;
         const station = getCurrentStationName();
         const shiftType = normalizeShiftLabel(document.getElementById('handoverListShiftSelect')?.value || '開門班');
-        const loginEmpId = String(window.currentUser?.empId || '').trim();
-        const loginName = String(window.currentUser?.name || '').trim();
+        const loginUser = getCurrentLoginUser();
 
         const pending = getPendingHandover();
         if (pending) {
@@ -704,9 +983,16 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
             return;
         }
 
-        const defaultHo = resolveDefaultHandoverOpForShift(shiftType);
-        const effectiveHandoverEmpId = String(defaultHo?.empId || loginEmpId || '').trim();
-        const effectiveHandoverName = String(defaultHo?.name || loginName || effectiveHandoverEmpId).trim();
+        const defaultHo = selectedHandoverFromUser?.empId
+            ? selectedHandoverFromUser
+            : resolveDefaultHandoverFromUser(station);
+        const effectiveHandoverEmpId = String(defaultHo?.empId || loginUser?.empId || '').trim();
+        const effectiveHandoverName = String(defaultHo?.name || loginUser?.name || effectiveHandoverEmpId).trim();
+
+        const defaultTo = selectedHandoverToUser?.empId
+            ? selectedHandoverToUser
+            : resolveDefaultHandoverToUser();
+        const effectiveReceiverEmpId = String(defaultTo?.empId || '').trim();
 
         if (!effectiveHandoverEmpId) {
             await Swal.fire('缺少交班人員', '找不到預設交班人員編或目前登入人員編', 'warning');
@@ -747,7 +1033,8 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
                 station,
                 shift_type: shiftType,
                 handover_emp_id: effectiveHandoverEmpId,
-                receiver_emp_id: '',
+                handover_name: effectiveHandoverName,
+                receiver_emp_id: effectiveReceiverEmpId,
                 receiver_password: '',
                 remark: '',
                 period_start: periodStart,
@@ -756,6 +1043,7 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
                 snapshot
             });
 
+            staffDraftHandoverId = '';
             await window.fetchHandoverHistoryFromDB();
             Swal.close();
         } catch (err) {
@@ -765,6 +1053,140 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
             updateHandoverListDefaultShift();
         }
     }
+
+    window.promptEditPendingHandoverStaff = async function (handoverId) {
+        if (isHandoverActionBusy) return;
+        const rec = (window.handoverList || []).find(r => String(r.id) === String(handoverId));
+        if (!rec || String(rec.check_status || '').trim() !== '待核對') {
+            await Swal.fire('無法修改', '僅「待核對」且尚未完成接班的交接單可修改交接班人員', 'warning');
+            return;
+        }
+
+        const station = String(rec.station || getCurrentStationName() || '').trim();
+        let draftFrom = (rec.handover_emp_id || rec.handover_name)
+            ? { empId: String(rec.handover_emp_id || '').trim(), name: String(rec.handover_name || rec.handover_emp_id || '').trim() }
+            : resolveDefaultHandoverFromUser(station, rec.id);
+        let draftTo = (rec.receiver_emp_id || rec.receiver_name)
+            ? { empId: String(rec.receiver_emp_id || '').trim(), name: String(rec.receiver_name || rec.receiver_emp_id || '').trim() }
+            : resolveDefaultHandoverToUser();
+
+        let changed = false;
+        while (true) {
+            const actionRes = await Swal.fire({
+                title: `修改交接班人員（${normalizeShiftLabel(rec.shift_type)}）`,
+                html: `
+                    <div class="text-start small">
+                        <div class="mb-2 text-muted">單號：<span class="font-monospace">${API.escapeHtml(rec.id)}</span></div>
+                        <div class="p-2 border rounded bg-light mb-2">
+                            <div class="mb-1"><strong>交班人：</strong><span class="fw-bold text-primary">${API.escapeHtml(draftFrom ? `${draftFrom.name} (${draftFrom.empId})` : '未設定')}</span></div>
+                            <div class="d-flex gap-2">
+                                <button type="button" id="swalHoEditFromLogin" class="btn btn-sm btn-outline-dark py-0 px-2">改為登入者</button>
+                                <button type="button" id="swalHoEditFromOther" class="btn btn-sm btn-outline-primary py-0 px-2">換其他人</button>
+                            </div>
+                        </div>
+                        <div class="p-2 border rounded bg-light">
+                            <div class="mb-1"><strong>接班人：</strong><span class="fw-bold text-success">${API.escapeHtml(draftTo ? `${draftTo.name} (${draftTo.empId})` : '未設定')}</span></div>
+                            <div class="d-flex gap-2">
+                                <button type="button" id="swalHoEditToOther" class="btn btn-sm btn-outline-primary py-0 px-2">換其他人</button>
+                            </div>
+                        </div>
+                    </div>
+                `,
+                showCancelButton: true,
+                confirmButtonText: '儲存人員設定',
+                cancelButtonText: '取消',
+                didOpen: () => {
+                    document.getElementById('swalHoEditFromLogin')?.addEventListener('click', () => {
+                        Swal.close({ isConfirmed: false, value: { subAction: 'from_login' } });
+                    });
+                    document.getElementById('swalHoEditFromOther')?.addEventListener('click', () => {
+                        Swal.close({ isConfirmed: false, value: { subAction: 'from_other' } });
+                    });
+                    document.getElementById('swalHoEditToOther')?.addEventListener('click', () => {
+                        Swal.close({ isConfirmed: false, value: { subAction: 'to_other' } });
+                    });
+                }
+            });
+
+            const subAction = actionRes.value?.subAction;
+            if (subAction === 'from_login') {
+                const loginUser = getCurrentLoginUser();
+                if (!loginUser) {
+                    await Swal.fire('無法取得登入者', '目前尚未取得登入者資訊', 'warning');
+                    continue;
+                }
+                const ask = await Swal.fire({
+                    title: '確認改為登入者',
+                    text: `確定將「交班人」取代為目前登入者：${loginUser.name} (${loginUser.empId})？`,
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: '確認取代',
+                    cancelButtonText: '取消'
+                });
+                if (ask.isConfirmed) {
+                    draftFrom = { ...loginUser };
+                    changed = true;
+                }
+                continue;
+            }
+            if (subAction === 'from_other') {
+                const picked = await promptVerifyUserByPassword('更換交班人', '交班人身分驗證');
+                if (picked) {
+                    draftFrom = picked;
+                    changed = true;
+                }
+                continue;
+            }
+            if (subAction === 'to_other') {
+                const picked = await promptVerifyUserByPassword('更換接班人', '接班人身分驗證');
+                if (picked) {
+                    draftTo = picked;
+                    changed = true;
+                }
+                continue;
+            }
+
+            if (!actionRes.isConfirmed) {
+                if (changed) {
+                    selectedHandoverFromUser = draftFrom;
+                    selectedHandoverToUser = draftTo;
+                    renderHandoverStaffBar();
+                }
+                return;
+            }
+            break;
+        }
+
+        if (!draftFrom?.empId) {
+            await Swal.fire('缺少交班人', '交班人不可為空', 'warning');
+            return;
+        }
+
+        isHandoverActionBusy = true;
+        updateHandoverListDefaultShift();
+        try {
+            selectedHandoverFromUser = draftFrom;
+            selectedHandoverToUser = draftTo;
+            await API.post('upsertPendingHandover', {
+                id: rec.id,
+                station,
+                shift_type: normalizeShiftLabel(rec.shift_type),
+                handover_emp_id: draftFrom.empId,
+                receiver_emp_id: draftTo?.empId || '',
+                remark: rec.remark || '',
+                period_start: toTaipeiTimeStr(rec.period_start || rec.created_at),
+                locked_end: toTaipeiTimeStr(rec.locked_end || rec.created_at),
+                snapshot: Array.isArray(rec.snapshot) ? rec.snapshot : []
+            });
+            await window.fetchHandoverHistoryFromDB();
+            await Swal.fire({ icon: 'success', title: '已更新交接班人員', timer: 1100, showConfirmButton: false });
+        } catch (err) {
+            await Swal.fire('儲存失敗', err.message || '無法更新交接班人員', 'error');
+        } finally {
+            isHandoverActionBusy = false;
+            updateHandoverListDefaultShift();
+        }
+    };
 
     // 一鍵更新統計迄時間為現在時間
     window.promptUpdateHandoverEndTime = async function (handoverId) {
@@ -868,6 +1290,7 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
             return;
         }
 
+        const station = String(rec.station || getCurrentStationName() || '').trim();
         const periodStart = toTaipeiTimeStr(rec.period_start || rec.created_at);
         const lockedEnd = toTaipeiTimeStr(rec.locked_end || rec.created_at || nowTaipeiStr());
 
@@ -880,11 +1303,13 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
         const diffs = window.getHandoverBalanceDiffs();
         const hasDiff = diffs.length > 0;
 
-        const defaultReceiver = window.currentUser?.empId
-            ? { empId: String(window.currentUser.empId).trim(), name: String(window.currentUser.name || '').trim() }
-            : null;
-        let selectedReceiver = defaultReceiver ? { ...defaultReceiver } : null;
-        let activeIdx = -1;
+        let activeFromUser = (rec.handover_emp_id || rec.handover_name)
+            ? { empId: String(rec.handover_emp_id || '').trim(), name: String(rec.handover_name || rec.handover_emp_id || '').trim() }
+            : resolveDefaultHandoverFromUser(station, rec.id);
+
+        let selectedReceiver = (rec.receiver_emp_id || rec.receiver_name)
+            ? { empId: String(rec.receiver_emp_id || '').trim(), name: String(rec.receiver_name || rec.receiver_emp_id || '').trim() }
+            : resolveDefaultHandoverToUser();
 
         const diffSummaryHtml = hasDiff
             ? `<div class="alert alert-warning py-2 px-2 small mb-2">
@@ -893,202 +1318,198 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
                </div>`
             : '';
 
-        const result = await Swal.fire({
-            title: '接班確認與密碼驗證',
-            width: 560,
-            html: `
-                <div class="text-start small">
-                    <div class="mb-2">交接單號：<span class="font-monospace fw-bold">${API.escapeHtml(rec.id)}</span>（${API.escapeHtml(normalizeShiftLabel(rec.shift_type))}｜交班人：${API.escapeHtml(rec.handover_name || rec.handover_emp_id || '-')}）</div>
-                    ${diffSummaryHtml}
-                    <label class="form-label fw-bold mb-1">接班藥師（可輸入員編或姓名，↑↓ 選取）：</label>
-                    <div class="position-relative mb-2">
-                        <input type="text" id="swalHoRecOpInput" class="form-control form-control-sm" autocomplete="off"
-                            value="${defaultReceiver ? API.escapeHtml(`${defaultReceiver.name} (${defaultReceiver.empId})`) : ''}"
-                            placeholder="輸入員編或姓名...">
-                        <div id="swalHoRecOpDropdown" class="list-group position-absolute w-100 shadow" style="z-index:2050;max-height:160px;overflow-y:auto;display:none;"></div>
+        let verifiedReceiverPassword = '';
+        let finalRemark = String(rec.remark || '').trim();
+
+        while (true) {
+            const currentRemarkEl = document.getElementById('swalHoRecRemarkInput');
+            if (currentRemarkEl) finalRemark = String(currentRemarkEl.value || '').trim();
+
+            const result = await Swal.fire({
+                title: '接班確認與密碼驗證',
+                width: 560,
+                html: `
+                    <div class="text-start small">
+                        <div class="mb-2">交接單號：<span class="font-monospace fw-bold">${API.escapeHtml(rec.id)}</span>（${API.escapeHtml(normalizeShiftLabel(rec.shift_type))}）</div>
+                        ${diffSummaryHtml}
+                        <div class="p-2 border rounded bg-light mb-2">
+                            <div class="mb-1"><strong>交班人：</strong><span id="swalHoFromLabel" class="fw-bold text-primary">${API.escapeHtml(activeFromUser ? `${activeFromUser.name} (${activeFromUser.empId})` : '未設定')}</span></div>
+                            <div class="d-flex gap-2">
+                                <button type="button" id="swalHoRecFromLoginBtn" class="btn btn-sm btn-outline-dark py-0 px-2">改為登入者</button>
+                                <button type="button" id="swalHoRecFromOtherBtn" class="btn btn-sm btn-outline-primary py-0 px-2">換其他人</button>
+                            </div>
+                        </div>
+                        <div class="p-2 border rounded bg-light mb-2">
+                            <div class="mb-1"><strong>接班人：</strong><span id="swalHoToLabel" class="fw-bold text-success">${API.escapeHtml(selectedReceiver ? `${selectedReceiver.name} (${selectedReceiver.empId})` : '未設定')}</span></div>
+                            <button type="button" id="swalHoRecToOtherBtn" class="btn btn-sm btn-outline-primary py-0 px-2">換其他人</button>
+                        </div>
+                        <label for="swalHoRecPwdInput" class="form-label fw-bold mb-1">接班藥師密碼：</label>
+                        <input type="password" id="swalHoRecPwdInput" class="form-control form-control-sm mb-2" value="${API.escapeHtml(verifiedReceiverPassword)}" placeholder="請輸入接班藥師登入密碼" autocomplete="off">
+                        <label for="swalHoRecRemarkInput" class="form-label fw-bold mb-1">
+                            備註${hasDiff ? '（差異原因必填）' : '（交／接班為同一人時必填）'}：
+                        </label>
+                        <textarea id="swalHoRecRemarkInput" class="form-control form-control-sm" rows="2" placeholder="請輸入備註說明...">${API.escapeHtml(finalRemark)}</textarea>
                     </div>
-                    <div id="swalHoRecOpSelected" class="text-primary fw-bold mb-2">
-                        ${defaultReceiver ? `已選：${API.escapeHtml(defaultReceiver.name)} (${API.escapeHtml(defaultReceiver.empId)})` : '尚未選擇接班藥師'}
-                    </div>
-                    <label for="swalHoRecPwdInput" class="form-label fw-bold mb-1">接班藥師密碼：</label>
-                    <input type="password" id="swalHoRecPwdInput" class="form-control form-control-sm mb-2" placeholder="請輸入接班藥師登入密碼" autocomplete="off">
-                    <label for="swalHoRecRemarkInput" class="form-label fw-bold mb-1">
-                        備註${hasDiff ? '（差異原因必填）' : '（交／接班為同一人時必填）'}：
-                    </label>
-                    <textarea id="swalHoRecRemarkInput" class="form-control form-control-sm" rows="2" placeholder="請輸入備註說明...">${API.escapeHtml(rec.remark || '')}</textarea>
-                </div>
-            `,
-            showCancelButton: true,
-            confirmButtonText: '確認接班並封存',
-            cancelButtonText: '取消',
-            confirmButtonColor: '#198754',
-            didOpen: () => {
-                const opInput = document.getElementById('swalHoRecOpInput');
-                const dropEl = document.getElementById('swalHoRecOpDropdown');
-                const selEl = document.getElementById('swalHoRecOpSelected');
-                let matches = [];
-
-                const chooseUser = (u) => {
-                    if (!u) return;
-                    selectedReceiver = { empId: u.user_id, name: u.name };
-                    opInput.value = `${u.name} (${u.user_id})`;
-                    if (selEl) selEl.textContent = `已選：${u.name} (${u.user_id})`;
-                    dropEl.style.display = 'none';
-                    activeIdx = -1;
-                    document.getElementById('swalHoRecPwdInput')?.focus();
-                };
-
-                const renderMatches = (q) => {
-                    const kw = String(q || '').trim().toUpperCase();
-                    dropEl.innerHTML = '';
-                    activeIdx = -1;
-                    if (!kw) {
-                        dropEl.style.display = 'none';
-                        return;
-                    }
-                    matches = (window.realUserDB || []).filter(u =>
-                        String(u.user_id || '').toUpperCase().includes(kw) ||
-                        String(u.name || '').toUpperCase().includes(kw)
-                    ).slice(0, 12);
-
-                    if (!matches.length) {
-                        dropEl.innerHTML = '<div class="list-group-item small text-muted py-1">查無符合人員</div>';
-                        dropEl.style.display = 'block';
-                        return;
-                    }
-
-                    dropEl.innerHTML = matches.map((u, idx) => `
-                        <button type="button" class="list-group-item list-group-item-action small py-1 ${idx === 0 ? 'active' : ''}" data-idx="${idx}">
-                            ${API.escapeHtml(u.name)} (${API.escapeHtml(u.user_id)})
-                        </button>
-                    `).join('');
-                    activeIdx = 0;
-                    dropEl.style.display = 'block';
-
-                    dropEl.querySelectorAll('[data-idx]').forEach(btn => {
-                        btn.addEventListener('click', () => chooseUser(matches[parseInt(btn.getAttribute('data-idx'), 10)]));
+                `,
+                showCancelButton: true,
+                confirmButtonText: '確認接班並封存',
+                cancelButtonText: '取消',
+                confirmButtonColor: '#198754',
+                didOpen: () => {
+                    const remInp = document.getElementById('swalHoRecRemarkInput');
+                    remInp?.addEventListener('input', () => {
+                        finalRemark = String(remInp.value || '').trim();
                     });
-                };
+                    document.getElementById('swalHoRecFromLoginBtn')?.addEventListener('click', () => {
+                        Swal.close({ isConfirmed: false, value: { subAction: 'from_login', remark: remInp?.value ?? finalRemark } });
+                    });
+                    document.getElementById('swalHoRecFromOtherBtn')?.addEventListener('click', () => {
+                        Swal.close({ isConfirmed: false, value: { subAction: 'from_other', remark: remInp?.value ?? finalRemark } });
+                    });
+                    document.getElementById('swalHoRecToOtherBtn')?.addEventListener('click', () => {
+                        Swal.close({ isConfirmed: false, value: { subAction: 'to_other', remark: remInp?.value ?? finalRemark } });
+                    });
+                },
+                preConfirm: () => {
+                    const pwd = String(document.getElementById('swalHoRecPwdInput')?.value || '').trim();
+                    const remark = String(document.getElementById('swalHoRecRemarkInput')?.value || '').trim();
+                    const handoverEmpId = String(activeFromUser?.empId || '').trim();
 
-                opInput?.addEventListener('input', (e) => {
-                    selectedReceiver = null;
-                    if (selEl) selEl.textContent = '請從下拉清單選擇接班藥師';
-                    renderMatches(e.target.value);
-                });
-
-                opInput?.addEventListener('keydown', (e) => {
-                    const btns = Array.from(dropEl.querySelectorAll('button[data-idx]'));
-                    if (!btns.length) return;
-                    if (e.key === 'ArrowDown') {
-                        e.preventDefault();
-                        activeIdx = (activeIdx + 1) % btns.length;
-                    } else if (e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        activeIdx = (activeIdx - 1 + btns.length) % btns.length;
-                    } else if (e.key === 'Enter') {
-                        e.preventDefault();
-                        chooseUser(matches[activeIdx >= 0 ? activeIdx : 0]);
-                        return;
+                    if (!handoverEmpId) {
+                        Swal.showValidationMessage('缺少交班人員');
+                        return false;
                     }
-                    btns.forEach((b, i) => b.classList.toggle('active', i === activeIdx));
-                });
-            },
-            preConfirm: () => {
-                const rawOp = String(document.getElementById('swalHoRecOpInput')?.value || '').trim();
-                if (!selectedReceiver?.empId && rawOp) {
-                    const m = rawOp.match(/\(([^)]+)\)$/);
-                    const cand = (m ? m[1] : rawOp).trim().toUpperCase();
-                    const found = (window.realUserDB || []).find(u =>
-                        String(u.user_id || '').trim().toUpperCase() === cand ||
-                        String(u.name || '').trim().toUpperCase() === rawOp.toUpperCase()
-                    );
-                    if (found) selectedReceiver = { empId: found.user_id, name: found.name };
+                    if (!selectedReceiver?.empId) {
+                        Swal.showValidationMessage('請先選擇接班藥師');
+                        return false;
+                    }
+                    if (!pwd) {
+                        Swal.showValidationMessage('請輸入接班藥師密碼');
+                        return false;
+                    }
+                    if (handoverEmpId.toUpperCase() === selectedReceiver.empId.toUpperCase() && !remark) {
+                        Swal.showValidationMessage('交班藥師與接班藥師為同一人時，必須填寫備註');
+                        return false;
+                    }
+                    if (hasDiff && !remark) {
+                        Swal.showValidationMessage('實體點交與當班結存不符時，必須填寫差異原因備註');
+                        return false;
+                    }
+
+                    return {
+                        handoverEmpId,
+                        handoverName: activeFromUser.name || handoverEmpId,
+                        receiverEmpId: selectedReceiver.empId,
+                        receiverName: selectedReceiver.name,
+                        password: pwd,
+                        remark
+                    };
                 }
-
-                const pwd = String(document.getElementById('swalHoRecPwdInput')?.value || '').trim();
-                const remark = String(document.getElementById('swalHoRecRemarkInput')?.value || '').trim();
-                const handoverEmpId = String(rec.handover_emp_id || '').trim();
-
-                if (!selectedReceiver?.empId) {
-                    Swal.showValidationMessage('請先選擇接班藥師');
-                    return false;
-                }
-                if (!pwd) {
-                    Swal.showValidationMessage('請輸入接班藥師密碼');
-                    return false;
-                }
-                if (handoverEmpId && handoverEmpId.toUpperCase() === selectedReceiver.empId.toUpperCase() && !remark) {
-                    Swal.showValidationMessage('交班藥師與接班藥師為同一人時，必須填寫備註');
-                    return false;
-                }
-                if (hasDiff && !remark) {
-                    Swal.showValidationMessage('實體點交與當班結存不符時，必須填寫差異原因備註');
-                    return false;
-                }
-
-                return {
-                    receiverEmpId: selectedReceiver.empId,
-                    receiverName: selectedReceiver.name,
-                    password: pwd,
-                    remark
-                };
-            }
-        });
-
-        if (!result.isConfirmed || !result.value) return;
-
-        isHandoverActionBusy = true;
-        updateHandoverListDefaultShift();
-        Swal.fire({
-            title: '接班確認封存中...',
-            allowOutsideClick: false,
-            allowEscapeKey: false,
-            didOpen: () => Swal.showLoading()
-        });
-
-        try {
-            const shiftType = normalizeShiftLabel(rec.shift_type);
-            const station = String(rec.station || getCurrentStationName() || '').trim();
-            const handoverEmpId = String(rec.handover_emp_id || window.currentUser?.empId || '').trim();
-            const snapshot = buildSnapshotPayload();
-
-            await API.post('confirmHandover', {
-                id: rec.id,
-                shift_type: shiftType,
-                handover_emp_id: handoverEmpId,
-                receiver_emp_id: result.value.receiverEmpId,
-                receiver_password: result.value.password,
-                remark: result.value.remark,
-                period_start: periodStart,
-                locked_end: lockedEnd,
-                snapshot
             });
 
-            if (shiftType === '開門班' && (station === '門診藥局' || station === '住院藥局')) {
-                const pickupTime = nowTaipeiStr();
-                const openDate = (lockedEnd || periodStart || pickupTime).substring(0, 10);
-                await window.recordKeyPickupFromOpenShift?.({
-                    station,
-                    date: openDate,
-                    pickupPharmacist: result.value.receiverName || result.value.receiverEmpId,
-                    pickupEmpId: result.value.receiverEmpId,
-                    pickupTime
-                });
+            if (result.value && typeof result.value.remark === 'string') {
+                finalRemark = String(result.value.remark).trim();
             }
 
-            actualQtyDraftMap = {};
-            await window.fetchHandoverHistoryFromDB();
-            await Swal.fire({
-                icon: 'success',
-                title: '已完成接班確認並封存',
-                timer: 1400,
-                showConfirmButton: false
-            });
-        } catch (err) {
-            await Swal.fire('接班確認失敗', err.message || '密碼驗證失敗或封存錯誤', 'error');
-        } finally {
-            isHandoverActionBusy = false;
+            const subAction = result.value?.subAction;
+            if (subAction === 'from_login') {
+                const loginUser = getCurrentLoginUser();
+                if (!loginUser) {
+                    await Swal.fire('無法取得登入者', '目前尚未取得登入者資訊', 'warning');
+                    continue;
+                }
+                const ask = await Swal.fire({
+                    title: '確認改為登入者',
+                    text: `確定將「交班人」取代為目前登入者：${loginUser.name} (${loginUser.empId})？`,
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: '確認取代',
+                    cancelButtonText: '取消'
+                });
+                if (ask.isConfirmed) {
+                    activeFromUser = { ...loginUser };
+                    selectedHandoverFromUser = { ...loginUser };
+                    renderHandoverStaffBar();
+                }
+                continue;
+            }
+            if (subAction === 'from_other') {
+                const picked = await promptVerifyUserByPassword('更換交班人', '交班人身分驗證');
+                if (picked) {
+                    activeFromUser = picked;
+                    selectedHandoverFromUser = picked;
+                    renderHandoverStaffBar();
+                }
+                continue;
+            }
+            if (subAction === 'to_other') {
+                const picked = await promptVerifyUserByPassword('更換接班人', '接班人身分驗證');
+                if (picked) {
+                    selectedReceiver = picked;
+                    selectedHandoverToUser = picked;
+                    verifiedReceiverPassword = '';
+                    renderHandoverStaffBar();
+                }
+                continue;
+            }
+
+            if (!result.isConfirmed || !result.value) return;
+
+            isHandoverActionBusy = true;
             updateHandoverListDefaultShift();
+            Swal.fire({
+                title: '接班確認封存中...',
+                allowOutsideClick: false,
+                allowEscapeKey: false,
+                didOpen: () => Swal.showLoading()
+            });
+
+            try {
+                const shiftType = normalizeShiftLabel(rec.shift_type);
+                const snapshot = buildSnapshotPayload();
+
+                await API.post('confirmHandover', {
+                    id: rec.id,
+                    shift_type: shiftType,
+                    handover_emp_id: result.value.handoverEmpId,
+                    handover_name: result.value.handoverName,
+                    receiver_emp_id: result.value.receiverEmpId,
+                    receiver_password: result.value.password,
+                    remark: result.value.remark,
+                    period_start: periodStart,
+                    locked_end: lockedEnd,
+                    snapshot
+                });
+
+                if (shiftType === '開門班' && (station === '門診藥局' || station === '住院藥局')) {
+                    const pickupTime = nowTaipeiStr();
+                    const openDate = (lockedEnd || periodStart || pickupTime).substring(0, 10);
+                    await window.recordKeyPickupFromOpenShift?.({
+                        station,
+                        date: openDate,
+                        pickupPharmacist: result.value.receiverName || result.value.receiverEmpId,
+                        pickupEmpId: result.value.receiverEmpId,
+                        pickupTime
+                    });
+                }
+
+                actualQtyDraftMap = {};
+                staffDraftHandoverId = '';
+                await window.fetchHandoverHistoryFromDB();
+                await Swal.fire({
+                    icon: 'success',
+                    title: '已完成接班確認並封存',
+                    timer: 1400,
+                    showConfirmButton: false
+                });
+                return;
+            } catch (err) {
+                verifiedReceiverPassword = result.value.password;
+                await Swal.fire('接班確認失敗', err.message || '密碼驗證失敗或封存錯誤', 'error');
+            } finally {
+                isHandoverActionBusy = false;
+                updateHandoverListDefaultShift();
+            }
         }
     };
 
@@ -1290,6 +1711,7 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
             });
             lastVoidOperatorMap[String(id)] = auth.operator_name || window.currentUser?.name || '';
             actualQtyDraftMap = {};
+            staffDraftHandoverId = '';
             await window.fetchHandoverHistoryFromDB();
             await Swal.fire({ icon: 'success', title: '已完成作廢', timer: 1200, showConfirmButton: false });
         } catch (err) {
@@ -1331,7 +1753,10 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
 
         const receiverCellHtml = isPending && !isVoid
             ? `<div>${API.escapeHtml(item.receiver_name || '-')}</div>
-               <button type="button" class="btn btn-sm btn-success py-0 px-2 mt-1 fw-bold" onclick="promptCompleteHandoverReceiver('${safeIdJs}')">✅ 接班</button>`
+               <div class="d-flex justify-content-center gap-1 mt-1">
+                   <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold" onclick="promptEditPendingHandoverStaff('${safeIdJs}')">👤 改人員</button>
+                   <button type="button" class="btn btn-sm btn-success py-0 px-2 fw-bold" onclick="promptCompleteHandoverReceiver('${safeIdJs}')">✅ 接班</button>
+               </div>`
             : `<span>${API.escapeHtml(item.receiver_name || '-')}</span>`;
 
         const voidReasonText = isVoid ? (item.void_reason || item.cancel_reason || item.remark || '-') : '-';
@@ -1475,6 +1900,7 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
     window.initCtrlHandoverSection = async function () {
         if (!window.currentUser) return;
         ensureHandoverHistoryFilterDefaults();
+        ensureHandoverStaffControlBar();
         const station = getCurrentStationName();
         const listBadge = document.getElementById('handoverHistStationBadge');
         if (listBadge) listBadge.innerText = station ? `📍 ${station}` : '';
@@ -1518,6 +1944,7 @@ window.computeHandoverShiftCalcRows = async function (record, { syncActualWithBa
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+        ensureHandoverStaffControlBar();
         bindEvents();
     });
 })();
