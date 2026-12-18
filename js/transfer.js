@@ -531,6 +531,10 @@
             await Swal.fire('資料不完整', '請選擇藥品並輸入大於 0 的數量', 'warning');
             return false;
         }
+        if (numQty > 100000) {
+            await Swal.fire('數量超過上限', '單筆調撥數量不可超過 100,000（10 萬）', 'warning');
+            return false;
+        }
         if (isPiReturn && !isPiCtrlAmpDrug(drug)) {
             await Swal.fire('品項限制', '管針調還僅限選擇管制藥針劑清單（PI 開頭）品項', 'warning');
             return false;
@@ -666,7 +670,14 @@
                 </td>
                 <td class="font-monospace small">${API.escapeHtml(orderNo)}</td>
                 <td class="font-monospace small">${API.escapeHtml(patientNo)}</td>
-                <td class="fw-bold">${API.escapeHtml(String(r.quantity ?? ''))}</td>
+                <td class="fw-bold">
+                    <div class="d-flex align-items-center justify-content-center gap-1">
+                        <span>${API.escapeHtml(String(r.quantity ?? ''))}</span>
+                        ${(!isVoid && !isLockedByAuditOrSap(r))
+                            ? `<button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" style="font-size:0.72rem;" onclick="editRecentTransferQty('${escapeJsSingleQuote(r.id)}')">修改</button>`
+                            : ''}
+                    </div>
+                </td>
                 <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
                 <td>${API.escapeHtml(r.operator_name || '-')}</td>
                 <td>
@@ -765,6 +776,85 @@
         }
     };
 
+    window.editRecentTransferQty = async function (id) {
+        if (isTransferVoiding || isTransferSubmitting) return;
+        const target = allTwoDaysTransfers.find(r => String(r.id) === String(id));
+        if (!target) return;
+
+        if (target.record_status === '已作廢') {
+            await Swal.fire('無法修改', '此筆紀錄已作廢，不可修改數量', 'warning');
+            return;
+        }
+        if (isLockedByAuditOrSap(target)) {
+            await Swal.fire('無法修改', '此筆紀錄已有覆核或 SAP 處理進度，不可修改數量', 'warning');
+            return;
+        }
+
+        const oldQty = Math.abs(Number(target.quantity ?? 0));
+        const res = await Swal.fire({
+            title: '修改調撥數量',
+            html: `
+                <div class="text-start small mb-2">
+                    <div><strong>藥品：</strong>${API.escapeHtml(target.inv_code || '')} - ${API.escapeHtml(target.drug_name || '')}</div>
+                    <div><strong>流向：</strong>${API.escapeHtml(target.out_dept || '-')} → ${API.escapeHtml(target.in_dept || '-')}</div>
+                    <div><strong>原數量：</strong><span class="fw-bold text-primary">${oldQty}</span></div>
+                </div>
+                <input type="number" id="swalEditTransferQtyInput" class="form-control text-center font-monospace fw-bold" min="1" max="100000" step="1" value="${oldQty}" placeholder="請輸入 1 ~ 100000">
+            `,
+            showCancelButton: true,
+            confirmButtonText: '確認修改',
+            cancelButtonText: '取消',
+            confirmButtonColor: '#6f42c1',
+            didOpen: () => {
+                const inp = document.getElementById('swalEditTransferQtyInput');
+                inp?.focus();
+                inp?.select();
+            },
+            preConfirm: () => {
+                const raw = String(document.getElementById('swalEditTransferQtyInput')?.value || '').trim();
+                if (!/^\d+$/.test(raw)) {
+                    Swal.showValidationMessage('請輸入正整數');
+                    return false;
+                }
+                const n = parseInt(raw, 10);
+                if (isNaN(n) || n <= 0) {
+                    Swal.showValidationMessage('數量必須大於 0');
+                    return false;
+                }
+                if (n > 100000) {
+                    Swal.showValidationMessage('單筆調撥數量不可超過 100,000（10 萬）');
+                    return false;
+                }
+                return n;
+            }
+        });
+
+        if (!res.isConfirmed || !res.value || res.value === oldQty) return;
+
+        const nextQty = res.value;
+        isTransferSubmitting = true;
+        try {
+            await API.post('updateTransactionStatus', {
+                id: target.id,
+                mode: 'edit',
+                quantity: nextQty,
+                operator_id: window.currentUser?.empId || '',
+                operator_name: window.currentUser?.name || ''
+            });
+            await window.loadRecentTwoDaysTransfers();
+            await Swal.fire({
+                icon: 'success',
+                title: `已修改數量為 ${nextQty}`,
+                timer: 1100,
+                showConfirmButton: false
+            });
+        } catch (err) {
+            await Swal.fire('修改失敗', err.message || '無法修改數量', 'error');
+        } finally {
+            isTransferSubmitting = false;
+        }
+    };
+    
     function highlightAutocomplete(listEl, activeIdx) {
         if (!listEl) return;
         const items = Array.from(listEl.querySelectorAll('.autocomplete-item'));
