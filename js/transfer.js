@@ -1,5 +1,7 @@
 // js/transfer.js
 (function () {
+    const ONLINE_STATIONS = ['門診藥局', '住院藥局', '急診藥局', '調配藥局'];
+
     let allTwoDaysTransfers = [];
     let selectedTransDayOffset = 0; // 0: 今日, 1: 昨日
     let selectedTransferDrug = null;
@@ -292,6 +294,51 @@
 
     function getCurrentStation() {
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
+    }
+
+    function resolveStationBalanceText(r) {
+        if (!r || r.record_status === '已作廢') return '-';
+
+        const loginStation = getCurrentStation();
+        const isStore = loginStation === '藥品管理組' || loginStation === '藥庫';
+
+        const balMap =
+            (typeof r.balances === 'object' && r.balances) ||
+            (typeof r.balances_by_station === 'object' && r.balances_by_station) ||
+            (typeof r.stationBalances === 'object' && r.stationBalances) ||
+            null;
+
+        if (balMap) {
+            const targetSt = isStore
+                ? String(r.in_dept || '').trim()
+                : (ONLINE_STATIONS.includes(loginStation) ? loginStation : String(r.in_dept || r.station || '').trim());
+
+            if (targetSt) {
+                const matchedKey = Object.keys(balMap).find(
+                    k => String(k || '').trim().toUpperCase() === targetSt.toUpperCase()
+                );
+                if (matchedKey !== undefined && balMap[matchedKey] !== null && balMap[matchedKey] !== '') {
+                    return String(balMap[matchedKey]);
+                }
+            }
+        }
+
+        if (isStore) {
+            const inDeptBal = r.in_dept_balance ?? r.inDeptBalance ?? r.target_balance;
+            if (inDeptBal !== null && inDeptBal !== undefined && inDeptBal !== '') {
+                return String(inDeptBal);
+            }
+        } else if (ONLINE_STATIONS.includes(loginStation)) {
+            const stationBal = r.station_balance ?? r.stationBalance;
+            if (stationBal !== null && stationBal !== undefined && stationBal !== '') {
+                return String(stationBal);
+            }
+        }
+
+        if (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== '') {
+            return String(r.balance_after);
+        }
+        return '-';
     }
 
     function isTransferRelatedToLoginStation(r, station) {
@@ -648,11 +695,7 @@
         const isVoid = r.record_status === '已作廢';
         const taipeiDt = toTaipeiDateTimeStr(r.created_at);
         const timePart = taipeiDt.split(' ')[1] || taipeiDt;
-        const balText = isVoid
-            ? '-'
-            : (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== ''
-                ? String(r.balance_after)
-                : '-');
+        const balText = resolveStationBalanceText(r);
 
         const orderNo = formatOrderNo(r);
         const patientNo = formatPatientNo(r);
@@ -854,7 +897,7 @@
             isTransferSubmitting = false;
         }
     };
-    
+
     function highlightAutocomplete(listEl, activeIdx) {
         if (!listEl) return;
         const items = Array.from(listEl.querySelectorAll('.autocomplete-item'));
