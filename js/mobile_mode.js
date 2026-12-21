@@ -16,6 +16,9 @@
     let html5QrScanner = null;
     let scanTargetInputId = 'barcodeInput';
 
+    let mobileTransferDayOffset = 0; // 0: 今日, 1: 昨日
+    let recentTransferObserver = null;
+
     function escapeHtml(val) {
         if (typeof API !== 'undefined' && typeof API.escapeHtml === 'function') {
             return API.escapeHtml(val);
@@ -26,6 +29,12 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+    }
+
+    function escapeJsSingleQuote(val) {
+        return String(val ?? '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'");
     }
 
     function nowTaipeiStr() {
@@ -70,6 +79,11 @@
         return 0;
     }
 
+    function isMobileModeActive() {
+        const shell = document.getElementById('mobileModeShell');
+        return Boolean(shell && !shell.classList.contains('d-none'));
+    }
+
     function ensureMobileShell() {
         let shell = document.getElementById('mobileModeShell');
         if (!shell) {
@@ -83,13 +97,13 @@
             shell.dataset.built = '1';
             shell.innerHTML = `
                 <div class="bg-danger text-white sticky-top shadow-sm" style="z-index:1030;">
-                    <div class="d-flex justify-content-between align-items-center px-3 py-2">
-                        <div>
-                            <div class="fw-bold small">📱 藥品調撥與即時結存（手機版）</div>
-                            <div class="opacity-75" style="font-size:0.75rem;" id="mobileUserBadge">未登入</div>
+                    <div class="d-flex justify-content-between align-items-center px-3 py-2 gap-2">
+                        <div class="min-w-0">
+                            <div class="fw-bold small text-truncate">藥品調撥與即時結存</div>
+                            <div class="opacity-75 text-truncate" style="font-size:0.75rem;" id="mobileUserBadge">未登入</div>
                         </div>
-                        <div class="d-flex gap-1">
-                            <button type="button" class="btn btn-sm btn-light fw-bold py-1 px-2" id="mobileSwitchDesktopBtn">💻 電腦版</button>
+                        <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                            <span class="badge bg-light text-danger fw-bold">手機版</span>
                             <button type="button" class="btn btn-sm btn-outline-light py-1 px-2" id="mobileLogoutBtn">登出</button>
                         </div>
                     </div>
@@ -98,7 +112,7 @@
                             🔄 調撥作業
                         </button>
                         <button type="button" class="btn flex-fill rounded-0 py-2 fw-bold border-0 text-secondary" id="mobileTabBalancesBtn">
-                            📊 即時結存量
+                            📊 管藥即時結存量
                         </button>
                     </div>
                 </div>
@@ -123,6 +137,22 @@
                             </div>
                             <div class="modal-footer py-2">
                                 <button type="button" class="btn btn-secondary btn-sm w-100" id="cancelMobileCameraBtn">關閉相機</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 手機版共用詳細瀏覽 Modal（調撥單明細 / 即時結存調劑調撥紀錄唯讀瀏覽） -->
+                <div class="modal fade" id="mobileDetailModal" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+                        <div class="modal-content">
+                            <div class="modal-header bg-dark text-white py-2">
+                                <h6 class="modal-title fw-bold mb-0" id="mobileDetailModalTitle">詳細紀錄</h6>
+                                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                            </div>
+                            <div class="modal-body small" id="mobileDetailModalBody"></div>
+                            <div class="modal-footer py-2">
+                                <button type="button" class="btn btn-secondary btn-sm w-100" data-bs-dismiss="modal">關閉</button>
                             </div>
                         </div>
                     </div>
@@ -167,6 +197,202 @@
         });
     }
 
+    function getTransferRecordList() {
+        const candidates = [
+            window.recentTransferList,
+            window.transferList,
+            window.todayTransferList,
+            window.recentTwoDaysTransferRows
+        ];
+        for (const arr of candidates) {
+            if (Array.isArray(arr) && arr.length) return arr;
+        }
+        return [];
+    }
+
+    window.openMobileTransferDetailModal = function (txId) {
+        const modalEl = document.getElementById('mobileDetailModal');
+        const titleEl = document.getElementById('mobileDetailModalTitle');
+        const bodyEl = document.getElementById('mobileDetailModalBody');
+        if (!modalEl || !titleEl || !bodyEl) return;
+
+        const list = getTransferRecordList();
+        const rec = list.find(r => String(r?.id ?? r?.tx_id ?? r?.record_id ?? '') === String(txId));
+
+        titleEl.textContent = '📦 調撥紀錄詳細內容';
+        if (!rec) {
+            bodyEl.innerHTML = `<div class="text-muted">找不到此筆調撥紀錄（ID: ${escapeHtml(txId)}）。</div>`;
+        } else {
+            const timeText = escapeHtml(toTaipeiTimeStr(rec.created_at || rec.time || ''));
+            const outDept = escapeHtml(rec.out_dept || '-');
+            const inDept = escapeHtml(rec.in_dept || '-');
+            const invCode = escapeHtml(rec.inv_code || '-');
+            const drugName = escapeHtml(rec.drug_name || '');
+            const orderNo = escapeHtml(rec.prescribe_no || rec.order_no || rec.return_no || '-');
+            const patientNo = escapeHtml(rec.patient_no || rec.chart_no || '-');
+            const qtyText = escapeHtml(String(rec.quantity ?? '-'));
+            const balText = escapeHtml(String(rec.balance_after ?? rec.current_balance ?? rec.balance ?? '-'));
+            const opName = escapeHtml(rec.operator_name || rec.operator_emp_id || '-');
+            const statusText = escapeHtml(rec.record_status || rec.status || '正常');
+            const remarkText = escapeHtml(rec.remark || '-');
+
+            bodyEl.innerHTML = `
+                <div class="list-group list-group-flush">
+                    <div class="list-group-item px-0 py-2"><strong>時間：</strong><span class="font-monospace">${timeText}</span></div>
+                    <div class="list-group-item px-0 py-2"><strong>流向：</strong>${outDept} ➔ ${inDept}</div>
+                    <div class="list-group-item px-0 py-2"><strong>藥品：</strong><span class="font-monospace">${invCode}</span> ${drugName}</div>
+                    <div class="list-group-item px-0 py-2"><strong>領藥號／退藥號：</strong><span class="font-monospace">${orderNo}</span></div>
+                    <div class="list-group-item px-0 py-2"><strong>病歷號：</strong><span class="font-monospace">${patientNo}</span></div>
+                    <div class="list-group-item px-0 py-2"><strong>數量：</strong><strong class="text-primary">${qtyText}</strong></div>
+                    <div class="list-group-item px-0 py-2"><strong>結存量：</strong>${balText}</div>
+                    <div class="list-group-item px-0 py-2"><strong>操作藥師：</strong>${opName}</div>
+                    <div class="list-group-item px-0 py-2"><strong>狀態：</strong>${statusText}</div>
+                    <div class="list-group-item px-0 py-2"><strong>備註：</strong>${remarkText}</div>
+                </div>
+            `;
+        }
+
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    };
+
+    function renderMobileTransferCardsFromTable() {
+        if (!isMobileModeActive()) return;
+
+        const tbody = document.getElementById('recentTwoDaysTransferBody');
+        if (!tbody) return;
+
+        const tableWrap = tbody.closest('.table-responsive');
+        if (!tableWrap) return;
+
+        let cardContainer = document.getElementById('mobileRecentTransferCards');
+        if (!cardContainer) {
+            cardContainer = document.createElement('div');
+            cardContainer.id = 'mobileRecentTransferCards';
+            tableWrap.insertAdjacentElement('afterend', cardContainer);
+        }
+
+        // 手機版隱藏寬表格，改以卡片清單呈現
+        tableWrap.classList.add('d-none');
+        cardContainer.classList.remove('d-none');
+
+        const trList = Array.from(tbody.querySelectorAll('tr'));
+        if (!trList.length) {
+            cardContainer.innerHTML = '<div class="text-center text-muted py-4 bg-white rounded border small">尚無調撥紀錄</div>';
+            return;
+        }
+
+        // 若只有單一提示列（colspan）
+        if (trList.length === 1 && trList[0].querySelector('td[colspan]')) {
+            const msg = trList[0].querySelector('td[colspan]')?.textContent?.trim() || '尚無調撥紀錄';
+            cardContainer.innerHTML = `<div class="text-center text-muted py-4 bg-white rounded border small">${escapeHtml(msg)}</div>`;
+            return;
+        }
+
+        const rawRecords = getTransferRecordList();
+
+        cardContainer.innerHTML = trList.map((tr, idx) => {
+            const cells = Array.from(tr.querySelectorAll('td'));
+            if (cells.length < 9) return '';
+
+            const timeStr = cells[0]?.textContent?.trim() || '';
+            const flowStr = cells[1]?.textContent?.trim() || '';
+            const drugStr = cells[2]?.textContent?.trim() || '';
+            const orderStr = cells[3]?.textContent?.trim() || '-';
+            const patientStr = cells[4]?.textContent?.trim() || '-';
+            const qtyStr = cells[5]?.textContent?.trim() || '';
+            const balStr = cells[6]?.textContent?.trim() || '-';
+            const opStr = cells[7]?.textContent?.trim() || '-';
+            const statusStr = cells[8]?.textContent?.trim() || '';
+            const actionCell = cells[9] || null;
+
+            const isVoid = statusStr.includes('作廢') || tr.classList.contains('table-secondary') || tr.classList.contains('text-muted');
+
+            // 嘗試從原始按鈕 onclick 擷取 id，若無則對照 rawRecords[idx]
+            let recordId = '';
+            const actionHtmlParts = [];
+            if (actionCell) {
+                actionCell.querySelectorAll('button, a').forEach(btn => {
+                    const txt = (btn.textContent || '').trim();
+                    const onclickAttr = btn.getAttribute('onclick') || '';
+                    const mId = onclickAttr.match(/['"]([^'"]+)['"]/);
+                    if (mId && !recordId) recordId = mId[1];
+
+                    if (txt.includes('修改') || txt.includes('改')) {
+                        const cls = btn.className.includes('btn-') ? btn.className : 'btn btn-sm btn-outline-primary';
+                        actionHtmlParts.push(`<button type="button" class="${escapeHtml(cls)} py-1 px-2" data-proxy-tr-idx="${idx}" data-proxy-btn-text="${escapeHtml(txt)}">${escapeHtml(txt)}</button>`);
+                    } else if (txt.includes('作廢')) {
+                        const cls = btn.className.includes('btn-') ? btn.className : 'btn btn-sm btn-outline-danger';
+                        actionHtmlParts.push(`<button type="button" class="${escapeHtml(cls)} py-1 px-2" data-proxy-tr-idx="${idx}" data-proxy-btn-text="${escapeHtml(txt)}">${escapeHtml(txt)}</button>`);
+                    }
+                });
+            }
+
+            if (!recordId && rawRecords[idx]) {
+                recordId = String(rawRecords[idx].id ?? rawRecords[idx].tx_id ?? rawRecords[idx].record_id ?? idx);
+            }
+
+            const detailBtnHtml = `<button type="button" class="btn btn-sm btn-outline-dark py-1 px-2" onclick="openMobileTransferDetailModal('${escapeJsSingleQuote(recordId || String(idx))}')">詳細</button>`;
+            const allActionHtml = [detailBtnHtml, ...actionHtmlParts].join('');
+
+            return `
+                <div class="bg-white border rounded-3 p-3 mb-2 shadow-sm ${isVoid ? 'opacity-75 bg-light' : ''}">
+                    <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                        <div class="fw-bold text-dark">${escapeHtml(drugStr)}</div>
+                        <span class="badge ${isVoid ? 'bg-secondary' : 'bg-primary'}">${escapeHtml(statusStr || '正常')}</span>
+                    </div>
+                    <div class="small text-muted mb-1">
+                        <span class="font-monospace">${escapeHtml(timeStr)}</span>｜<span>${escapeHtml(flowStr)}</span>
+                    </div>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center small mb-2 gap-1">
+                        <span>數量：<strong class="text-primary">${escapeHtml(qtyStr)}</strong>｜結存：<strong>${escapeHtml(balStr)}</strong></span>
+                        <span>藥師：${escapeHtml(opStr)}</span>
+                    </div>
+                    <div class="small text-muted mb-2">
+                        領／退藥號：<span class="font-monospace">${escapeHtml(orderStr)}</span>｜病歷號：<span class="font-monospace">${escapeHtml(patientStr)}</span>
+                    </div>
+                    <div class="d-flex justify-content-end gap-2 pt-2 border-top">
+                        ${allActionHtml}
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        // 綁定代理按鈕點擊，直接觸發原表格列內對應的「修改數量」或「作廢」按鈕
+        cardContainer.querySelectorAll('[data-proxy-tr-idx]').forEach(proxyBtn => {
+            proxyBtn.addEventListener('click', () => {
+                const trIdx = parseInt(proxyBtn.getAttribute('data-proxy-tr-idx'), 10);
+                const targetText = proxyBtn.getAttribute('data-proxy-btn-text') || '';
+                const srcTr = trList[trIdx];
+                if (!srcTr) return;
+                const srcBtn = Array.from(srcTr.querySelectorAll('button, a')).find(
+                    el => (el.textContent || '').trim() === targetText
+                );
+                srcBtn?.click();
+            });
+        });
+    }
+
+    function observeRecentTransferTable() {
+        const tbody = document.getElementById('recentTwoDaysTransferBody');
+        if (!tbody) return;
+
+        if (recentTransferObserver) {
+            recentTransferObserver.disconnect();
+        }
+
+        recentTransferObserver = new MutationObserver(() => {
+            if (isMobileModeActive()) {
+                renderMobileTransferCardsFromTable();
+            }
+        });
+
+        recentTransferObserver.observe(tbody, {
+            childList: true,
+            subtree: true,
+            characterData: true
+        });
+    }
+
     function mountTransferPaneIntoMobile() {
         const pane = document.getElementById('mobileTransferPane');
         const desktopTransferContent = document.getElementById('content-transfer');
@@ -180,14 +406,22 @@
         }
 
         attachCameraButtonToTransferBarcode();
+        observeRecentTransferTable();
         window.initTransferSection?.();
         window.loadRecentTwoDaysTransfers?.();
+        renderMobileTransferCardsFromTable();
     }
 
     function restoreTransferPaneToDesktop() {
         const pane = document.getElementById('mobileTransferPane');
         const desktopTransferContent = document.getElementById('content-transfer');
         if (!pane || !desktopTransferContent) return;
+
+        const tbody = document.getElementById('recentTwoDaysTransferBody');
+        const tableWrap = tbody?.closest('.table-responsive');
+        const cardContainer = document.getElementById('mobileRecentTransferCards');
+        if (tableWrap) tableWrap.classList.remove('d-none');
+        if (cardContainer) cardContainer.classList.add('d-none');
 
         if (pane.contains(desktopTransferContent)) {
             const parentContainer =
@@ -385,6 +619,91 @@
         }
     }
 
+    // 即時結存量「詳細」按鈕：僅瀏覽該藥品在該站別的調劑／調撥紀錄
+    window.openMobileDrugBalanceDetailModal = async function (stationName, invCode, drugName) {
+        const st = String(stationName || activeBalanceStation || '').trim();
+        const invUpper = String(invCode || '').trim().toUpperCase();
+        const modalEl = document.getElementById('mobileDetailModal');
+        const titleEl = document.getElementById('mobileDetailModalTitle');
+        const bodyEl = document.getElementById('mobileDetailModalBody');
+        if (!modalEl || !titleEl || !bodyEl) return;
+
+        titleEl.textContent = `📋 調劑／調撥紀錄（唯讀）：${drugName || invUpper}`;
+        bodyEl.innerHTML = '<div class="text-center text-muted py-4">正在讀取調劑與調撥紀錄...</div>';
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+        try {
+            const todayStr = nowTaipeiStr().substring(0, 10);
+            const rows = await API.get('getTransactions', {
+                startDate: todayStr,
+                endDate: todayStr,
+                category: '全部',
+                isCtrl: '1'
+            });
+
+            const matched = (Array.isArray(rows) ? rows : [])
+                .filter(tx => {
+                    if (!tx || tx.record_status === '已作廢') return false;
+                    if (String(tx.inv_code || '').trim().toUpperCase() !== invUpper) return false;
+                    return calcSignedDeltaForStation(tx, st) !== 0;
+                })
+                .sort((a, b) => toTaipeiTimeStr(b.created_at).localeCompare(toTaipeiTimeStr(a.created_at)));
+
+            const stationRows = balanceCacheByStation[st] || [];
+            const curRow = stationRows.find(r => String(r.inv_code || '').trim().toUpperCase() === invUpper);
+            const curBal = Number(curRow?.balance ?? 0);
+            const curNet = Number((todayNetByStation[st] || {})[invUpper] ?? 0);
+
+            const summaryHtml = `
+                <div class="alert alert-light border py-2 px-3 mb-2 d-flex justify-content-between align-items-center">
+                    <div>
+                        <div><strong>單位：</strong>${escapeHtml(st)}</div>
+                        <div><strong>代碼：</strong><span class="font-monospace">${escapeHtml(invUpper)}</span></div>
+                    </div>
+                    <div class="text-end">
+                        <div><strong>即時結存：</strong><span class="fw-bold text-primary">${escapeHtml(String(curBal))}</span></div>
+                        <div class="small text-muted">今日淨異動：${escapeHtml(curNet > 0 ? `+${curNet}` : String(curNet))}</div>
+                    </div>
+                </div>
+                <div class="small text-muted mb-2">※ 此視窗僅供瀏覽，無法修改或作廢紀錄。</div>
+            `;
+
+            if (!matched.length) {
+                bodyEl.innerHTML = summaryHtml + '<div class="text-center text-muted py-3 border rounded bg-light">今日尚無此藥品的調劑或調撥紀錄</div>';
+                return;
+            }
+
+            const itemsHtml = matched.map(tx => {
+                const ts = toTaipeiTimeStr(tx.created_at);
+                const cat = String(tx.record_category || '').trim();
+                const delta = calcSignedDeltaForStation(tx, st);
+                const deltaText = delta > 0 ? `+${delta}` : String(delta);
+                const deltaCls = delta < 0 ? 'text-danger' : 'text-success';
+                const detailLine = cat === '調撥'
+                    ? `${escapeHtml(tx.out_dept || '-')} ➔ ${escapeHtml(tx.in_dept || '-')}`
+                    : `${escapeHtml(tx.action_type || '調劑')}${tx.prescribe_no ? `｜單號：${escapeHtml(tx.prescribe_no)}` : ''}`;
+
+                return `
+                    <div class="border rounded p-2 mb-2 bg-white">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span class="badge ${cat === '調撥' ? 'bg-primary' : 'bg-danger'}">${escapeHtml(cat || '紀錄')}</span>
+                            <span class="font-monospace text-muted">${escapeHtml(ts)}</span>
+                        </div>
+                        <div class="mt-1 fw-bold">${detailLine}</div>
+                        <div class="d-flex justify-content-between align-items-center mt-1">
+                            <span class="text-muted">藥師：${escapeHtml(tx.operator_name || tx.operator_emp_id || '-')}</span>
+                            <span class="fw-bold ${deltaCls}">變動：${escapeHtml(deltaText)}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            bodyEl.innerHTML = summaryHtml + itemsHtml;
+        } catch (err) {
+            bodyEl.innerHTML = `<div class="alert alert-danger mb-0">讀取紀錄失敗：${escapeHtml(err.message || '網路異常')}</div>`;
+        }
+    };
+
     function renderBalancesPaneHtml() {
         const pane = document.getElementById('mobileBalancesPane');
         if (!pane) return;
@@ -491,6 +810,13 @@
                             <div class="fs-4 fw-bold ${balCls}">${escapeHtml(String(bal))}</div>
                             <div class="small fw-bold ${netCls}">今日 ${escapeHtml(netText)}</div>
                         </div>
+                    </div>
+                    <div class="d-flex justify-content-end mt-2 pt-2 border-top">
+                        <button type="button"
+                            class="btn btn-sm btn-outline-dark py-1 px-2"
+                            onclick="openMobileDrugBalanceDetailModal('${escapeJsSingleQuote(activeBalanceStation)}', '${escapeJsSingleQuote(invUpper)}', '${escapeJsSingleQuote(item.drug_name || invUpper)}')">
+                            詳細
+                        </button>
                     </div>
                 </div>
             `;
@@ -624,10 +950,6 @@
     function bindMobileShellEvents() {
         document.getElementById('mobileTabTransferBtn')?.addEventListener('click', () => switchMobileTab('transfer'));
         document.getElementById('mobileTabBalancesBtn')?.addEventListener('click', () => switchMobileTab('balances'));
-
-        document.getElementById('mobileSwitchDesktopBtn')?.addEventListener('click', () => {
-            window.enterDesktopMode?.();
-        });
 
         document.getElementById('mobileLogoutBtn')?.addEventListener('click', async () => {
             await stopMobileBarcodeScanner();
