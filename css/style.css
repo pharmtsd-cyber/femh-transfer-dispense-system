@@ -37,6 +37,26 @@ body {
 .btn-theme { background-color: var(--theme-primary) !important; border-color: var(--theme-primary) !important; color: #fff !important; }
 .table-theme th { background-color: var(--theme-primary) !important; color: #fff !important; }
 
+/* 登入頁面：手機與桌機兼容版面 */
+#loginSection {
+    width: 100%;
+    max-width: 460px;
+}
+
+#loginSection .form-control,
+#loginSection .form-select,
+#loginSection .btn {
+    min-height: 44px;
+}
+
+@media (max-width: 575.98px) {
+    #loginSection {
+        border-radius: 12px;
+        margin-top: 0.75rem !important;
+        margin-bottom: 1rem !important;
+    }
+}
+
 .autocomplete-items {
     position: absolute;
     border: 1px solid #ced4da;
