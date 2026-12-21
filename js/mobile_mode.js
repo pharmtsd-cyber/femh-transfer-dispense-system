@@ -141,9 +141,11 @@
 
     function setDesktopShellHidden(hidden) {
         const candidates = [
+            document.getElementById('mainSection'),
             document.getElementById('mainAppContainer'),
             document.getElementById('appContainer'),
             document.getElementById('mainWrapper'),
+            document.querySelector('.academic-header'),
             document.querySelector('.main-content'),
             document.querySelector('nav.navbar')
         ];
