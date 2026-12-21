@@ -475,6 +475,26 @@
         window.syncCtrlWorkLockUI?.();
     }
 
+    function hasCompletedOpenShiftInCurrentCycle(validList = null) {
+        const list = Array.isArray(validList) ? validList : getSortedValidHandovers();
+        if (!list.length) return false;
+
+        // 依時間序由新到舊找最新一筆「已完成」紀錄
+        const latestCompleted = list.find(r => String(r?.check_status || '').trim() === '已完成');
+        if (!latestCompleted) return false;
+
+        // 若最新已完成的是「關門班」，代表該輪已結束，新的一輪尚未完成「開門班」
+        if (normalizeShiftLabel(latestCompleted.shift_type) === '關門班') {
+            return false;
+        }
+
+        // 否則確認是否存在已完成的「開門班」
+        return list.some(r =>
+            String(r?.check_status || '').trim() === '已完成' &&
+            normalizeShiftLabel(r?.shift_type) === '開門班'
+        );
+    }
+
     function updateHandoverListDefaultShift() {
         window.syncHandoverShiftOptionsForStation?.();
         const select = document.getElementById('handoverListShiftSelect');
@@ -482,19 +502,38 @@
         const flowEl = document.getElementById('handoverFlowStepper');
         const createBtn = document.getElementById('createHandoverFromListBtn');
         const state = evaluateHandoverCycleState();
+        const validList = getSortedValidHandovers();
+        const hasOpenDone = hasCompletedOpenShiftInCurrentCycle(validList);
 
         if (flowEl) {
             flowEl.innerHTML = `循環進度：${state.stepperHtml}`;
         }
 
+        let effectiveRecommendedShift = state.recommendedShift;
         if (select) {
-            Array.from(select.options).forEach(opt => {
-                opt.disabled = state.todayShiftSet.has(normalizeShiftLabel(opt.value));
-            });
-            select.value = state.recommendedShift;
+            if (!hasOpenDone) {
+                // 尚未完成開門班前，交接別只能選開門班
+                effectiveRecommendedShift = '開門班';
+                Array.from(select.options).forEach(opt => {
+                    const isOpen = normalizeShiftLabel(opt.value) === '開門班';
+                    opt.disabled = !isOpen || state.todayShiftSet.has('開門班');
+                });
+                select.value = '開門班';
+            } else {
+                Array.from(select.options).forEach(opt => {
+                    opt.disabled = state.todayShiftSet.has(normalizeShiftLabel(opt.value));
+                });
+                select.value = state.recommendedShift;
+            }
         }
 
-        const shouldDisable = isHandoverActionBusy || !state.canCreate || Boolean(state.todayShiftSet.has(normalizeShiftLabel(select?.value || '')));
+        const chosenShift = normalizeShiftLabel(select?.value || effectiveRecommendedShift || '開門班');
+        const shouldDisable =
+            isHandoverActionBusy ||
+            !state.canCreate ||
+            (!hasOpenDone && chosenShift !== '開門班') ||
+            Boolean(state.todayShiftSet.has(chosenShift));
+
         if (createBtn) {
             createBtn.textContent = '新增交接班';
             createBtn.disabled = shouldDisable;
@@ -504,6 +543,8 @@
         if (hint) {
             if (!state.canCreate && state.blockReason) {
                 hint.innerHTML = `<span class="text-danger fw-bold">${API.escapeHtml(state.blockReason)}</span>`;
+            } else if (!hasOpenDone) {
+                hint.innerText = `尚未完成本輪「開門班」，目前交接別僅可選擇「開門班」（今日已建立班別：${state.todayShiftSet.size ? Array.from(state.todayShiftSet).join('、') : '無'}）`;
             } else {
                 hint.innerText = `${state.statusHint}（今日已建立班別：${state.todayShiftSet.size ? Array.from(state.todayShiftSet).join('、') : '無'}）`;
             }
