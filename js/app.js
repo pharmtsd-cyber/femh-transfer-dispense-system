@@ -441,6 +441,7 @@ async function handleLogin() {
         await switchTab('transfer');
         window.onUserAuthenticatedForMode?.();
     } catch (err) {
+        window.resetMobileLoginModePending?.();
         alert("❌ 登入失敗：" + (err?.message || '驗證失敗'));
         resetLoginInputsAndFocus();
     } finally {
