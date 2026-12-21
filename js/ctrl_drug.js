@@ -233,7 +233,7 @@
             (pc && String(d?.price_code || '').trim().toUpperCase() === pc)
         );
     }
-    
+
     function resolveBothSidesBalanceHtml(r) {
         if (!r || r.record_status === '已作廢') return '-';
         if (!isCtrlDrugForBalance(r)) return '-';
@@ -249,7 +249,7 @@
         const stName = String(r.station || '').trim();
     
         const pickBal = (dept) => {
-            if (!dept) return null;
+            if (!dept || isStoreStation(dept)) return null;
             if (balMap) {
                 const matchedKey = Object.keys(balMap).find(
                     k => String(k || '').trim().toUpperCase() === dept.toUpperCase()
@@ -268,25 +268,55 @@
         };
     
         if (outDept && inDept && outDept !== inDept) {
-            const outBal = pickBal(outDept);
-            const inBal = pickBal(inDept);
-            const outText = outBal !== null ? String(outBal) : (isStoreStation(outDept) ? '藥庫' : '-');
-            const inText = inBal !== null ? String(inBal) : (isStoreStation(inDept) ? '藥庫' : '-');
+            const outIsStore = isStoreStation(outDept);
+            const inIsStore = isStoreStation(inDept);
     
-            return `
-                <div class="small lh-sm">
-                    <div><span class="text-muted">${API.escapeHtml(outDept)}：</span><strong>${API.escapeHtml(outText)}</strong></div>
-                    <div class="mt-1"><span class="text-muted">${API.escapeHtml(inDept)}：</span><strong class="text-primary">${API.escapeHtml(inText)}</strong></div>
-                </div>
-            `;
+            // 遇到藥品管理組時，不顯示藥品管理組結存量，只顯示另一個單位
+            if (outIsStore && !inIsStore) {
+                const inBal = pickBal(inDept);
+                const inText = inBal !== null ? String(inBal) : '-';
+                return `
+                    <div class="small lh-sm">
+                        <div><span class="text-muted">${API.escapeHtml(inDept)}：</span><strong class="text-primary">${API.escapeHtml(inText)}</strong></div>
+                    </div>
+                `;
+            }
+    
+            if (inIsStore && !outIsStore) {
+                const outBal = pickBal(outDept);
+                const outText = outBal !== null ? String(outBal) : '-';
+                return `
+                    <div class="small lh-sm">
+                        <div><span class="text-muted">${API.escapeHtml(outDept)}：</span><strong class="text-primary">${API.escapeHtml(outText)}</strong></div>
+                    </div>
+                `;
+            }
+    
+            if (!outIsStore && !inIsStore) {
+                const outBal = pickBal(outDept);
+                const inBal = pickBal(inDept);
+                const outText = outBal !== null ? String(outBal) : '-';
+                const inText = inBal !== null ? String(inBal) : '-';
+                return `
+                    <div class="small lh-sm">
+                        <div><span class="text-muted">${API.escapeHtml(outDept)}：</span><strong>${API.escapeHtml(outText)}</strong></div>
+                        <div class="mt-1"><span class="text-muted">${API.escapeHtml(inDept)}：</span><strong class="text-primary">${API.escapeHtml(inText)}</strong></div>
+                    </div>
+                `;
+            }
+    
+            return '-';
         }
     
-        const singleBal = pickBal(stName || inDept || outDept);
+        const targetSingle = !isStoreStation(stName)
+            ? stName
+            : (!isStoreStation(inDept) ? inDept : (!isStoreStation(outDept) ? outDept : ''));
+    
+        if (!targetSingle) return '-';
+    
+        const singleBal = pickBal(targetSingle);
         if (singleBal !== null) {
             return API.escapeHtml(String(singleBal));
-        }
-        if (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== '') {
-            return API.escapeHtml(String(r.balance_after));
         }
         return '-';
     }
