@@ -136,11 +136,44 @@
         return (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
     }
 
-    function resolveStationBalanceText(r) {
-        if (!r || r.record_status === '已作廢') return '-';
+    function isStoreStation(st) {
+        const s = String(st || '').trim();
+        return s === '藥品管理組' || s === '藥庫';
+    }
 
+    function resolveDisplayQuantityInfo(r, { isReturnTab = false } = {}) {
+        const rawNum = Number(r?.quantity ?? 0);
+        const absQty = Math.abs(rawNum);
         const loginStation = getCurrentStation();
-        const isStore = loginStation === '藥品管理組' || loginStation === '藥庫';
+        const isTransfer = String(r?.record_category || '').trim() === '調撥' || String(r?.action_type || '').includes('調撥');
+
+        if (isStoreStation(loginStation)) {
+            return { text: String(absQty), isNegative: false };
+        }
+
+        if (isTransfer) {
+            const outDept = String(r?.out_dept || '').trim();
+            const inDept = String(r?.in_dept || '').trim();
+            if (loginStation && outDept === loginStation && inDept !== loginStation) {
+                return { text: `-${absQty}`, isNegative: true };
+            }
+            if (loginStation && inDept === loginStation && outDept !== loginStation) {
+                return { text: `+${absQty}`, isNegative: false };
+            }
+        }
+
+        if (isReturnTab && !isTransfer) {
+            return { text: `+${absQty}`, isNegative: false };
+        }
+
+        if (rawNum < 0) {
+            return { text: String(rawNum), isNegative: true };
+        }
+        return { text: rawNum > 0 ? `+${rawNum}` : '0', isNegative: false };
+    }
+
+    function resolveBothSidesBalanceHtml(r) {
+        if (!r || r.record_status === '已作廢') return '-';
 
         const balMap =
             (typeof r.balances === 'object' && r.balances) ||
@@ -148,35 +181,49 @@
             (typeof r.stationBalances === 'object' && r.stationBalances) ||
             null;
 
-        if (balMap) {
-            const targetSt = isStore
-                ? String(r.in_dept || '').trim()
-                : (ONLINE_STATIONS.includes(loginStation) ? loginStation : String(r.in_dept || r.station || '').trim());
+        const outDept = String(r.out_dept || '').trim();
+        const inDept = String(r.in_dept || '').trim();
+        const stName = String(r.station || '').trim();
 
-            if (targetSt) {
+        const pickBal = (dept) => {
+            if (!dept) return null;
+            if (balMap) {
                 const matchedKey = Object.keys(balMap).find(
-                    k => String(k || '').trim().toUpperCase() === targetSt.toUpperCase()
+                    k => String(k || '').trim().toUpperCase() === dept.toUpperCase()
                 );
                 if (matchedKey !== undefined && balMap[matchedKey] !== null && balMap[matchedKey] !== '') {
-                    return String(balMap[matchedKey]);
+                    return balMap[matchedKey];
                 }
             }
+            if (dept === inDept && r.in_dept_balance !== undefined && r.in_dept_balance !== null && r.in_dept_balance !== '') {
+                return r.in_dept_balance;
+            }
+            if (dept === stName && r.station_balance !== undefined && r.station_balance !== null && r.station_balance !== '') {
+                return r.station_balance;
+            }
+            return null;
+        };
+
+        if (outDept && inDept && outDept !== inDept) {
+            const outBal = pickBal(outDept);
+            const inBal = pickBal(inDept);
+            const outText = outBal !== null ? String(outBal) : (isStoreStation(outDept) ? '藥庫' : '-');
+            const inText = inBal !== null ? String(inBal) : (isStoreStation(inDept) ? '藥庫' : '-');
+
+            return `
+                <div class="small lh-sm">
+                    <div><span class="text-muted">${API.escapeHtml(outDept)}：</span><strong>${API.escapeHtml(outText)}</strong></div>
+                    <div class="mt-1"><span class="text-muted">${API.escapeHtml(inDept)}：</span><strong class="text-primary">${API.escapeHtml(inText)}</strong></div>
+                </div>
+            `;
         }
 
-        if (isStore) {
-            const inDeptBal = r.in_dept_balance ?? r.inDeptBalance ?? r.target_balance;
-            if (inDeptBal !== null && inDeptBal !== undefined && inDeptBal !== '') {
-                return String(inDeptBal);
-            }
-        } else if (ONLINE_STATIONS.includes(loginStation)) {
-            const stationBal = r.station_balance ?? r.stationBalance;
-            if (stationBal !== null && stationBal !== undefined && stationBal !== '') {
-                return String(stationBal);
-            }
+        const singleBal = pickBal(stName || inDept || outDept);
+        if (singleBal !== null) {
+            return API.escapeHtml(String(singleBal));
         }
-
         if (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== '') {
-            return String(r.balance_after);
+            return API.escapeHtml(String(r.balance_after));
         }
         return '-';
     }
@@ -354,16 +401,13 @@
         const isVoid = r.record_status === '已作廢';
         const tpDt = toTaipeiTimeStr(r.created_at);
         const timePart = tpDt.split(' ')[1] || tpDt;
-        const balText = resolveStationBalanceText(r);
+        const qtyInfo = resolveDisplayQuantityInfo(r, { isReturnTab: true });
+        const qtyCls = qtyInfo.isNegative ? 'text-danger' : 'text-success';
+        const balHtml = resolveBothSidesBalanceHtml(r);
 
         const orderNo = formatOrderNo(r);
         const patientNo = formatPatientNo(r);
         const nonTodayBadge = formatNonTodayPrescribeDateHtml(r);
-        const qtyNum = Number(r.quantity ?? 0);
-        const qtyDisplay = isTransferRecord(r)
-            ? (qtyNum > 0 ? `+${qtyNum}` : `${qtyNum}`)
-            : `+${Math.abs(qtyNum)}`;
-        const qtyCls = qtyNum < 0 ? 'text-danger' : 'text-success';
         const actHtml = renderActionCellWithSapGuard(r, 'voidCtrlReturnRecord');
 
         return `
@@ -377,8 +421,8 @@
                 </td>
                 <td class="font-monospace small">${API.escapeHtml(orderNo)}</td>
                 <td class="font-monospace small">${API.escapeHtml(patientNo)}</td>
-                <td class="fw-bold ${qtyCls}">${API.escapeHtml(qtyDisplay)}</td>
-                <td class="fw-bold text-primary">${API.escapeHtml(balText)}</td>
+                <td class="fw-bold ${qtyCls}">${API.escapeHtml(qtyInfo.text)}</td>
+                <td>${balHtml}</td>
                 <td>${API.escapeHtml(r.operator_name || '-')}</td>
                 <td><span class="badge ${isVoid ? 'bg-secondary' : 'bg-success'}">${API.escapeHtml(r.record_status || '正常')}</span></td>
                 <td>${actHtml}</td>
