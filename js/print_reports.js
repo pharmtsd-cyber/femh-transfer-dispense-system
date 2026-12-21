@@ -145,69 +145,37 @@
         return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
     }
 
-    // 從交接班快照拼出某一日的「前班結存」與「當日各班入/出/存」
-    function buildDayFromHandovers(invUpper, dayStr, station, allHandovers, dayTxList, fallbackOpeningBalance) {
-        const dayHandovers = (allHandovers || [])
-            .filter(h => {
-                if (!h || String(h.check_status || '').trim() === '已作廢') return false;
-                if (station && h.station && String(h.station).trim() !== station) return false;
-                const d = toTaipeiTimeStr(h.locked_end || h.period_start || h.created_at || '').substring(0, 10);
-                return d === dayStr;
-            })
-            .sort((a, b) => getRecordEffectiveTime(a).localeCompare(getRecordEffectiveTime(b)));
-
-        let dayOpening = fallbackOpeningBalance;
-        for (const h of dayHandovers) {
-            if (!Array.isArray(h.snapshot)) continue;
-            const found = h.snapshot.find(
-                s => String(s.inv_code || '').trim().toUpperCase() === invUpper
-            );
-            if (found && found.prev_balance !== undefined && found.prev_balance !== null && found.prev_balance !== '') {
-                const pv = Number(found.prev_balance);
-                if (!isNaN(pv)) {
-                    dayOpening = pv;
-                    break;
-                }
-            }
-        }
-
-        const doneDayHandovers = dayHandovers.filter(
-            h => String(h.check_status || '').trim() === '已完成' && Array.isArray(h.snapshot)
-        );
-
+    // 依報表單位（station）與當日有效交易歷程計算入庫、出庫與當日結存
+    function buildDaySummaryForStation(invUpper, dayStr, station, dayTxList, openingBalance) {
         let inSum = 0;
         let outSum = 0;
+        let running = Number(openingBalance || 0);
 
-        if (doneDayHandovers.length > 0) {
-            doneDayHandovers.forEach(h => {
-                const snapItem = h.snapshot.find(
-                    s => String(s.inv_code || '').trim().toUpperCase() === invUpper
-                );
-                if (!snapItem) return;
-                const tr = Number(snapItem.transfer_qty ?? 0);
-                const dp = Number(snapItem.dispense_qty ?? 0);
-                const ret = Number(snapItem.non_same_day_return_qty ?? 0);
-                if (tr > 0) inSum += tr;
-                else if (tr < 0) outSum += Math.abs(tr);
-                if (ret > 0) inSum += ret;
-                if (dp < 0) outSum += Math.abs(dp);
-                else if (dp > 0) inSum += dp;
+        const sortedDayTx = [...(dayTxList || [])]
+            .filter(t => String(t.inv_code || '').trim().toUpperCase() === invUpper)
+            .sort((a, b) => {
+                const tCmp = toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at));
+                if (tCmp !== 0) return tCmp;
+                return Number(a.id || 0) - Number(b.id || 0);
             });
-        } else {
-            (dayTxList || []).forEach(t => {
-                if (String(t.inv_code || '').trim().toUpperCase() !== invUpper) return;
-                const io = classifyTxInOut(t, station);
-                inSum += io.inQty;
-                outSum += io.outQty;
-            });
-        }
 
-        const closingQty = dayOpening + inSum - outSum;
+        const txWithBalance = sortedDayTx.map(t => {
+            const io = classifyTxInOut(t, station);
+            inSum += io.inQty;
+            outSum += io.outQty;
+            running += io.delta;
+            return {
+                ...t,
+                stationBalanceAfter: running
+            };
+        });
+
         return {
-            openingBalance: dayOpening,
+            openingBalance: Number(openingBalance || 0),
             inQty: inSum,
             outQty: outSum,
-            closingQty
+            closingQty: running,
+            txWithBalance
         };
     }
 
@@ -384,7 +352,11 @@
                 }
                 return false;
             })
-            .sort((a, b) => toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at)));
+            .sort((a, b) => {
+                const tCmp = toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at));
+                if (tCmp !== 0) return tCmp;
+                return Number(a.id || 0) - Number(b.id || 0);
+            });
 
         const rangeStartStr = `${dates[0]} 00:00:00`;
         const rangeEndStr = `${dates[dates.length - 1]} 23:59:59`;
@@ -423,26 +395,33 @@
         const drugList = (window.ctrlDrugDB || []).filter(d => d.status === '可用' || d.status === '啟用');
         const effectiveDrugs = [...(drugList.length ? drugList : (window.ctrlDrugDB || []))].sort(compareDrugCode);
 
+        const txBalanceById = new Map();
+        const enrichedDetailTx = [];
+
         const drugSummaries = effectiveDrugs.map(d => {
             const inv = String(d.inv_code || '').trim();
             const invUpper = inv.toUpperCase();
             let carryBalance = resolveInitialOpeningBeforeRange(invUpper, dates[0], station, handovers);
-            let reportOpeningBalance = carryBalance;
+            const reportOpeningBalance = carryBalance;
 
-            const dayCols = dates.map((dayStr, dayIdx) => {
+            const dayCols = dates.map(dayStr => {
                 const dayTx = validTx.filter(t => toTaipeiTimeStr(t.created_at).substring(0, 10) === dayStr);
-                const dayInfo = buildDayFromHandovers(
+                const dayInfo = buildDaySummaryForStation(
                     invUpper,
                     dayStr,
                     station,
-                    handovers,
                     dayTx,
                     carryBalance
                 );
-                if (dayIdx === 0) {
-                    reportOpeningBalance = dayInfo.openingBalance;
-                }
                 carryBalance = dayInfo.closingQty;
+
+                dayInfo.txWithBalance.forEach(item => {
+                    if (item.id !== undefined && item.id !== null) {
+                        txBalanceById.set(String(item.id), item.stationBalanceAfter);
+                    }
+                    enrichedDetailTx.push(item);
+                });
+
                 return {
                     date: dayStr,
                     inQty: dayInfo.inQty,
@@ -460,6 +439,46 @@
             };
         });
 
+        // 若有不在 ctrlDrugDB 清單內但有交易紀錄的品項，仍補齊其逐筆歷程結存
+        const knownInvSet = new Set(effectiveDrugs.map(d => String(d.inv_code || '').trim().toUpperCase()));
+        const extraInvCodes = Array.from(new Set(
+            validTx
+                .map(t => String(t.inv_code || '').trim().toUpperCase())
+                .filter(code => code && !knownInvSet.has(code))
+        ));
+
+        extraInvCodes.forEach(code => {
+            let carry = resolveInitialOpeningBeforeRange(code, dates[0], station, handovers);
+            dates.forEach(dayStr => {
+                const dayTx = validTx.filter(t => toTaipeiTimeStr(t.created_at).substring(0, 10) === dayStr);
+                const dayInfo = buildDaySummaryForStation(code, dayStr, station, dayTx, carry);
+                carry = dayInfo.closingQty;
+                dayInfo.txWithBalance.forEach(item => {
+                    if (item.id !== undefined && item.id !== null) {
+                        txBalanceById.set(String(item.id), item.stationBalanceAfter);
+                    }
+                    enrichedDetailTx.push(item);
+                });
+            });
+        });
+
+        const sortedDetailTx = (enrichedDetailTx.length ? enrichedDetailTx : validTx)
+            .map(t => {
+                const idKey = t.id !== undefined && t.id !== null ? String(t.id) : '';
+                const computedBal = idKey && txBalanceById.has(idKey)
+                    ? txBalanceById.get(idKey)
+                    : (t.stationBalanceAfter ?? t.balances?.[station] ?? t.balance_after);
+                return {
+                    ...t,
+                    stationBalanceAfter: computedBal
+                };
+            })
+            .sort((a, b) => {
+                const tCmp = toTaipeiTimeStr(a.created_at).localeCompare(toTaipeiTimeStr(b.created_at));
+                if (tCmp !== 0) return tCmp;
+                return Number(a.id || 0) - Number(b.id || 0);
+            });
+
         return {
             station,
             dates,
@@ -467,7 +486,7 @@
             endDate: dates[dates.length - 1],
             timelineNodes,
             drugSummaries,
-            validTx
+            validTx: sortedDetailTx
         };
     }
 
@@ -520,8 +539,9 @@
                 const orderNo = io.isReturn
                     ? (t.return_no || t.prescribe_no || '-')
                     : (t.prescribe_no || t.return_no || '-');
-                const balVal = (t.balance_after !== null && t.balance_after !== undefined && t.balance_after !== '')
-                    ? String(t.balance_after)
+                const rawBal = t.stationBalanceAfter ?? t.balances?.[station] ?? t.balance_after;
+                const balVal = (rawBal !== null && rawBal !== undefined && rawBal !== '')
+                    ? String(rawBal)
                     : '-';
                 const workLabel = t.record_category === '調撥'
                     ? `${t.action_type || '調撥'} (${t.out_dept || '-'}➔${t.in_dept || '-'})`
@@ -930,6 +950,7 @@
             return;
         }
         const todayStr = getTaipeiTodayStr();
+        const station = getCurrentStationName();
         const headers = [
             '時間（台灣）', '分類', '項目', '處方日期', '領藥號/退藥號', '病歷號',
             '藥品代碼', '藥品名稱', '數量', '結存量', '藥師', '紀錄狀態',
@@ -945,7 +966,8 @@
             const orderNo = String((isReturn ? (r.return_no || r.prescribe_no) : (r.prescribe_no || r.return_no)) || '').trim() || '-';
             const pDate = String(r.prescribe_date || '').trim();
             const nonToday = (!pDate || pDate === todayStr) ? '-' : pDate;
-            const balCsv = voided ? '-' : (r.balance_after ?? '-');
+            const stBal = r.stationBalanceAfter ?? (station && r.balances ? r.balances[station] : undefined) ?? r.balance_after;
+            const balCsv = voided ? '-' : (stBal ?? '-');
             return [
                 toTaipeiTimeStr(r.created_at),
                 cat,
@@ -969,8 +991,7 @@
                 voided ? '' : toTaipeiTimeStr(r.sap_updated_at || '')
             ];
         });
-        const station = getCurrentStationName() || '全部';
-        triggerCsvDownload(`覆核管制藥_${station}_${todayStr}.csv`, headers, csvRows);
+        triggerCsvDownload(`覆核管制藥_${station || '全部'}_${todayStr}.csv`, headers, csvRows);
     };
 
     window.exportCtrlQueryCsv = function (rows, resolveShiftSegmentFn) {
@@ -980,6 +1001,7 @@
             return;
         }
         const todayStr = getTaipeiTodayStr();
+        const station = getCurrentStationName();
         const headers = [
             '班別分段', '時間（台灣）', '單位', '撥出', '撥入', '作業類別', '工作項目',
             '處方日期', '領藥號/退藥號', '病歷號', '藥品代碼', '藥品名稱', '數量', '結存量',
@@ -994,7 +1016,8 @@
             const orderNo = String((isReturn ? (r.return_no || r.prescribe_no) : (r.prescribe_no || r.return_no)) || '').trim() || '-';
             const pDate = String(r.prescribe_date || '').trim();
             const nonToday = (!pDate || pDate === todayStr) ? '-' : pDate;
-            const balCsv = voided ? '-' : (r.balance_after ?? '-');
+            const stBal = r.stationBalanceAfter ?? (station && r.balances ? r.balances[station] : undefined) ?? r.balance_after;
+            const balCsv = voided ? '-' : (stBal ?? '-');
             const seg = typeof resolveShiftSegmentFn === 'function' ? resolveShiftSegmentFn(r) : '其他／未分班';
             return [
                 seg,
