@@ -10,14 +10,6 @@
     let todayNetByStation = {};
     let lastBalanceUpdatedAt = '';
     let isLoadingBalances = false;
-
-    let isCameraScanning = false;
-    let isStoppingScanner = false;
-    let cameraStream = null;
-    let scanRafId = null;
-    let html5QrScanner = null;
-    let scanTargetInputId = 'barcodeInput';
-
     let recentTransferObserver = null;
 
     function escapeHtml(val) {
@@ -80,8 +72,8 @@
         return 0;
     }
 
-    function showBootstrapModalById(modalId) {
-        const el = document.getElementById(modalId);
+    function showDetailModal() {
+        const el = document.getElementById('mobileDetailModal');
         if (!el) return;
         if (window.bootstrap?.Modal) {
             window.bootstrap.Modal.getOrCreateInstance(el).show();
@@ -95,8 +87,8 @@
         document.body.classList.add('modal-open');
     }
 
-    function hideBootstrapModalById(modalId) {
-        const el = document.getElementById(modalId);
+    function hideDetailModal() {
+        const el = document.getElementById('mobileDetailModal');
         if (!el) return;
         if (window.bootstrap?.Modal) {
             window.bootstrap.Modal.getOrCreateInstance(el).hide();
@@ -113,6 +105,33 @@
     function isMobileModeActive() {
         const shell = document.getElementById('mobileModeShell');
         return Boolean(shell && !shell.classList.contains('d-none'));
+    }
+
+    function applyMobileManualOnlyTransferUI(manualOnly) {
+        const barcodeSection = document.getElementById('barcodeSection');
+        const manualSection = document.getElementById('manualSection');
+        const modeBarcodeInput = document.getElementById('modeBarcode');
+        const modeManualInput = document.getElementById('modeManual');
+        const modeSwitchGroup =
+            document.querySelector('[aria-label="調撥輸入模式"]') ||
+            modeBarcodeInput?.closest('.btn-group');
+
+        if (manualOnly) {
+            if (modeSwitchGroup) modeSwitchGroup.classList.add('d-none');
+            if (barcodeSection) barcodeSection.classList.add('d-none');
+            if (manualSection) {
+                manualSection.classList.remove('hidden');
+                manualSection.classList.remove('d-none');
+            }
+            if (modeManualInput && !modeManualInput.checked) {
+                modeManualInput.checked = true;
+                modeManualInput.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        } else {
+            if (modeSwitchGroup) modeSwitchGroup.classList.remove('d-none');
+            if (barcodeSection) barcodeSection.classList.remove('d-none');
+            if (manualSection) manualSection.classList.remove('d-none');
+        }
     }
 
     function ensureMobileShell() {
@@ -154,26 +173,6 @@
                 <div class="container-fluid px-2 py-3" style="max-width:920px;">
                     <div id="mobileTransferPane"></div>
                     <div id="mobileBalancesPane" class="d-none"></div>
-                </div>
-
-                <!-- 2D 相機掃碼 Modal -->
-                <div class="modal fade" id="mobileCameraScanModal" tabindex="-1" aria-hidden="true">
-                    <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
-                        <div class="modal-content">
-                            <div class="modal-header bg-dark text-white py-2">
-                                <h6 class="modal-title fw-bold mb-0">📷 掃描 2D 藥品條碼</h6>
-                                <button type="button" class="btn-close btn-close-white" id="closeMobileCameraBtn" aria-label="Close"></button>
-                            </div>
-                            <div class="modal-body p-2 bg-black d-flex flex-column align-items-center justify-content-center" style="min-height:300px;">
-                                <video id="mobileScanVideo" class="w-100 rounded" playsinline autoplay muted style="max-height:60vh;object-fit:cover;"></video>
-                                <div id="mobileHtml5QrRegion" class="w-100 d-none"></div>
-                                <div class="text-white-50 small mt-2 text-center" id="mobileScanStatusText">請將 2D 條碼置於鏡頭畫面中央</div>
-                            </div>
-                            <div class="modal-footer py-2">
-                                <button type="button" class="btn btn-secondary btn-sm w-100" id="cancelMobileCameraBtn">關閉相機</button>
-                            </div>
-                        </div>
-                    </div>
                 </div>
 
                 <!-- 手機版共用詳細瀏覽 Modal（調撥單明細 / 即時結存調劑調撥紀錄唯讀瀏覽） -->
@@ -245,10 +244,9 @@
     }
 
     window.openMobileTransferDetailModal = function (txId) {
-        const modalEl = document.getElementById('mobileDetailModal');
         const titleEl = document.getElementById('mobileDetailModalTitle');
         const bodyEl = document.getElementById('mobileDetailModalBody');
-        if (!modalEl || !titleEl || !bodyEl) return;
+        if (!titleEl || !bodyEl) return;
 
         const list = getTransferRecordList();
         const rec = list.find(r => String(r?.id ?? r?.tx_id ?? r?.record_id ?? '') === String(txId));
@@ -286,7 +284,7 @@
             `;
         }
 
-        showBootstrapModalById('mobileDetailModal');
+        showDetailModal();
     };
 
     function renderMobileTransferCardsFromTable() {
@@ -436,7 +434,7 @@
             pane.appendChild(desktopTransferContent);
         }
 
-        attachCameraButtonToTransferBarcode();
+        applyMobileManualOnlyTransferUI(true);
         observeRecentTransferTable();
         window.initTransferSection?.();
         window.loadRecentTwoDaysTransfers?.();
@@ -447,6 +445,8 @@
         const pane = document.getElementById('mobileTransferPane');
         const desktopTransferContent = document.getElementById('content-transfer');
         if (!pane || !desktopTransferContent) return;
+
+        applyMobileManualOnlyTransferUI(false);
 
         const tbody = document.getElementById('recentTwoDaysTransferBody');
         const tableWrap = tbody?.closest('.table-responsive');
@@ -465,247 +465,16 @@
         }
     }
 
-    function attachCameraButtonToTransferBarcode() {
-        const barcodeInput = document.getElementById('barcodeInput');
-        if (!barcodeInput || barcodeInput.dataset.hasMobileCamBtn === '1') return;
-
-        barcodeInput.dataset.hasMobileCamBtn = '1';
-        const parent = barcodeInput.parentElement;
-        if (!parent) return;
-
-        const wrap = document.createElement('div');
-        wrap.className = 'input-group';
-        parent.insertBefore(wrap, barcodeInput);
-        wrap.appendChild(barcodeInput);
-
-        const camBtn = document.createElement('button');
-        camBtn.type = 'button';
-        camBtn.className = 'btn btn-outline-danger fw-bold';
-        camBtn.id = 'mobileStartScanBarcodeBtn';
-        camBtn.textContent = '📷 掃 2D 條碼';
-        camBtn.addEventListener('click', () => openMobileBarcodeScanner('barcodeInput'));
-        wrap.appendChild(camBtn);
-    }
-
-    async function ensureHtml5QrcodeLoaded() {
-        if (typeof window.Html5Qrcode === 'function') return true;
-        return new Promise((resolve) => {
-            const existing = document.querySelector('script[data-html5-qrcode="1"]');
-            if (existing) {
-                existing.addEventListener('load', () => resolve(typeof window.Html5Qrcode === 'function'));
-                existing.addEventListener('error', () => resolve(false));
-                return;
-            }
-            const s = document.createElement('script');
-            s.src = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';
-            s.dataset.html5Qrcode = '1';
-            s.onload = () => resolve(typeof window.Html5Qrcode === 'function');
-            s.onerror = () => resolve(false);
-            document.head.appendChild(s);
-        });
-    }
-
-    function applyScannedBarcodeValue(rawCode) {
-        const cleaned = String(rawCode || '').trim();
-        if (!cleaned) return;
-        const inp = document.getElementById(scanTargetInputId) || document.getElementById('barcodeInput');
-        if (!inp) return;
-
-        inp.value = cleaned;
-        inp.dispatchEvent(new Event('input', { bubbles: true }));
-        inp.dispatchEvent(new Event('change', { bubbles: true }));
-        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-    }
-
-    async function stopMobileBarcodeScanner() {
-        if (isStoppingScanner) return;
-        isStoppingScanner = true;
-        isCameraScanning = false;
-
-        try {
-            if (scanRafId) {
-                cancelAnimationFrame(scanRafId);
-                scanRafId = null;
-            }
-
-            if (cameraStream) {
-                try {
-                    cameraStream.getTracks().forEach(track => {
-                        try { track.stop(); } catch (_) {}
-                    });
-                } catch (_) {}
-                cameraStream = null;
-            }
-
-            const videoEl = document.getElementById('mobileScanVideo');
-            if (videoEl) {
-                try { videoEl.pause(); } catch (_) {}
-                videoEl.srcObject = null;
-                videoEl.classList.add('d-none');
-            }
-
-            if (html5QrScanner) {
-                try {
-                    await html5QrScanner.stop();
-                } catch (_) {}
-                try {
-                    await html5QrScanner.clear();
-                } catch (_) {}
-                html5QrScanner = null;
-            }
-
-            const qrRegion = document.getElementById('mobileHtml5QrRegion');
-            if (qrRegion) {
-                qrRegion.innerHTML = '';
-                qrRegion.classList.add('d-none');
-            }
-
-            // 給行動裝置硬體一點時間釋放相機資源，避免連續開關撞鎖
-            await new Promise(resolve => setTimeout(resolve, 120));
-        } finally {
-            isStoppingScanner = false;
-        }
-    }
-
-    async function closeMobileCameraModalAndStop() {
-        isCameraScanning = false;
-        if (scanRafId) {
-            cancelAnimationFrame(scanRafId);
-            scanRafId = null;
-        }
-        hideBootstrapModalById('mobileCameraScanModal');
-        await stopMobileBarcodeScanner();
-    }
-
-    async function openMobileBarcodeScanner(targetInputId = 'barcodeInput') {
-        scanTargetInputId = targetInputId;
-        const modalEl = document.getElementById('mobileCameraScanModal');
-        const statusEl = document.getElementById('mobileScanStatusText');
-        const videoEl = document.getElementById('mobileScanVideo');
-        const qrRegion = document.getElementById('mobileHtml5QrRegion');
-        if (!modalEl) return;
-
-        await stopMobileBarcodeScanner();
-        showBootstrapModalById('mobileCameraScanModal');
-        if (statusEl) statusEl.textContent = '正在啟動後置相機（2D 條碼優先）...';
-
-        isCameraScanning = true;
-
-        const hasNative2DDetector = typeof window.BarcodeDetector === 'function';
-        if (hasNative2DDetector && navigator.mediaDevices?.getUserMedia && videoEl) {
-            try {
-                let detector = null;
-                try {
-                    detector = new window.BarcodeDetector({
-                        formats: ['qr_code', 'data_matrix', 'aztec', 'pdf417']
-                    });
-                } catch (_) {
-                    detector = new window.BarcodeDetector();
-                }
-
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: {
-                        facingMode: { ideal: 'environment' },
-                        width: { ideal: 1280 },
-                        height: { ideal: 720 }
-                    },
-                    audio: false
-                });
-
-                if (!isCameraScanning) {
-                    stream.getTracks().forEach(t => t.stop());
-                    return;
-                }
-
-                cameraStream = stream;
-                videoEl.classList.remove('d-none');
-                videoEl.srcObject = cameraStream;
-                await videoEl.play();
-                if (statusEl) statusEl.textContent = '請對準 2D 條碼進行掃描...';
-
-                const tick = async () => {
-                    if (!isCameraScanning || !videoEl || videoEl.readyState < 2) {
-                        if (isCameraScanning) scanRafId = requestAnimationFrame(tick);
-                        return;
-                    }
-                    try {
-                        const codes = await detector.detect(videoEl);
-                        if (isCameraScanning && Array.isArray(codes) && codes.length > 0 && codes[0].rawValue) {
-                            const foundVal = String(codes[0].rawValue).trim();
-                            await closeMobileCameraModalAndStop();
-                            applyScannedBarcodeValue(foundVal);
-                            return;
-                        }
-                    } catch (_) {}
-                    if (isCameraScanning) scanRafId = requestAnimationFrame(tick);
-                };
-                scanRafId = requestAnimationFrame(tick);
-                return;
-            } catch (err) {
-                await stopMobileBarcodeScanner();
-                isCameraScanning = true;
-                if (statusEl && err?.name === 'NotAllowedError') {
-                    statusEl.textContent = '相機權限被拒絕，請至瀏覽器或手機設定允許相機權限後再試一次。';
-                    return;
-                }
-            }
-        }
-
-        const loaded = await ensureHtml5QrcodeLoaded();
-        if (loaded && qrRegion && isCameraScanning) {
-            try {
-                qrRegion.classList.remove('d-none');
-                const scanner = new window.Html5Qrcode('mobileHtml5QrRegion');
-                html5QrScanner = scanner;
-
-                const formatsToSupport = window.Html5QrcodeSupportedFormats
-                    ? [
-                        window.Html5QrcodeSupportedFormats.QR_CODE,
-                        window.Html5QrcodeSupportedFormats.DATA_MATRIX,
-                        window.Html5QrcodeSupportedFormats.AZTEC,
-                        window.Html5QrcodeSupportedFormats.PDF_417
-                    ]
-                    : undefined;
-
-                await scanner.start(
-                    { facingMode: 'environment' },
-                    { fps: 10, qrbox: { width: 240, height: 240 }, formatsToSupport },
-                    async (decodedText) => {
-                        if (!isCameraScanning) return;
-                        const cleanText = String(decodedText || '').trim();
-                        if (!cleanText) return;
-                        await closeMobileCameraModalAndStop();
-                        applyScannedBarcodeValue(cleanText);
-                    },
-                    () => {}
-                );
-                if (statusEl) statusEl.textContent = '請對準 2D 條碼進行掃描...';
-                return;
-            } catch (err) {
-                await stopMobileBarcodeScanner();
-                if (statusEl) {
-                    statusEl.textContent = `相機啟動失敗（${err?.name || err?.message || '裝置忙碌'}），請關閉後重試。`;
-                }
-                return;
-            }
-        }
-
-        if (statusEl) {
-            statusEl.textContent = '無法啟動相機或目前瀏覽器不支援相機 2D 掃碼，請確認已授權相機權限並使用 HTTPS。';
-        }
-    }
-
     window.openMobileDrugBalanceDetailModal = async function (stationName, invCode, drugName) {
         const st = String(stationName || activeBalanceStation || '').trim();
         const invUpper = String(invCode || '').trim().toUpperCase();
-        const modalEl = document.getElementById('mobileDetailModal');
         const titleEl = document.getElementById('mobileDetailModalTitle');
         const bodyEl = document.getElementById('mobileDetailModalBody');
-        if (!modalEl || !titleEl || !bodyEl) return;
+        if (!titleEl || !bodyEl) return;
 
         titleEl.textContent = `📋 調劑／調撥紀錄（唯讀）：${drugName || invUpper}`;
         bodyEl.innerHTML = '<div class="text-center text-muted py-4">正在讀取調劑與調撥紀錄...</div>';
-        showBootstrapModalById('mobileDetailModal');
+        showDetailModal();
 
         try {
             const todayStr = nowTaipeiStr().substring(0, 10);
@@ -1026,8 +795,7 @@
         document.getElementById('mobileTabTransferBtn')?.addEventListener('click', () => switchMobileTab('transfer'));
         document.getElementById('mobileTabBalancesBtn')?.addEventListener('click', () => switchMobileTab('balances'));
 
-        document.getElementById('mobileLogoutBtn')?.addEventListener('click', async () => {
-            await closeMobileCameraModalAndStop();
+        document.getElementById('mobileLogoutBtn')?.addEventListener('click', () => {
             localStorage.removeItem(STORAGE_MODE_KEY);
             if (typeof window.handleLogout === 'function') {
                 window.handleLogout();
@@ -1036,23 +804,8 @@
             }
         });
 
-        const camModalEl = document.getElementById('mobileCameraScanModal');
-        camModalEl?.addEventListener('hidden.bs.modal', () => {
-            stopMobileBarcodeScanner();
-        });
-        document.getElementById('closeMobileCameraBtn')?.addEventListener('click', () => {
-            closeMobileCameraModalAndStop();
-        });
-        document.getElementById('cancelMobileCameraBtn')?.addEventListener('click', () => {
-            closeMobileCameraModalAndStop();
-        });
-
-        document.getElementById('closeMobileDetailBtn')?.addEventListener('click', () => {
-            hideBootstrapModalById('mobileDetailModal');
-        });
-        document.getElementById('cancelMobileDetailBtn')?.addEventListener('click', () => {
-            hideBootstrapModalById('mobileDetailModal');
-        });
+        document.getElementById('closeMobileDetailBtn')?.addEventListener('click', hideDetailModal);
+        document.getElementById('cancelMobileDetailBtn')?.addEventListener('click', hideDetailModal);
     }
 
     window.enterMobileMode = async function () {
@@ -1073,7 +826,6 @@
 
     window.enterDesktopMode = async function () {
         try { localStorage.setItem(STORAGE_MODE_KEY, 'desktop'); } catch (_) {}
-        await closeMobileCameraModalAndStop();
         restoreTransferPaneToDesktop();
         document.getElementById('mobileModeShell')?.classList.add('d-none');
         setDesktopShellHidden(false);
