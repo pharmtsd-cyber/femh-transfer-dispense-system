@@ -14,7 +14,7 @@
     let cameraStream = null;
     let scanRafId = null;
     let html5QrScanner = null;
-    let scanTargetInputId = 'transferBarcodeInput';
+    let scanTargetInputId = 'barcodeInput';
 
     function escapeHtml(val) {
         if (typeof API !== 'undefined' && typeof API.escapeHtml === 'function') {
@@ -140,16 +140,29 @@
     }
 
     function setDesktopShellHidden(hidden) {
-        const candidates = [
-            document.getElementById('mainSection'),
+        const mainSection = document.getElementById('mainSection');
+        if (mainSection) {
+            if (hidden) {
+                mainSection.classList.add('d-none');
+            } else {
+                mainSection.classList.remove('d-none');
+                mainSection.classList.remove('hidden');
+            }
+        }
+
+        const headerEl = document.querySelector('.academic-header');
+        if (headerEl) {
+            headerEl.classList.toggle('d-none', hidden);
+        }
+
+        const extraCandidates = [
             document.getElementById('mainAppContainer'),
             document.getElementById('appContainer'),
             document.getElementById('mainWrapper'),
-            document.querySelector('.academic-header'),
             document.querySelector('.main-content'),
             document.querySelector('nav.navbar')
         ];
-        candidates.forEach(el => {
+        extraCandidates.forEach(el => {
             if (el) el.classList.toggle('d-none', hidden);
         });
     }
@@ -161,6 +174,7 @@
 
         if (!pane.contains(desktopTransferContent)) {
             desktopTransferContent.classList.remove('d-none');
+            desktopTransferContent.classList.remove('hidden');
             desktopTransferContent.style.display = 'block';
             pane.appendChild(desktopTransferContent);
         }
@@ -177,6 +191,7 @@
 
         if (pane.contains(desktopTransferContent)) {
             const parentContainer =
+                document.querySelector('.content-area') ||
                 document.getElementById('tabContentContainer') ||
                 document.querySelector('.tab-content') ||
                 document.body;
@@ -186,7 +201,7 @@
     }
 
     function attachCameraButtonToTransferBarcode() {
-        const barcodeInput = document.getElementById('transferBarcodeInput');
+        const barcodeInput = document.getElementById('barcodeInput');
         if (!barcodeInput || barcodeInput.dataset.hasMobileCamBtn === '1') return;
 
         barcodeInput.dataset.hasMobileCamBtn = '1';
@@ -203,7 +218,7 @@
         camBtn.className = 'btn btn-outline-danger fw-bold';
         camBtn.id = 'mobileStartScanBarcodeBtn';
         camBtn.textContent = '📷 掃 2D 條碼';
-        camBtn.addEventListener('click', () => openMobileBarcodeScanner('transferBarcodeInput'));
+        camBtn.addEventListener('click', () => openMobileBarcodeScanner('barcodeInput'));
         wrap.appendChild(camBtn);
     }
 
@@ -228,7 +243,7 @@
     function applyScannedBarcodeValue(rawCode) {
         const cleaned = String(rawCode || '').trim();
         if (!cleaned) return;
-        const inp = document.getElementById(scanTargetInputId) || document.getElementById('transferBarcodeInput');
+        const inp = document.getElementById(scanTargetInputId) || document.getElementById('barcodeInput');
         if (!inp) return;
 
         inp.value = cleaned;
@@ -266,7 +281,7 @@
         }
     }
 
-    async function openMobileBarcodeScanner(targetInputId = 'transferBarcodeInput') {
+    async function openMobileBarcodeScanner(targetInputId = 'barcodeInput') {
         scanTargetInputId = targetInputId;
         const modalEl = document.getElementById('mobileCameraScanModal');
         const statusEl = document.getElementById('mobileScanStatusText');
@@ -326,7 +341,7 @@
                 };
                 scanRafId = requestAnimationFrame(tick);
                 return;
-            } catch (err) {
+            } catch (_) {
                 if (cameraStream) {
                     cameraStream.getTracks().forEach(t => t.stop());
                     cameraStream = null;
@@ -669,20 +684,27 @@
                 window.__pendingLoginMode = 'mobile';
                 const loginForm = document.getElementById('loginForm') || mobileBtn.closest('form');
                 if (loginForm) {
-                    loginForm.requestSubmit ? loginForm.requestSubmit() : loginForm.submit();
+                    if (typeof loginForm.requestSubmit === 'function') {
+                        loginForm.requestSubmit();
+                    } else {
+                        loginForm.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+                    }
                 } else {
-                    document.getElementById('loginDesktopBtn')?.click();
+                    (document.getElementById('loginDesktopBtn') || document.getElementById('loginBtn'))?.click();
                 }
             });
         }
 
-        const desktopBtn = document.getElementById('loginDesktopBtn');
-        if (desktopBtn && desktopBtn.dataset.bound !== '1') {
-            desktopBtn.dataset.bound = '1';
-            desktopBtn.addEventListener('click', () => {
-                window.__pendingLoginMode = 'desktop';
-            });
-        }
+        const desktopBtnIds = ['loginDesktopBtn', 'loginBtn'];
+        desktopBtnIds.forEach(id => {
+            const btn = document.getElementById(id);
+            if (btn && btn.dataset.bound !== '1') {
+                btn.dataset.bound = '1';
+                btn.addEventListener('click', () => {
+                    window.__pendingLoginMode = 'desktop';
+                });
+            }
+        });
     }
 
     window.onUserAuthenticatedForMode = function () {
