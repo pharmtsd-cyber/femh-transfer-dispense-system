@@ -353,11 +353,10 @@ body.mode-public .academic-header { background-color: #fd7e14 !important; }
 }
 
 .header-brand-logo {
-    height: 28px;
-    width: auto;
-    max-width: 80px;
+    width: 32px;
+    height: 32px;
     object-fit: contain;
-    border-radius: 4px;
-    background-color: #fff;
+    border-radius: 6px;
+    background-color: #ffffff;
     padding: 2px;
 }
