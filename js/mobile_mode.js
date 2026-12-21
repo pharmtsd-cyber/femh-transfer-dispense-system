@@ -173,6 +173,9 @@
     function hideDetailModal() {
         const el = document.getElementById('mobileDetailModal');
         if (!el) return;
+        if (document.activeElement && el.contains(document.activeElement)) {
+            document.activeElement.blur();
+        }
         if (window.bootstrap?.Modal) {
             window.bootstrap.Modal.getOrCreateInstance(el).hide();
             return;
