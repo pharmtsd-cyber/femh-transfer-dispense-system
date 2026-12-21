@@ -20,6 +20,12 @@ body.theme-ipd { --theme-primary: #0f5132; --theme-hover: #0a3622; }
 body.theme-prep { --theme-primary: #654321; --theme-hover: #4a3118; }
 body.theme-store { --theme-primary: #6f42c1; --theme-hover: #59359a; }
 
+html,
+body {
+    max-width: 100%;
+    overflow-x: hidden;
+}
+
 body {
     background-color: #f4f6f9;
     font-family: "Noto Sans TC", "Microsoft JhengHei", Arial, sans-serif;
@@ -27,7 +33,21 @@ body {
 }
 
 .hidden { display: none !important; }
-.academic-header { background-color: var(--theme-primary); color: #fff; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+.academic-header {
+    background-color: var(--theme-primary);
+    color: #fff;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
+}
+.wrapper-container {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+}
 .academic-card { border-radius: 6px; border: 1px solid #ced4da; background-color: #fff; }
 .academic-title { color: var(--theme-primary); font-weight: bold; }
 .academic-btn-primary { background-color: var(--theme-primary); color: #fff; border: none; }
