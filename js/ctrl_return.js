@@ -172,19 +172,36 @@
         return { text: rawNum > 0 ? `+${rawNum}` : '0', isNegative: false };
     }
 
+    function isCtrlDrugForBalance(r) {
+        if (!r) return false;
+        if (Number(r.is_ctrl) === 1 || r.is_ctrl === true) return true;
+        if (Number(r.is_ctrl) === 0 || r.is_ctrl === false) return false;
+        const inv = String(r.inv_code || '').trim().toUpperCase();
+        const pc = String(r.price_code || '').trim().toUpperCase();
+        const ctrlLists = [
+            ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
+            ...(Array.isArray(window.ctrlDrugDB) ? window.ctrlDrugDB : [])
+        ];
+        return ctrlLists.some(d =>
+            (String(d?.inv_code || '').trim().toUpperCase() === inv) ||
+            (pc && String(d?.price_code || '').trim().toUpperCase() === pc)
+        );
+    }
+    
     function resolveBothSidesBalanceHtml(r) {
         if (!r || r.record_status === '已作廢') return '-';
-
+        if (!isCtrlDrugForBalance(r)) return '-';
+    
         const balMap =
             (typeof r.balances === 'object' && r.balances) ||
             (typeof r.balances_by_station === 'object' && r.balances_by_station) ||
             (typeof r.stationBalances === 'object' && r.stationBalances) ||
             null;
-
+    
         const outDept = String(r.out_dept || '').trim();
         const inDept = String(r.in_dept || '').trim();
         const stName = String(r.station || '').trim();
-
+    
         const pickBal = (dept) => {
             if (!dept) return null;
             if (balMap) {
@@ -203,13 +220,13 @@
             }
             return null;
         };
-
+    
         if (outDept && inDept && outDept !== inDept) {
             const outBal = pickBal(outDept);
             const inBal = pickBal(inDept);
             const outText = outBal !== null ? String(outBal) : (isStoreStation(outDept) ? '藥庫' : '-');
             const inText = inBal !== null ? String(inBal) : (isStoreStation(inDept) ? '藥庫' : '-');
-
+    
             return `
                 <div class="small lh-sm">
                     <div><span class="text-muted">${API.escapeHtml(outDept)}：</span><strong>${API.escapeHtml(outText)}</strong></div>
@@ -217,7 +234,7 @@
                 </div>
             `;
         }
-
+    
         const singleBal = pickBal(stName || inDept || outDept);
         if (singleBal !== null) {
             return API.escapeHtml(String(singleBal));
