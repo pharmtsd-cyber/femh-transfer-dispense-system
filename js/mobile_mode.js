@@ -1063,6 +1063,12 @@
         });
     }
 
+    function resetPendingLoginMode() {
+        window.__pendingLoginMode = null;
+    }
+
+    window.resetMobileLoginModePending = resetPendingLoginMode;
+
     window.onUserAuthenticatedForMode = function () {
         const chosenMode = window.__pendingLoginMode || localStorage.getItem(STORAGE_MODE_KEY) || 'desktop';
         window.__pendingLoginMode = null;
