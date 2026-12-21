@@ -351,3 +351,13 @@ body.mode-public .academic-header { background-color: #fd7e14 !important; }
 .unit-accent-border {
     border-left: 4px solid var(--unit-color, var(--theme-primary)) !important;
 }
+
+.header-brand-logo {
+    height: 28px;
+    width: auto;
+    max-width: 80px;
+    object-fit: contain;
+    border-radius: 4px;
+    background-color: #fff;
+    padding: 2px;
+}
