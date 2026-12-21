@@ -131,7 +131,7 @@
                 <div class="bg-danger text-white sticky-top shadow-sm" style="z-index:1030;">
                     <div class="d-flex justify-content-between align-items-center px-3 py-2 gap-2">
                         <div class="d-flex align-items-center gap-2 min-w-0">
-                            <img src="img/femh-logo.png" alt="亞東紀念醫院 藥學部 Logo" class="header-brand-logo flex-shrink-0" onerror="this.style.display='none'">
+                            <img src="img/femh-transfer-dispense-system-logo.jpeg" alt="亞東紀念醫院 藥學部 Logo" class="header-brand-logo flex-shrink-0" onerror="this.style.display='none'">
                             <div class="min-w-0">
                                 <div class="fw-bold small text-truncate">藥品調撥與即時結存</div>
                                 <div class="opacity-75 text-truncate" style="font-size:0.75rem;" id="mobileUserBadge">未登入</div>
