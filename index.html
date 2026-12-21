@@ -10,16 +10,16 @@
 </head>
 <body>
 
-<header class="academic-header">
-    <div class="container-fluid px-3 px-md-4 d-flex justify-content-between align-items-center" style="height: 60px;">
+<header class="academic-header w-100 overflow-hidden">
+    <div class="container-fluid px-2 px-md-4 d-flex justify-content-between align-items-center gap-2" style="min-height: 60px;">
         <div class="d-flex align-items-center gap-2 min-w-0">
-            <button class="btn btn-outline-light btn-sm me-1 hidden" id="sidebarToggleBtn">☰</button>
-            <h5 class="mb-0 fw-bold tracking-wide text-truncate">亞東紀念醫院 藥學部｜藥品調劑調撥系統</h5>
+            <button class="btn btn-outline-light btn-sm me-1 hidden flex-shrink-0" id="sidebarToggleBtn">☰</button>
+            <h5 class="mb-0 fw-bold text-truncate" style="font-size: clamp(0.95rem, 2.2vw, 1.25rem);">亞東紀念醫院 藥學部</h5>
             <button type="button" class="btn btn-sm btn-outline-light py-0 px-2 flex-shrink-0" id="headerUpdateSystemBtn" title="保留登入狀態並重新載入最新版本">
                 🔄 更新系統
             </button>
         </div>
-        <div id="headerUserInfo" class="hidden d-flex align-items-center gap-2">
+        <div id="headerUserInfo" class="hidden d-flex align-items-center gap-1 gap-md-2 flex-shrink-0">
             <div class="form-check form-switch d-none d-md-flex align-items-center border border-light rounded px-2 py-1 bg-white bg-opacity-25">
                 <input class="form-check-input me-2" type="checkbox" id="workModeSwitch" style="cursor: pointer;">
                 <label class="form-check-label text-light fw-bold small" for="workModeSwitch" id="workModeLabel">🔒 個人鎖定模式</label>
@@ -36,10 +36,9 @@
 </header>
 
 <div class="wrapper-container">
-    <div id="loginSection" class="card academic-card p-3 p-sm-4 mx-auto my-3 my-md-5 shadow-sm" style="max-width: 460px; width: 100%;">
+    <div id="loginSection" class="card academic-card p-3 p-sm-4 mx-auto my-3 my-md-5 shadow-sm">
         <div class="text-center mb-3 mb-md-4">
-            <div class="small text-muted fw-bold mb-1">亞東紀念醫院 藥學部</div>
-            <h4 class="mb-0 academic-title fw-bold">藥品調劑調撥系統登入</h4>
+            <h4 class="mb-0 academic-title fw-bold">登入驗證 管藥與調撥系統</h4>
         </div>
     
         <form id="loginForm" novalidate>
