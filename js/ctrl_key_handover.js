@@ -59,6 +59,49 @@ function getShiftTime(rec) {
     return normalizeTaipeiTime(rec.completed_at || rec.locked_end || rec.updated_at || rec.created_at || '');
 }
 
+/**
+ * 依「開門班 <= 關門班 <= 保管鑰匙時間」清洗單列時間序，避免跨日或前週期關門班錯置
+ */
+function sanitizeKeyRowChronology(row) {
+    const openTime = row.open_time ? normalizeTaipeiTime(row.open_time) : '';
+    let openPharmacist = openTime ? (row.open_pharmacist || '') : '';
+
+    let closeTime = row.close_time ? normalizeTaipeiTime(row.close_time) : '';
+    let closePharmacist = closeTime ? (row.close_pharmacist || '') : '';
+
+    // 關門班時間必須晚於或等於開門班時間；若早於開門班，視為前輪關門班不歸入此開門班週期
+    if (closeTime && openTime && closeTime < openTime) {
+        closeTime = '';
+        closePharmacist = '';
+    }
+
+    let custodianDone = Boolean(row.custodian_done);
+    let custodianTime = row.custodian_time ? normalizeTaipeiTime(row.custodian_time) : '';
+    let custodianPharmacist = custodianDone ? (row.custodian_pharmacist || '') : '';
+    let custodianEmpId = custodianDone ? (row.custodian_emp_id || '') : '';
+
+    // 保管鑰匙時間必須 >= 關門班時間（若有），且 >= 開門班時間（若有）
+    const minCustodianTime = closeTime || openTime || '';
+    if (custodianDone && custodianTime && minCustodianTime && custodianTime < minCustodianTime) {
+        custodianDone = false;
+        custodianTime = '';
+        custodianPharmacist = '';
+        custodianEmpId = '';
+    }
+
+    return {
+        ...row,
+        open_pharmacist: openPharmacist,
+        open_time: openTime,
+        close_pharmacist: closePharmacist,
+        close_time: closeTime,
+        custodian_pharmacist: custodianPharmacist,
+        custodian_emp_id: custodianEmpId,
+        custodian_time: custodianTime,
+        custodian_done: custodianDone
+    };
+}
+
 async function fetchDbKeyHandovers(startDate, endDate) {
     if (typeof API === 'undefined' || !API.get) return [];
     try {
@@ -74,13 +117,13 @@ async function fetchDbKeyHandovers(startDate, endDate) {
 }
 
 function buildStationKeyRowsFromHandovers(station, handoverList, dbStationRows = []) {
-    const byDate = new Map();
+    const dbByDate = new Map();
+    const dbById = new Map();
 
-    // 先以資料庫（D1）紀錄為主
     (dbStationRows || []).forEach(dbRow => {
         if (!dbRow || !dbRow.date) return;
         const isCustodianDone = Boolean(Number(dbRow.custodian_done) === 1 || dbRow.custodian_done === true);
-        byDate.set(dbRow.date, {
+        const norm = {
             id: dbRow.id || `KH_${station}_${dbRow.date}`,
             date: dbRow.date,
             station,
@@ -95,91 +138,128 @@ function buildStationKeyRowsFromHandovers(station, handoverList, dbStationRows =
             pickup_pharmacist: dbRow.pickup_pharmacist || '',
             pickup_emp_id: dbRow.pickup_emp_id || '',
             pickup_time: dbRow.pickup_time ? normalizeTaipeiTime(dbRow.pickup_time) : ''
-        });
+        };
+        dbByDate.set(dbRow.date, norm);
+        dbById.set(String(norm.id), norm);
     });
 
-    // 再依每日有效（非作廢）交接紀錄同步開門班與關門班
-    const openByDate = new Map();
-    const closeByDate = new Map();
+    const completedAsc = [...(handoverList || [])]
+        .filter(ho => ho && ho.check_status === '已完成')
+        .sort((a, b) => getShiftTime(a).localeCompare(getShiftTime(b)));
 
-    const sortedAsc = [...(handoverList || [])].sort((a, b) => getShiftTime(a).localeCompare(getShiftTime(b)));
-    sortedAsc.forEach(ho => {
-        if (!ho || ho.check_status === '已作廢') return;
+    const openEvents = [];
+    const closeEvents = [];
+
+    completedAsc.forEach(ho => {
         const kind = classifyShift(ho.shift_type);
         const effTime = getShiftTime(ho);
-        const dateKey = (effTime || '').substring(0, 10);
-        if (!dateKey) return;
+        if (!effTime) return;
 
-        if (ho.check_status === '已完成') {
-            if (kind === 'OPEN') {
-                openByDate.set(dateKey, {
-                    pharmacist: getShiftPharmacist(ho),
-                    empId: String(ho.receiver_emp_id || ho.handover_emp_id || '').trim(),
-                    time: effTime
-                });
-            } else if (kind === 'CLOSE') {
-                closeByDate.set(dateKey, {
-                    pharmacist: getShiftPharmacist(ho),
-                    time: effTime
-                });
-            }
+        if (kind === 'OPEN') {
+            openEvents.push({
+                pharmacist: getShiftPharmacist(ho),
+                empId: String(ho.receiver_emp_id || ho.handover_emp_id || '').trim(),
+                time: effTime,
+                date: effTime.substring(0, 10)
+            });
+        } else if (kind === 'CLOSE') {
+            closeEvents.push({
+                pharmacist: getShiftPharmacist(ho),
+                time: effTime,
+                date: effTime.substring(0, 10)
+            });
         }
     });
 
-    const allDates = new Set([
-        ...byDate.keys(),
-        ...openByDate.keys(),
-        ...closeByDate.keys()
-    ]);
+    const builtRows = [];
+    const usedCloseTimes = new Set();
 
-    allDates.forEach(dateStr => {
-        const prev = byDate.get(dateStr) || {
-            id: `KH_${station}_${dateStr}`,
-            date: dateStr,
+    // 以每一筆「開門班」為週期起點，尋找 >= open.time 且早於下一筆開門班的關門班
+    for (let i = 0; i < openEvents.length; i++) {
+        const openEv = openEvents[i];
+        const nextOpenTime = openEvents[i + 1]?.time || '';
+
+        const matchedClose = closeEvents.find(c =>
+            c.time >= openEv.time && (!nextOpenTime || c.time < nextOpenTime)
+        );
+        if (matchedClose) {
+            usedCloseTimes.add(matchedClose.time);
+        }
+
+        const dateKey = openEv.date;
+        const dbMatch = dbByDate.get(dateKey);
+
+        const baseRow = {
+            id: dbMatch?.id || `KH_${station}_${dateKey}`,
+            date: dateKey,
+            station,
+            open_pharmacist: openEv.pharmacist,
+            open_time: openEv.time,
+            close_pharmacist: matchedClose ? matchedClose.pharmacist : '',
+            close_time: matchedClose ? matchedClose.time : '',
+            custodian_pharmacist: dbMatch?.custodian_pharmacist || '',
+            custodian_emp_id: dbMatch?.custodian_emp_id || '',
+            custodian_time: dbMatch?.custodian_time || '',
+            custodian_done: Boolean(dbMatch?.custodian_done),
+            pickup_pharmacist: dbMatch?.pickup_pharmacist || openEv.pharmacist,
+            pickup_emp_id: dbMatch?.pickup_emp_id || openEv.empId || '',
+            pickup_time: dbMatch?.pickup_time || openEv.time
+        };
+
+        builtRows.push(sanitizeKeyRowChronology(baseRow));
+    }
+
+    // 若有尚未被任何開門班包入的關門班（例如尚未有開門班的獨立紀錄），以獨立列呈現，不塞入其他開門班
+    closeEvents.forEach(c => {
+        if (usedCloseTimes.has(c.time)) return;
+        const alreadyHasDate = builtRows.some(r => r.date === c.date);
+        if (alreadyHasDate) return;
+
+        const dbMatch = dbByDate.get(c.date);
+        const soloCloseRow = {
+            id: dbMatch?.id || `KH_${station}_${c.date}`,
+            date: c.date,
             station,
             open_pharmacist: '',
             open_time: '',
-            close_pharmacist: '',
-            close_time: '',
-            custodian_pharmacist: '',
-            custodian_emp_id: '',
-            custodian_time: '',
-            custodian_done: false,
-            pickup_pharmacist: '',
-            pickup_emp_id: '',
-            pickup_time: ''
+            close_pharmacist: c.pharmacist,
+            close_time: c.time,
+            custodian_pharmacist: dbMatch?.custodian_pharmacist || '',
+            custodian_emp_id: dbMatch?.custodian_emp_id || '',
+            custodian_time: dbMatch?.custodian_time || '',
+            custodian_done: Boolean(dbMatch?.custodian_done),
+            pickup_pharmacist: dbMatch?.pickup_pharmacist || '',
+            pickup_emp_id: dbMatch?.pickup_emp_id || '',
+            pickup_time: dbMatch?.pickup_time || ''
         };
-
-        const openRec = openByDate.get(dateStr);
-        const closeRec = closeByDate.get(dateStr);
-
-        prev.open_pharmacist = openRec ? openRec.pharmacist : '';
-        prev.open_time = openRec ? openRec.time : '';
-        prev.close_pharmacist = closeRec ? closeRec.pharmacist : '';
-        prev.close_time = closeRec ? closeRec.time : '';
-
-        if (openRec && !prev.pickup_pharmacist && !prev.pickup_time) {
-            prev.pickup_pharmacist = openRec.pharmacist;
-            prev.pickup_emp_id = openRec.empId || '';
-            prev.pickup_time = openRec.time;
-        }
-
-        byDate.set(dateStr, prev);
+        builtRows.push(sanitizeKeyRowChronology(soloCloseRow));
     });
 
-    return Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
+    // 補齊僅存在於 D1 但不在上述交接紀錄中的日期列（同樣做時間序清洗）
+    dbByDate.forEach((dbRow, dateKey) => {
+        if (!builtRows.some(r => r.date === dateKey)) {
+            builtRows.push(sanitizeKeyRowChronology(dbRow));
+        }
+    });
+
+    return builtRows.sort((a, b) => {
+        const ta = a.open_time || a.close_time || `${a.date} 00:00:00`;
+        const tb = b.open_time || b.close_time || `${b.date} 00:00:00`;
+        return tb.localeCompare(ta);
+    });
 }
 
 async function persistShiftsToDB(station, row) {
     if (typeof API === 'undefined' || !API.post || !row || !row.date) return;
+    const cleanRow = sanitizeKeyRowChronology(row);
     try {
         await API.post("syncKeyHandoverShifts", {
             station,
-            date: row.date,
-            open_pharmacist: row.open_pharmacist || "",
-            open_time: row.open_time || "",
-            close_pharmacist: row.close_pharmacist || "",
-            close_time: row.close_time || "",
+            date: cleanRow.date,
+            open_pharmacist: cleanRow.open_pharmacist || "",
+            open_time: cleanRow.open_time || "",
+            close_pharmacist: cleanRow.close_pharmacist || "",
+            close_time: cleanRow.close_time || "",
             updated_at: getTaipeiNowStr(),
             updated_by: window.currentUser?.name || ""
         });
@@ -313,7 +393,8 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
     const idx = list.findIndex(r => String(r.id) === String(recordId));
     if (idx < 0) return;
 
-    const row = list[idx];
+    const rawRow = list[idx];
+    const row = sanitizeKeyRowChronology(rawRow);
     if (!isUpdate && !row.close_time) {
         await Swal.fire('尚未有關門班時間', '必須先完成關門班並產生關門班時間，才可點選交接鑰匙', 'warning');
         return;
@@ -326,6 +407,11 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
     }
 
     const nowTp = getTaipeiNowStr();
+    const minAllowedCustody = row.close_time || row.open_time || '';
+    if (minAllowedCustody && nowTp < minAllowedCustody) {
+        await Swal.fire('時間序異常', '目前時間早於關門班／開門班時間，無法寫入保管鑰匙時間', 'warning');
+        return;
+    }
 
     isKeyCustodySubmitting = true;
     Swal.fire({
@@ -367,12 +453,14 @@ window.handleKeyCustodyAction = async function(targetStation, recordId, isUpdate
 };
 
 function buildStationRowsHtml(stationName, rows, startDate, endDate) {
-    const filtered = (rows || []).filter(r => {
-        if (!r || !r.date) return false;
-        if (startDate && r.date < startDate) return false;
-        if (endDate && r.date > endDate) return false;
-        return true;
-    });
+    const filtered = (rows || [])
+        .map(r => sanitizeKeyRowChronology(r))
+        .filter(r => {
+            if (!r || !r.date) return false;
+            if (startDate && r.date < startDate) return false;
+            if (endDate && r.date > endDate) return false;
+            return true;
+        });
 
     if (!filtered.length) {
         return '<tr><td colspan="9" class="text-muted py-3">查無交接鑰匙紀錄</td></tr>';
