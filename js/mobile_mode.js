@@ -30,6 +30,89 @@
             .replace(/'/g, "\\'");
     }
 
+    function isStoreStation(st) {
+        const s = String(st || '').trim();
+        return s === '藥品管理組' || s === '藥庫';
+    }
+
+    function isCtrlDrugRecord(rec) {
+        if (!rec) return false;
+        if (Number(rec.is_ctrl) === 1 || rec.is_ctrl === true) return true;
+        if (Number(rec.is_ctrl) === 0 || rec.is_ctrl === false) return false;
+        const inv = String(rec.inv_code || '').trim().toUpperCase();
+        const pc = String(rec.price_code || '').trim().toUpperCase();
+        const ctrlLists = [
+            ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
+            ...(Array.isArray(window.ctrlDrugDB) ? window.ctrlDrugDB : [])
+        ];
+        return ctrlLists.some(d =>
+            (String(d?.inv_code || '').trim().toUpperCase() === inv) ||
+            (pc && String(d?.price_code || '').trim().toUpperCase() === pc)
+        );
+    }
+
+    function resolveMobileCardBalanceText(rec, fallbackCellText = '-') {
+        if (!rec) return fallbackCellText || '-';
+        if (rec.record_status === '已作廢') return '-';
+        if (!isCtrlDrugRecord(rec)) return '-';
+
+        const balMap =
+            (typeof rec.balances === 'object' && rec.balances) ||
+            (typeof rec.balances_by_station === 'object' && rec.balances_by_station) ||
+            (typeof rec.stationBalances === 'object' && rec.stationBalances) ||
+            null;
+
+        const outDept = String(rec.out_dept || '').trim();
+        const inDept = String(rec.in_dept || '').trim();
+        const stName = String(rec.station || '').trim();
+
+        const pickBal = (dept) => {
+            if (!dept || isStoreStation(dept)) return null;
+            if (balMap) {
+                const matchedKey = Object.keys(balMap).find(
+                    k => String(k || '').trim().toUpperCase() === dept.toUpperCase()
+                );
+                if (matchedKey !== undefined && balMap[matchedKey] !== null && balMap[matchedKey] !== '') {
+                    return String(balMap[matchedKey]);
+                }
+            }
+            if (dept === inDept && rec.in_dept_balance !== undefined && rec.in_dept_balance !== null && rec.in_dept_balance !== '') {
+                return String(rec.in_dept_balance);
+            }
+            if (dept === stName && rec.station_balance !== undefined && rec.station_balance !== null && rec.station_balance !== '') {
+                return String(rec.station_balance);
+            }
+            return null;
+        };
+
+        if (outDept && inDept && outDept !== inDept) {
+            const outIsStore = isStoreStation(outDept);
+            const inIsStore = isStoreStation(inDept);
+            if (outIsStore && !inIsStore) {
+                const inBal = pickBal(inDept);
+                return inBal !== null ? `${inDept} ${inBal}` : '-';
+            }
+            if (inIsStore && !outIsStore) {
+                const outBal = pickBal(outDept);
+                return outBal !== null ? `${outDept} ${outBal}` : '-';
+            }
+            if (!outIsStore && !inIsStore) {
+                const outBal = pickBal(outDept);
+                const inBal = pickBal(inDept);
+                const parts = [];
+                if (outBal !== null) parts.push(`${outDept} ${outBal}`);
+                if (inBal !== null) parts.push(`${inDept} ${inBal}`);
+                return parts.length ? parts.join(' / ') : '-';
+            }
+            return '-';
+        }
+
+        const singleDept = !isStoreStation(stName) ? stName : (!isStoreStation(inDept) ? inDept : '');
+        if (!singleDept) return '-';
+        const val = pickBal(singleDept);
+        return val !== null ? `${singleDept} ${val}` : '-';
+    }
+
     function nowTaipeiStr() {
         if (typeof window.nowTaipeiStr === 'function') return window.nowTaipeiStr();
         return new Date(Date.now() + 8 * 3600 * 1000)
@@ -175,7 +258,6 @@
                     <div id="mobileBalancesPane" class="d-none"></div>
                 </div>
 
-                <!-- 手機版共用詳細瀏覽 Modal（調撥單明細 / 即時結存調劑調撥紀錄唯讀瀏覽） -->
                 <div class="modal fade" id="mobileDetailModal" tabindex="-1" aria-hidden="true">
                     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
                         <div class="modal-content">
@@ -263,7 +345,7 @@
             const orderNo = escapeHtml(rec.prescribe_no || rec.order_no || rec.return_no || '-');
             const patientNo = escapeHtml(rec.patient_no || rec.chart_no || '-');
             const qtyText = escapeHtml(String(rec.quantity ?? '-'));
-            const balText = escapeHtml(String(rec.balance_after ?? rec.current_balance ?? rec.balance ?? '-'));
+            const balText = escapeHtml(resolveMobileCardBalanceText(rec, '-'));
             const opName = escapeHtml(rec.operator_name || rec.operator_emp_id || '-');
             const statusText = escapeHtml(rec.record_status || rec.status || '正常');
             const remarkText = escapeHtml(rec.remark || '-');
@@ -330,14 +412,20 @@
             const orderStr = cells[3]?.textContent?.trim() || '-';
             const patientStr = cells[4]?.textContent?.trim() || '-';
             const qtyStr = cells[5]?.textContent?.trim() || '';
-            const balStr = cells[6]?.textContent?.trim() || '-';
             const opStr = cells[7]?.textContent?.trim() || '-';
             const statusStr = cells[8]?.textContent?.trim() || '';
             const actionCell = cells[9] || null;
 
+            const trId = tr.getAttribute('data-id') || '';
+            const matchedRec =
+                rawRecords.find(r => String(r?.id ?? r?.tx_id ?? r?.record_id ?? '') === String(trId)) ||
+                rawRecords[idx] ||
+                null;
+            const balStr = resolveMobileCardBalanceText(matchedRec, '-');
+
             const isVoid = statusStr.includes('作廢') || tr.classList.contains('table-secondary') || tr.classList.contains('text-muted');
 
-            let recordId = '';
+            let recordId = trId;
             const actionHtmlParts = [];
             if (actionCell) {
                 actionCell.querySelectorAll('button, a').forEach(btn => {
@@ -357,8 +445,8 @@
                 });
             }
 
-            if (!recordId && rawRecords[idx]) {
-                recordId = String(rawRecords[idx].id ?? rawRecords[idx].tx_id ?? rawRecords[idx].record_id ?? idx);
+            if (!recordId && matchedRec) {
+                recordId = String(matchedRec.id ?? matchedRec.tx_id ?? matchedRec.record_id ?? idx);
             }
 
             const detailBtnHtml = `<button type="button" class="btn btn-sm btn-outline-dark py-1 px-2" onclick="openMobileTransferDetailModal('${escapeJsSingleQuote(recordId || String(idx))}')">詳細</button>`;
