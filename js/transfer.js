@@ -332,78 +332,78 @@
         return { text: rawNum > 0 ? `+${rawNum}` : '0', isNegative: false };
     }
 
-function isCtrlDrugForBalance(r) {
-    if (!r) return false;
-    if (Number(r.is_ctrl) === 1 || r.is_ctrl === true) return true;
-    if (Number(r.is_ctrl) === 0 || r.is_ctrl === false) return false;
-    const inv = String(r.inv_code || '').trim().toUpperCase();
-    const pc = String(r.price_code || '').trim().toUpperCase();
-    const ctrlLists = [
-        ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
-        ...(Array.isArray(window.ctrlDrugDB) ? window.ctrlDrugDB : [])
-    ];
-    return ctrlLists.some(d =>
-        (String(d?.inv_code || '').trim().toUpperCase() === inv) ||
-        (pc && String(d?.price_code || '').trim().toUpperCase() === pc)
-    );
-}
-
-function resolveBothSidesBalanceHtml(r) {
-    if (!r || r.record_status === '已作廢') return '-';
-    if (!isCtrlDrugForBalance(r)) return '-';
-
-    const balMap =
-        (typeof r.balances === 'object' && r.balances) ||
-        (typeof r.balances_by_station === 'object' && r.balances_by_station) ||
-        (typeof r.stationBalances === 'object' && r.stationBalances) ||
-        null;
-
-    const outDept = String(r.out_dept || '').trim();
-    const inDept = String(r.in_dept || '').trim();
-    const stName = String(r.station || '').trim();
-
-    const pickBal = (dept) => {
-        if (!dept) return null;
-        if (balMap) {
-            const matchedKey = Object.keys(balMap).find(
-                k => String(k || '').trim().toUpperCase() === dept.toUpperCase()
-            );
-            if (matchedKey !== undefined && balMap[matchedKey] !== null && balMap[matchedKey] !== '') {
-                return balMap[matchedKey];
+    function isCtrlDrugForBalance(r) {
+        if (!r) return false;
+        if (Number(r.is_ctrl) === 1 || r.is_ctrl === true) return true;
+        if (Number(r.is_ctrl) === 0 || r.is_ctrl === false) return false;
+        const inv = String(r.inv_code || '').trim().toUpperCase();
+        const pc = String(r.price_code || '').trim().toUpperCase();
+        const ctrlLists = [
+            ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
+            ...(Array.isArray(window.ctrlDrugDB) ? window.ctrlDrugDB : [])
+        ];
+        return ctrlLists.some(d =>
+            (String(d?.inv_code || '').trim().toUpperCase() === inv) ||
+            (pc && String(d?.price_code || '').trim().toUpperCase() === pc)
+        );
+    }
+    
+    function resolveBothSidesBalanceHtml(r) {
+        if (!r || r.record_status === '已作廢') return '-';
+        if (!isCtrlDrugForBalance(r)) return '-';
+    
+        const balMap =
+            (typeof r.balances === 'object' && r.balances) ||
+            (typeof r.balances_by_station === 'object' && r.balances_by_station) ||
+            (typeof r.stationBalances === 'object' && r.stationBalances) ||
+            null;
+    
+        const outDept = String(r.out_dept || '').trim();
+        const inDept = String(r.in_dept || '').trim();
+        const stName = String(r.station || '').trim();
+    
+        const pickBal = (dept) => {
+            if (!dept) return null;
+            if (balMap) {
+                const matchedKey = Object.keys(balMap).find(
+                    k => String(k || '').trim().toUpperCase() === dept.toUpperCase()
+                );
+                if (matchedKey !== undefined && balMap[matchedKey] !== null && balMap[matchedKey] !== '') {
+                    return balMap[matchedKey];
+                }
             }
+            if (dept === inDept && r.in_dept_balance !== undefined && r.in_dept_balance !== null && r.in_dept_balance !== '') {
+                return r.in_dept_balance;
+            }
+            if (dept === stName && r.station_balance !== undefined && r.station_balance !== null && r.station_balance !== '') {
+                return r.station_balance;
+            }
+            return null;
+        };
+    
+        if (outDept && inDept && outDept !== inDept) {
+            const outBal = pickBal(outDept);
+            const inBal = pickBal(inDept);
+            const outText = outBal !== null ? String(outBal) : (isStoreStation(outDept) ? '藥庫' : '-');
+            const inText = inBal !== null ? String(inBal) : (isStoreStation(inDept) ? '藥庫' : '-');
+    
+            return `
+                <div class="small lh-sm">
+                    <div><span class="text-muted">${API.escapeHtml(outDept)}：</span><strong>${API.escapeHtml(outText)}</strong></div>
+                    <div class="mt-1"><span class="text-muted">${API.escapeHtml(inDept)}：</span><strong class="text-primary">${API.escapeHtml(inText)}</strong></div>
+                </div>
+            `;
         }
-        if (dept === inDept && r.in_dept_balance !== undefined && r.in_dept_balance !== null && r.in_dept_balance !== '') {
-            return r.in_dept_balance;
+    
+        const singleBal = pickBal(stName || inDept || outDept);
+        if (singleBal !== null) {
+            return API.escapeHtml(String(singleBal));
         }
-        if (dept === stName && r.station_balance !== undefined && r.station_balance !== null && r.station_balance !== '') {
-            return r.station_balance;
+        if (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== '') {
+            return API.escapeHtml(String(r.balance_after));
         }
-        return null;
-    };
-
-    if (outDept && inDept && outDept !== inDept) {
-        const outBal = pickBal(outDept);
-        const inBal = pickBal(inDept);
-        const outText = outBal !== null ? String(outBal) : (isStoreStation(outDept) ? '藥庫' : '-');
-        const inText = inBal !== null ? String(inBal) : (isStoreStation(inDept) ? '藥庫' : '-');
-
-        return `
-            <div class="small lh-sm">
-                <div><span class="text-muted">${API.escapeHtml(outDept)}：</span><strong>${API.escapeHtml(outText)}</strong></div>
-                <div class="mt-1"><span class="text-muted">${API.escapeHtml(inDept)}：</span><strong class="text-primary">${API.escapeHtml(inText)}</strong></div>
-            </div>
-        `;
+        return '-';
     }
-
-    const singleBal = pickBal(stName || inDept || outDept);
-    if (singleBal !== null) {
-        return API.escapeHtml(String(singleBal));
-    }
-    if (r.balance_after !== null && r.balance_after !== undefined && r.balance_after !== '') {
-        return API.escapeHtml(String(r.balance_after));
-    }
-    return '-';
-}
 
     function isTransferRelatedToLoginStation(r, station) {
         if (!station) return true;
