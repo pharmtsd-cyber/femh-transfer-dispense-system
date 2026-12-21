@@ -51,9 +51,14 @@
                 <label class="form-label fw-bold">🔑 密碼</label>
                 <input type="password" class="form-control form-control-lg" id="pwdInput" name="femh_login_sec_key" placeholder="請輸入密碼" autocomplete="current-password">
             </div>
-            <button type="submit" class="btn academic-btn-primary btn-lg w-100 fw-bold" id="loginBtn">登入驗證</button>
+            <div class="d-grid gap-2">
+                <button type="submit" class="btn academic-btn-primary btn-lg fw-bold" id="loginDesktopBtn">登入電腦版</button>
+                <button type="button" class="btn btn-outline-danger btn-lg fw-bold" id="loginMobileBtn">📱 登入手機版</button>
+            </div>
         </form>
     </div>
+
+    <div id="mobileModeShell" class="d-none bg-light min-vh-100"></div>
 
     <div id="mainSection" class="hidden w-100">
         <div class="d-flex flex-column flex-md-row w-100" style="min-height: calc(100vh - 60px);">
@@ -1728,6 +1733,7 @@
 <script src="js/ctrl_realtime_balance.js"></script>
 <script src="js/ctrl_amp_pre_sap.js"></script>
 <script src="js/header_quick_tools.js"></script>
+<script src="js/mobile_mode.js"></script>
 
 </body>
 </html>
