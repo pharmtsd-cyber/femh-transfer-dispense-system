@@ -16,7 +16,6 @@
     let html5QrScanner = null;
     let scanTargetInputId = 'barcodeInput';
 
-    let mobileTransferDayOffset = 0; // 0: 今日, 1: 昨日
     let recentTransferObserver = null;
 
     function escapeHtml(val) {
@@ -77,6 +76,39 @@
             return String(tx?.station || '').trim() === station ? rawQty : 0;
         }
         return 0;
+    }
+
+    function showBootstrapModalById(modalId) {
+        const el = document.getElementById(modalId);
+        if (!el) return;
+        if (window.bootstrap?.Modal) {
+            window.bootstrap.Modal.getOrCreateInstance(el).show();
+            return;
+        }
+        el.classList.add('show');
+        el.style.display = 'block';
+        el.style.backgroundColor = 'rgba(0, 0, 0, 0.5)';
+        el.removeAttribute('aria-hidden');
+        el.setAttribute('aria-modal', 'true');
+        document.body.classList.add('modal-open');
+    }
+
+    function hideBootstrapModalById(modalId) {
+        const el = document.getElementById(modalId);
+        if (!el) return;
+        if (window.bootstrap?.Modal) {
+            window.bootstrap.Modal.getOrCreateInstance(el).hide();
+            return;
+        }
+        el.classList.remove('show');
+        el.style.display = 'none';
+        el.style.backgroundColor = '';
+        el.setAttribute('aria-hidden', 'true');
+        el.removeAttribute('aria-modal');
+        document.body.classList.remove('modal-open');
+        if (modalId === 'mobileCameraScanModal') {
+            stopMobileBarcodeScanner();
+        }
     }
 
     function isMobileModeActive() {
@@ -148,11 +180,11 @@
                         <div class="modal-content">
                             <div class="modal-header bg-dark text-white py-2">
                                 <h6 class="modal-title fw-bold mb-0" id="mobileDetailModalTitle">詳細紀錄</h6>
-                                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                                <button type="button" class="btn-close btn-close-white" id="closeMobileDetailBtn" aria-label="Close"></button>
                             </div>
                             <div class="modal-body small" id="mobileDetailModalBody"></div>
                             <div class="modal-footer py-2">
-                                <button type="button" class="btn btn-secondary btn-sm w-100" data-bs-dismiss="modal">關閉</button>
+                                <button type="button" class="btn btn-secondary btn-sm w-100" id="cancelMobileDetailBtn">關閉</button>
                             </div>
                         </div>
                     </div>
@@ -252,7 +284,7 @@
             `;
         }
 
-        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        showBootstrapModalById('mobileDetailModal');
     };
 
     function renderMobileTransferCardsFromTable() {
@@ -271,7 +303,6 @@
             tableWrap.insertAdjacentElement('afterend', cardContainer);
         }
 
-        // 手機版隱藏寬表格，改以卡片清單呈現
         tableWrap.classList.add('d-none');
         cardContainer.classList.remove('d-none');
 
@@ -281,7 +312,6 @@
             return;
         }
 
-        // 若只有單一提示列（colspan）
         if (trList.length === 1 && trList[0].querySelector('td[colspan]')) {
             const msg = trList[0].querySelector('td[colspan]')?.textContent?.trim() || '尚無調撥紀錄';
             cardContainer.innerHTML = `<div class="text-center text-muted py-4 bg-white rounded border small">${escapeHtml(msg)}</div>`;
@@ -307,7 +337,6 @@
 
             const isVoid = statusStr.includes('作廢') || tr.classList.contains('table-secondary') || tr.classList.contains('text-muted');
 
-            // 嘗試從原始按鈕 onclick 擷取 id，若無則對照 rawRecords[idx]
             let recordId = '';
             const actionHtmlParts = [];
             if (actionCell) {
@@ -317,12 +346,13 @@
                     const mId = onclickAttr.match(/['"]([^'"]+)['"]/);
                     if (mId && !recordId) recordId = mId[1];
 
-                    if (txt.includes('修改') || txt.includes('改')) {
-                        const cls = btn.className.includes('btn-') ? btn.className : 'btn btn-sm btn-outline-primary';
-                        actionHtmlParts.push(`<button type="button" class="${escapeHtml(cls)} py-1 px-2" data-proxy-tr-idx="${idx}" data-proxy-btn-text="${escapeHtml(txt)}">${escapeHtml(txt)}</button>`);
-                    } else if (txt.includes('作廢')) {
-                        const cls = btn.className.includes('btn-') ? btn.className : 'btn btn-sm btn-outline-danger';
-                        actionHtmlParts.push(`<button type="button" class="${escapeHtml(cls)} py-1 px-2" data-proxy-tr-idx="${idx}" data-proxy-btn-text="${escapeHtml(txt)}">${escapeHtml(txt)}</button>`);
+                    if (txt.includes('修改') || txt.includes('改') || txt.includes('作廢')) {
+                        const cls = btn.className.includes('btn-')
+                            ? btn.className
+                            : (txt.includes('作廢') ? 'btn btn-sm btn-outline-danger' : 'btn btn-sm btn-outline-primary');
+                        actionHtmlParts.push(
+                            `<button type="button" class="${escapeHtml(cls)} py-1 px-2" data-proxy-tr-idx="${idx}" data-proxy-btn-text="${escapeHtml(txt)}">${escapeHtml(txt)}</button>`
+                        );
                     }
                 });
             }
@@ -357,7 +387,6 @@
             `;
         }).join('');
 
-        // 綁定代理按鈕點擊，直接觸發原表格列內對應的「修改數量」或「作廢」按鈕
         cardContainer.querySelectorAll('[data-proxy-tr-idx]').forEach(proxyBtn => {
             proxyBtn.addEventListener('click', () => {
                 const trIdx = parseInt(proxyBtn.getAttribute('data-proxy-tr-idx'), 10);
@@ -523,8 +552,7 @@
         const qrRegion = document.getElementById('mobileHtml5QrRegion');
         if (!modalEl) return;
 
-        const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);
-        bsModal.show();
+        showBootstrapModalById('mobileCameraScanModal');
         if (statusEl) statusEl.textContent = '正在啟動後置相機（2D 條碼優先）...';
 
         await stopMobileBarcodeScanner();
@@ -565,7 +593,7 @@
                         const codes = await detector.detect(videoEl);
                         if (Array.isArray(codes) && codes.length > 0 && codes[0].rawValue) {
                             const foundVal = String(codes[0].rawValue).trim();
-                            bsModal.hide();
+                            hideBootstrapModalById('mobileCameraScanModal');
                             await stopMobileBarcodeScanner();
                             applyScannedBarcodeValue(foundVal);
                             return;
@@ -603,7 +631,7 @@
                     async (decodedText) => {
                         const cleanText = String(decodedText || '').trim();
                         if (!cleanText) return;
-                        bsModal.hide();
+                        hideBootstrapModalById('mobileCameraScanModal');
                         await stopMobileBarcodeScanner();
                         applyScannedBarcodeValue(cleanText);
                     },
@@ -619,7 +647,6 @@
         }
     }
 
-    // 即時結存量「詳細」按鈕：僅瀏覽該藥品在該站別的調劑／調撥紀錄
     window.openMobileDrugBalanceDetailModal = async function (stationName, invCode, drugName) {
         const st = String(stationName || activeBalanceStation || '').trim();
         const invUpper = String(invCode || '').trim().toUpperCase();
@@ -630,7 +657,7 @@
 
         titleEl.textContent = `📋 調劑／調撥紀錄（唯讀）：${drugName || invUpper}`;
         bodyEl.innerHTML = '<div class="text-center text-muted py-4">正在讀取調劑與調撥紀錄...</div>';
-        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        showBootstrapModalById('mobileDetailModal');
 
         try {
             const todayStr = nowTaipeiStr().substring(0, 10);
@@ -961,15 +988,22 @@
             }
         });
 
-        const modalEl = document.getElementById('mobileCameraScanModal');
-        modalEl?.addEventListener('hidden.bs.modal', () => {
+        const camModalEl = document.getElementById('mobileCameraScanModal');
+        camModalEl?.addEventListener('hidden.bs.modal', () => {
             stopMobileBarcodeScanner();
         });
         document.getElementById('closeMobileCameraBtn')?.addEventListener('click', () => {
-            bootstrap.Modal.getOrCreateInstance(modalEl)?.hide();
+            hideBootstrapModalById('mobileCameraScanModal');
         });
         document.getElementById('cancelMobileCameraBtn')?.addEventListener('click', () => {
-            bootstrap.Modal.getOrCreateInstance(modalEl)?.hide();
+            hideBootstrapModalById('mobileCameraScanModal');
+        });
+
+        document.getElementById('closeMobileDetailBtn')?.addEventListener('click', () => {
+            hideBootstrapModalById('mobileDetailModal');
+        });
+        document.getElementById('cancelMobileDetailBtn')?.addEventListener('click', () => {
+            hideBootstrapModalById('mobileDetailModal');
         });
     }
 
