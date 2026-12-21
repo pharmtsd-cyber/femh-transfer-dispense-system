@@ -2,6 +2,7 @@
 (function () {
     const STATIONS = ['門診藥局', '住院藥局', '急診藥局', '調配藥局'];
     const STORAGE_MODE_KEY = 'femh_ui_mode_v1';
+    const MOBILE_LOGO_SRC = 'img/femh-transfer-dispense-system-logo.jpeg';
 
     let activeMobileTab = 'transfer'; // 'transfer' | 'balances'
     let activeBalanceStation = '門診藥局';
@@ -11,6 +12,7 @@
     let isLoadingBalances = false;
 
     let isCameraScanning = false;
+    let isStoppingScanner = false;
     let cameraStream = null;
     let scanRafId = null;
     let html5QrScanner = null;
@@ -106,9 +108,6 @@
         el.setAttribute('aria-hidden', 'true');
         el.removeAttribute('aria-modal');
         document.body.classList.remove('modal-open');
-        if (modalId === 'mobileCameraScanModal') {
-            stopMobileBarcodeScanner();
-        }
     }
 
     function isMobileModeActive() {
@@ -131,7 +130,7 @@
                 <div class="bg-danger text-white sticky-top shadow-sm" style="z-index:1030;">
                     <div class="d-flex justify-content-between align-items-center px-3 py-2 gap-2">
                         <div class="d-flex align-items-center gap-2 min-w-0">
-                            <img src="img/femh-transfer-dispense-system-logo.jpeg" alt="亞東紀念醫院 藥學部 Logo" class="header-brand-logo flex-shrink-0" onerror="this.style.display='none'">
+                            <img src="${MOBILE_LOGO_SRC}" alt="亞東紀念醫院 藥學部 Logo" class="header-brand-logo flex-shrink-0" onerror="this.style.display='none'">
                             <div class="min-w-0">
                                 <div class="fw-bold small text-truncate">藥品調撥與即時結存</div>
                                 <div class="opacity-75 text-truncate" style="font-size:0.75rem;" id="mobileUserBadge">未登入</div>
@@ -519,32 +518,63 @@
     }
 
     async function stopMobileBarcodeScanner() {
+        if (isStoppingScanner) return;
+        isStoppingScanner = true;
+        isCameraScanning = false;
+
+        try {
+            if (scanRafId) {
+                cancelAnimationFrame(scanRafId);
+                scanRafId = null;
+            }
+
+            if (cameraStream) {
+                try {
+                    cameraStream.getTracks().forEach(track => {
+                        try { track.stop(); } catch (_) {}
+                    });
+                } catch (_) {}
+                cameraStream = null;
+            }
+
+            const videoEl = document.getElementById('mobileScanVideo');
+            if (videoEl) {
+                try { videoEl.pause(); } catch (_) {}
+                videoEl.srcObject = null;
+                videoEl.classList.add('d-none');
+            }
+
+            if (html5QrScanner) {
+                try {
+                    await html5QrScanner.stop();
+                } catch (_) {}
+                try {
+                    await html5QrScanner.clear();
+                } catch (_) {}
+                html5QrScanner = null;
+            }
+
+            const qrRegion = document.getElementById('mobileHtml5QrRegion');
+            if (qrRegion) {
+                qrRegion.innerHTML = '';
+                qrRegion.classList.add('d-none');
+            }
+
+            // 給行動裝置硬體一點時間釋放相機資源，避免連續開關撞鎖
+            await new Promise(resolve => setTimeout(resolve, 120));
+        } finally {
+            isStoppingScanner = false;
+        }
+    }
+
+    async function closeMobileCameraModalAndStop() {
         isCameraScanning = false;
         if (scanRafId) {
             cancelAnimationFrame(scanRafId);
             scanRafId = null;
         }
-        if (cameraStream) {
-            cameraStream.getTracks().forEach(t => t.stop());
-            cameraStream = null;
-        }
-        const videoEl = document.getElementById('mobileScanVideo');
-        if (videoEl) {
-            videoEl.srcObject = null;
-            videoEl.classList.add('d-none');
-        }
-        if (html5QrScanner) {
-            try {
-                await html5QrScanner.stop();
-                await html5QrScanner.clear();
-            } catch (_) {}
-            html5QrScanner = null;
-        }
-        const qrRegion = document.getElementById('mobileHtml5QrRegion');
-        if (qrRegion) {
-            qrRegion.innerHTML = '';
-            qrRegion.classList.add('d-none');
-        }
+        hideBootstrapModalById('mobileCameraScanModal');
+        await stopMobileBarcodeScanner();
     }
 
     async function openMobileBarcodeScanner(targetInputId = 'barcodeInput') {
@@ -555,10 +585,10 @@
         const qrRegion = document.getElementById('mobileHtml5QrRegion');
         if (!modalEl) return;
 
+        await stopMobileBarcodeScanner();
         showBootstrapModalById('mobileCameraScanModal');
         if (statusEl) statusEl.textContent = '正在啟動後置相機（2D 條碼優先）...';
 
-        await stopMobileBarcodeScanner();
         isCameraScanning = true;
 
         const hasNative2DDetector = typeof window.BarcodeDetector === 'function';
@@ -573,7 +603,7 @@
                     detector = new window.BarcodeDetector();
                 }
 
-                cameraStream = await navigator.mediaDevices.getUserMedia({
+                const stream = await navigator.mediaDevices.getUserMedia({
                     video: {
                         facingMode: { ideal: 'environment' },
                         width: { ideal: 1280 },
@@ -582,6 +612,12 @@
                     audio: false
                 });
 
+                if (!isCameraScanning) {
+                    stream.getTracks().forEach(t => t.stop());
+                    return;
+                }
+
+                cameraStream = stream;
                 videoEl.classList.remove('d-none');
                 videoEl.srcObject = cameraStream;
                 await videoEl.play();
@@ -594,10 +630,9 @@
                     }
                     try {
                         const codes = await detector.detect(videoEl);
-                        if (Array.isArray(codes) && codes.length > 0 && codes[0].rawValue) {
+                        if (isCameraScanning && Array.isArray(codes) && codes.length > 0 && codes[0].rawValue) {
                             const foundVal = String(codes[0].rawValue).trim();
-                            hideBootstrapModalById('mobileCameraScanModal');
-                            await stopMobileBarcodeScanner();
+                            await closeMobileCameraModalAndStop();
                             applyScannedBarcodeValue(foundVal);
                             return;
                         }
@@ -606,19 +641,23 @@
                 };
                 scanRafId = requestAnimationFrame(tick);
                 return;
-            } catch (_) {
-                if (cameraStream) {
-                    cameraStream.getTracks().forEach(t => t.stop());
-                    cameraStream = null;
+            } catch (err) {
+                await stopMobileBarcodeScanner();
+                isCameraScanning = true;
+                if (statusEl && err?.name === 'NotAllowedError') {
+                    statusEl.textContent = '相機權限被拒絕，請至瀏覽器或手機設定允許相機權限後再試一次。';
+                    return;
                 }
             }
         }
 
         const loaded = await ensureHtml5QrcodeLoaded();
-        if (loaded && qrRegion) {
+        if (loaded && qrRegion && isCameraScanning) {
             try {
                 qrRegion.classList.remove('d-none');
-                html5QrScanner = new window.Html5Qrcode('mobileHtml5QrRegion');
+                const scanner = new window.Html5Qrcode('mobileHtml5QrRegion');
+                html5QrScanner = scanner;
+
                 const formatsToSupport = window.Html5QrcodeSupportedFormats
                     ? [
                         window.Html5QrcodeSupportedFormats.QR_CODE,
@@ -628,21 +667,27 @@
                     ]
                     : undefined;
 
-                await html5QrScanner.start(
+                await scanner.start(
                     { facingMode: 'environment' },
                     { fps: 10, qrbox: { width: 240, height: 240 }, formatsToSupport },
                     async (decodedText) => {
+                        if (!isCameraScanning) return;
                         const cleanText = String(decodedText || '').trim();
                         if (!cleanText) return;
-                        hideBootstrapModalById('mobileCameraScanModal');
-                        await stopMobileBarcodeScanner();
+                        await closeMobileCameraModalAndStop();
                         applyScannedBarcodeValue(cleanText);
                     },
                     () => {}
                 );
                 if (statusEl) statusEl.textContent = '請對準 2D 條碼進行掃描...';
                 return;
-            } catch (_) {}
+            } catch (err) {
+                await stopMobileBarcodeScanner();
+                if (statusEl) {
+                    statusEl.textContent = `相機啟動失敗（${err?.name || err?.message || '裝置忙碌'}），請關閉後重試。`;
+                }
+                return;
+            }
         }
 
         if (statusEl) {
@@ -982,7 +1027,7 @@
         document.getElementById('mobileTabBalancesBtn')?.addEventListener('click', () => switchMobileTab('balances'));
 
         document.getElementById('mobileLogoutBtn')?.addEventListener('click', async () => {
-            await stopMobileBarcodeScanner();
+            await closeMobileCameraModalAndStop();
             localStorage.removeItem(STORAGE_MODE_KEY);
             if (typeof window.handleLogout === 'function') {
                 window.handleLogout();
@@ -996,10 +1041,10 @@
             stopMobileBarcodeScanner();
         });
         document.getElementById('closeMobileCameraBtn')?.addEventListener('click', () => {
-            hideBootstrapModalById('mobileCameraScanModal');
+            closeMobileCameraModalAndStop();
         });
         document.getElementById('cancelMobileCameraBtn')?.addEventListener('click', () => {
-            hideBootstrapModalById('mobileCameraScanModal');
+            closeMobileCameraModalAndStop();
         });
 
         document.getElementById('closeMobileDetailBtn')?.addEventListener('click', () => {
@@ -1028,12 +1073,18 @@
 
     window.enterDesktopMode = async function () {
         try { localStorage.setItem(STORAGE_MODE_KEY, 'desktop'); } catch (_) {}
-        await stopMobileBarcodeScanner();
+        await closeMobileCameraModalAndStop();
         restoreTransferPaneToDesktop();
         document.getElementById('mobileModeShell')?.classList.add('d-none');
         setDesktopShellHidden(false);
         window.switchTab?.('transfer');
     };
+
+    function resetPendingLoginMode() {
+        window.__pendingLoginMode = null;
+    }
+
+    window.resetMobileLoginModePending = resetPendingLoginMode;
 
     function bindLoginModeButtons() {
         const mobileBtn = document.getElementById('loginMobileBtn');
@@ -1066,15 +1117,9 @@
         });
     }
 
-    function resetPendingLoginMode() {
-        window.__pendingLoginMode = null;
-    }
-
-    window.resetMobileLoginModePending = resetPendingLoginMode;
-
     window.onUserAuthenticatedForMode = function () {
         const chosenMode = window.__pendingLoginMode || localStorage.getItem(STORAGE_MODE_KEY) || 'desktop';
-        window.__pendingLoginMode = null;
+        resetPendingLoginMode();
         if (chosenMode === 'mobile') {
             window.enterMobileMode();
         } else {
