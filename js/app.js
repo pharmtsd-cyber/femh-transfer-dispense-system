@@ -439,6 +439,7 @@ async function handleLogin() {
 
         document.getElementById('mainSection').classList.remove('hidden');
         await switchTab('transfer');
+        window.onUserAuthenticatedForMode?.();
     } catch (err) {
         alert("❌ 登入失敗：" + (err?.message || '驗證失敗'));
         resetLoginInputsAndFocus();
