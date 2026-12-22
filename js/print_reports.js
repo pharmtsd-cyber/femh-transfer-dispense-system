@@ -118,6 +118,19 @@
         return hit ? String(hit.name || '').trim() : '';
     }
 
+    // 限制日期選擇器不可超過台北今日
+    function enforceDateInputMaxToday() {
+        const today = getTaipeiTodayStr();
+        ['ctrlPrintStartDate', 'ctrlPrintEndDate'].forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.setAttribute('max', today);
+            if (el.value && el.value > today) {
+                el.value = today;
+            }
+        });
+    }
+
     function classifyTxInOut(tx, station) {
         const cat = String(tx.record_category || '').trim();
         const act = String(tx.action_type || '').trim();
@@ -146,7 +159,7 @@
     }
 
     // 依報表單位（station）與當日有效交易歷程計算入庫、出庫與當日結存
-    function buildDaySummaryForStation(invUpper, dayStr, station, dayTxList, openingBalance) {
+    function buildDaySummaryForStation(invUpper, dayStr, station, dayTxList, openingBalance, realtimeBalOverride = null) {
         let inSum = 0;
         let outSum = 0;
         let running = Number(openingBalance || 0);
@@ -170,36 +183,31 @@
             };
         });
 
+        const closingQty = (realtimeBalOverride !== null && realtimeBalOverride !== undefined && !isNaN(Number(realtimeBalOverride)))
+            ? Number(realtimeBalOverride)
+            : running;
+
         return {
             openingBalance: Number(openingBalance || 0),
             inQty: inSum,
             outQty: outSum,
-            closingQty: running,
+            closingQty,
             txWithBalance
         };
     }
 
-    function resolveInitialOpeningBeforeRange(invUpper, startDate, station, allHandovers) {
+    function resolveInitialOpeningBeforeRangeFromHistory(invUpper, startDate, station, priorTxList) {
         const dayStartBoundary = `${startDate} 00:00:00`;
-        const priorCompleted = (allHandovers || [])
-            .filter(h => {
-                if (!h || String(h.check_status || '').trim() !== '已完成') return false;
-                if (station && h.station && String(h.station).trim() !== station) return false;
-                const eff = toTaipeiTimeStr(h.locked_end || h.completed_at || h.created_at || '');
-                return eff && eff < dayStartBoundary;
-            })
-            .sort((a, b) => getRecordEffectiveTime(b).localeCompare(getRecordEffectiveTime(a)));
-
-        if (priorCompleted.length > 0 && Array.isArray(priorCompleted[0].snapshot)) {
-            const found = priorCompleted[0].snapshot.find(
-                s => String(s.inv_code || '').trim().toUpperCase() === invUpper
-            );
-            if (found) {
-                const val = Number(found.actual_qty ?? found.theoretical_qty ?? found.prev_balance ?? 0);
-                return isNaN(val) ? 0 : val;
-            }
+        let opening = 0;
+        for (const t of (priorTxList || [])) {
+            if (String(t.inv_code || '').trim().toUpperCase() !== invUpper) continue;
+            if (t.record_status === '已作廢') continue;
+            const ts = toTaipeiTimeStr(t.created_at);
+            if (!ts || ts >= dayStartBoundary) continue;
+            const io = classifyTxInOut(t, station);
+            opening += io.delta;
         }
-        return 0;
+        return opening;
     }
 
     function extractKeyHandoverNodes(keyRows, station, rangeStartStr, rangeEndStr, handovers = []) {
@@ -315,7 +323,15 @@
     }
 
     async function validateAndCollectReportData(startDate, endDate, station) {
-        const dates = enumerateDates(startDate, endDate);
+        const todayStr = getTaipeiTodayStr();
+        const safeEnd = endDate > todayStr ? todayStr : endDate;
+        const safeStart = startDate > safeEnd ? safeEnd : startDate;
+
+        if (endDate > todayStr) {
+            await Swal.fire('不可選擇未來日期', `結束日期不可晚於今日（${todayStr}），已自動調整為今日。`, 'warning');
+        }
+
+        const dates = enumerateDates(safeStart, safeEnd);
         if (!dates.length) {
             await Swal.fire('日期區間錯誤', '結束日期不可早於開始日期', 'warning');
             return null;
@@ -334,14 +350,23 @@
             handovers = await API.get('getHandovers', { station }).catch(() => handovers);
         }
 
-        const rawTx = await API.get('getTransactions', {
-            startDate: dates[0],
-            endDate: dates[dates.length - 1],
-            category: '全部',
-            isCtrl: '1'
-        }).catch(() => []);
+        // 撈取截至結束日為止的所有管制藥正常歷程，以確保第一天 00:00:00 的期初結存準確
+        const [allCtrlTxUpToEnd, realtimeBalRes] = await Promise.all([
+            API.get('getTransactions', {
+                endDate: dates[dates.length - 1],
+                category: '全部',
+                isCtrl: '1'
+            }).catch(() => []),
+            dates[dates.length - 1] === todayStr
+                ? API.get('getCtrlRealtimeBalances', { station }).catch(() => null)
+                : Promise.resolve(null)
+        ]);
 
-        const validTx = (Array.isArray(rawTx) ? rawTx : [])
+        const realtimeBalMap = (realtimeBalRes?.balances && typeof realtimeBalRes.balances === 'object')
+            ? realtimeBalRes.balances
+            : {};
+
+        const validStationTx = (Array.isArray(allCtrlTxUpToEnd) ? allCtrlTxUpToEnd : [])
             .filter(t => {
                 if (t.record_status === '已作廢') return false;
                 const ts = toTaipeiTimeStr(t.created_at);
@@ -360,6 +385,11 @@
 
         const rangeStartStr = `${dates[0]} 00:00:00`;
         const rangeEndStr = `${dates[dates.length - 1]} 23:59:59`;
+
+        const validTx = validStationTx.filter(t => {
+            const ts = toTaipeiTimeStr(t.created_at);
+            return ts >= rangeStartStr && ts <= rangeEndStr;
+        });
 
         const handoverNodes = (handovers || [])
             .filter(h => {
@@ -401,17 +431,26 @@
         const drugSummaries = effectiveDrugs.map(d => {
             const inv = String(d.inv_code || '').trim();
             const invUpper = inv.toUpperCase();
-            let carryBalance = resolveInitialOpeningBeforeRange(invUpper, dates[0], station, handovers);
+            let carryBalance = resolveInitialOpeningBeforeRangeFromHistory(invUpper, dates[0], station, validStationTx);
             const reportOpeningBalance = carryBalance;
 
             const dayCols = dates.map(dayStr => {
                 const dayTx = validTx.filter(t => toTaipeiTimeStr(t.created_at).substring(0, 10) === dayStr);
+                const isTodayNotEnded = dayStr === todayStr;
+                const matchedRtKey = isTodayNotEnded
+                    ? Object.keys(realtimeBalMap).find(k => String(k || '').trim().toUpperCase() === invUpper)
+                    : null;
+                const rtOverride = matchedRtKey !== null && matchedRtKey !== undefined
+                    ? Number(realtimeBalMap[matchedRtKey])
+                    : null;
+
                 const dayInfo = buildDaySummaryForStation(
                     invUpper,
                     dayStr,
                     station,
                     dayTx,
-                    carryBalance
+                    carryBalance,
+                    rtOverride
                 );
                 carryBalance = dayInfo.closingQty;
 
@@ -439,7 +478,6 @@
             };
         });
 
-        // 若有不在 ctrlDrugDB 清單內但有交易紀錄的品項，仍補齊其逐筆歷程結存
         const knownInvSet = new Set(effectiveDrugs.map(d => String(d.inv_code || '').trim().toUpperCase()));
         const extraInvCodes = Array.from(new Set(
             validTx
@@ -448,10 +486,10 @@
         ));
 
         extraInvCodes.forEach(code => {
-            let carry = resolveInitialOpeningBeforeRange(code, dates[0], station, handovers);
+            let carry = resolveInitialOpeningBeforeRangeFromHistory(code, dates[0], station, validStationTx);
             dates.forEach(dayStr => {
                 const dayTx = validTx.filter(t => toTaipeiTimeStr(t.created_at).substring(0, 10) === dayStr);
-                const dayInfo = buildDaySummaryForStation(code, dayStr, station, dayTx, carry);
+                const dayInfo = buildDaySummaryForStation(code, dayStr, station, dayTx, carry, null);
                 carry = dayInfo.closingQty;
                 dayInfo.txWithBalance.forEach(item => {
                     if (item.id !== undefined && item.id !== null) {
@@ -752,6 +790,7 @@
     }
 
     function syncDayCountBadge() {
+        enforceDateInputMaxToday();
         const sVal = document.getElementById('ctrlPrintStartDate')?.value || '';
         const eVal = document.getElementById('ctrlPrintEndDate')?.value || '';
         const badge = document.getElementById('ctrlPrintDaysBadge');
@@ -767,6 +806,7 @@
     }
 
     async function refreshPrintPreview() {
+        enforceDateInputMaxToday();
         const station = getCurrentStationName();
         const stLabel = document.getElementById('ctrlPrintStationLabel');
         if (stLabel) stLabel.textContent = `單位：${station || '-'}`;
@@ -780,23 +820,26 @@
     }
 
     window.openCtrlPrintReportByDate = async function (targetDate) {
-        const cleanDate = String(targetDate || '').trim() || getTaipeiTodayStr();
+        const today = getTaipeiTodayStr();
+        const rawDate = String(targetDate || '').trim() || today;
+        const cleanDate = rawDate > today ? today : rawDate;
         pendingReportDateRange = { startDate: cleanDate, endDate: cleanDate };
         await window.switchTab?.('ctrl-print-report');
     };
 
     window.initCtrlPrintReportView = async function () {
+        enforceDateInputMaxToday();
         const today = getTaipeiTodayStr();
         const sEl = document.getElementById('ctrlPrintStartDate');
         const eEl = document.getElementById('ctrlPrintEndDate');
 
         if (pendingReportDateRange) {
-            if (sEl) sEl.value = pendingReportDateRange.startDate;
-            if (eEl) eEl.value = pendingReportDateRange.endDate;
+            if (sEl) sEl.value = pendingReportDateRange.startDate > today ? today : pendingReportDateRange.startDate;
+            if (eEl) eEl.value = pendingReportDateRange.endDate > today ? today : pendingReportDateRange.endDate;
             pendingReportDateRange = null;
         } else {
-            if (sEl && !sEl.value) sEl.value = today;
-            if (eEl && !eEl.value) eEl.value = today;
+            if (sEl && (!sEl.value || sEl.value > today)) sEl.value = today;
+            if (eEl && (!eEl.value || eEl.value > today)) eEl.value = today;
         }
 
         await refreshPrintPreview();
@@ -811,8 +854,11 @@
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        enforceDateInputMaxToday();
+
         ['ctrlPrintStartDate', 'ctrlPrintEndDate'].forEach(id => {
             document.getElementById(id)?.addEventListener('change', async () => {
+                enforceDateInputMaxToday();
                 syncDayCountBadge();
                 await refreshPrintPreview();
             });
@@ -841,6 +887,7 @@
         document.getElementById('ctrlPrintPreviewBtn')?.addEventListener('click', refreshPrintPreview);
 
         document.getElementById('ctrlPrintOpenPdfBtn')?.addEventListener('click', async () => {
+            enforceDateInputMaxToday();
             const station = getCurrentStationName();
             const sVal = document.getElementById('ctrlPrintStartDate')?.value || getTaipeiTodayStr();
             const eVal = document.getElementById('ctrlPrintEndDate')?.value || sVal;
