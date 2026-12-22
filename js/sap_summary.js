@@ -6,6 +6,8 @@
     let showZeroOffsetItems = false;
     let isSapLoading = false;
     let isSapBatchUpdating = false;
+    let lastDrugChkIdx = null;
+    let lastRowChkIdx = null;
 
     function compareDrugCode(a, b) {
         const codeA = String(a?.inv_code || a?.drug_code || a?.price_code || '').trim().toUpperCase();
@@ -212,6 +214,89 @@
         });
     }
 
+    function applyDrugCheckboxSelection(container, dChk, checkedState) {
+        dChk.checked = checkedState;
+        dChk.indeterminate = false;
+        const drugKey = dChk.getAttribute('data-drug-key') || '';
+        const rowChks = Array.from(container.querySelectorAll(`.sap-row-chk[data-drug-key="${CSS.escape(drugKey)}"]`));
+        rowChks.forEach(rChk => {
+            rChk.checked = checkedState;
+            const id = Number(rChk.getAttribute('data-id'));
+            if (!isNaN(id)) {
+                if (checkedState) selectedSapIds.add(id);
+                else selectedSapIds.delete(id);
+            }
+        });
+    }
+
+    function getVisibleCheckboxes(container, selector) {
+        return Array.from(container.querySelectorAll(`${selector}:not(:disabled)`)).filter(chk => {
+            if (chk.offsetParent !== null) return true;
+            const tr = chk.closest('tr');
+            if (!tr) return false;
+            return !tr.classList.contains('hidden') && !tr.classList.contains('d-none');
+        });
+    }
+
+    function bindSapShiftSelectionHandlers(container) {
+        lastDrugChkIdx = null;
+        lastRowChkIdx = null;
+
+        container.querySelectorAll('.sap-drug-chk').forEach(dChk => {
+            dChk.addEventListener('click', (e) => {
+                const visibleDrugChks = getVisibleCheckboxes(container, '.sap-drug-chk');
+                const curIdx = visibleDrugChks.indexOf(dChk);
+                const targetChecked = dChk.checked;
+
+                if (e.shiftKey && lastDrugChkIdx !== null && lastDrugChkIdx !== -1 && curIdx !== -1 && lastDrugChkIdx !== curIdx) {
+                    const start = Math.min(lastDrugChkIdx, curIdx);
+                    const end = Math.max(lastDrugChkIdx, curIdx);
+                    for (let i = start; i <= end; i++) {
+                        applyDrugCheckboxSelection(container, visibleDrugChks[i], targetChecked);
+                    }
+                } else {
+                    applyDrugCheckboxSelection(container, dChk, targetChecked);
+                }
+
+                if (curIdx !== -1) lastDrugChkIdx = curIdx;
+                syncSapDrugSummaryCheckboxes(container);
+                updateSapSelectedLabel();
+            });
+        });
+
+        container.querySelectorAll('.sap-row-chk').forEach(rChk => {
+            rChk.addEventListener('click', (e) => {
+                const visibleRowChks = getVisibleCheckboxes(container, '.sap-row-chk');
+                const curIdx = visibleRowChks.indexOf(rChk);
+                const targetChecked = rChk.checked;
+
+                if (e.shiftKey && lastRowChkIdx !== null && lastRowChkIdx !== -1 && curIdx !== -1 && lastRowChkIdx !== curIdx) {
+                    const start = Math.min(lastRowChkIdx, curIdx);
+                    const end = Math.max(lastRowChkIdx, curIdx);
+                    for (let i = start; i <= end; i++) {
+                        const itemChk = visibleRowChks[i];
+                        itemChk.checked = targetChecked;
+                        const id = Number(itemChk.getAttribute('data-id'));
+                        if (!isNaN(id)) {
+                            if (targetChecked) selectedSapIds.add(id);
+                            else selectedSapIds.delete(id);
+                        }
+                    }
+                } else {
+                    const id = Number(rChk.getAttribute('data-id'));
+                    if (!isNaN(id)) {
+                        if (targetChecked) selectedSapIds.add(id);
+                        else selectedSapIds.delete(id);
+                    }
+                }
+
+                if (curIdx !== -1) lastRowChkIdx = curIdx;
+                syncSapDrugSummaryCheckboxes(container);
+                updateSapSelectedLabel();
+            });
+        });
+    }
+
     function rebuildSapFlowOptions(rows) {
         const sel = document.getElementById('sapFlowFilter');
         const badge = document.getElementById('sapFlowCountBadge');
@@ -359,6 +444,8 @@
 
         if (!entries.length) {
             container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">查無符合條件的非管制藥調撥紀錄</div>';
+            lastDrugChkIdx = null;
+            lastRowChkIdx = null;
             updateSapSelectedLabel();
             return;
         }
@@ -514,30 +601,7 @@
             });
         });
 
-        container.querySelectorAll('.sap-drug-chk').forEach(dChk => {
-            dChk.addEventListener('change', () => {
-                const drugKey = dChk.getAttribute('data-drug-key') || '';
-                const rowChks = Array.from(container.querySelectorAll(`.sap-row-chk[data-drug-key="${CSS.escape(drugKey)}"]`));
-                rowChks.forEach(rChk => {
-                    rChk.checked = dChk.checked;
-                    const id = Number(rChk.getAttribute('data-id'));
-                    if (dChk.checked) selectedSapIds.add(id);
-                    else selectedSapIds.delete(id);
-                });
-                syncSapDrugSummaryCheckboxes(container);
-                updateSapSelectedLabel();
-            });
-        });
-
-        container.querySelectorAll('.sap-row-chk').forEach(chk => {
-            chk.addEventListener('change', () => {
-                const id = Number(chk.getAttribute('data-id'));
-                if (chk.checked) selectedSapIds.add(id);
-                else selectedSapIds.delete(id);
-                syncSapDrugSummaryCheckboxes(container);
-                updateSapSelectedLabel();
-            });
-        });
+        bindSapShiftSelectionHandlers(container);
 
         container.querySelectorAll('.sap-group-select-all').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -546,6 +610,8 @@
                     chk.checked = true;
                     selectedSapIds.add(Number(chk.getAttribute('data-id')));
                 });
+                lastDrugChkIdx = null;
+                lastRowChkIdx = null;
                 syncSapDrugSummaryCheckboxes(container);
                 updateSapSelectedLabel();
             });
@@ -558,6 +624,8 @@
                     chk.checked = false;
                     selectedSapIds.delete(Number(chk.getAttribute('data-id')));
                 });
+                lastDrugChkIdx = null;
+                lastRowChkIdx = null;
                 syncSapDrugSummaryCheckboxes(container);
                 updateSapSelectedLabel();
             });
