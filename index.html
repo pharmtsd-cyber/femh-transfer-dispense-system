@@ -438,13 +438,13 @@
                     </div>
                 </div>
 
-                <!-- 調撥統計排行 -->
+                <!-- 調撥統計排行（互動式 BI 面板） -->
                 <div id="content-transfer-stats" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white border-primary border-2">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                             <div>
-                                <h5 class="text-primary fw-bold mb-0">📈 調撥統計排行</h5>
-                                <small class="text-muted">已自動排除「已作廢」與「管針調還」紀錄；可依時間、藥品 Tag 複選與單位流向統計次數與總排名</small>
+                                <h5 class="text-primary fw-bold mb-0">📈 調撥統計排行 BI 面板</h5>
+                                <small class="text-muted">已自動排除「已作廢」與「管針調還」；支援一般／管藥／合併切換、護理部總歸與細項護理站、星期複選與互動圖表</small>
                             </div>
                             <div class="d-flex flex-wrap align-items-center gap-2">
                                 <span class="badge bg-dark" id="tstatsFlowCountBadge">0 個流向</span>
@@ -464,20 +464,47 @@
                                     <input type="date" class="form-control form-control-sm" id="tstatsEndDate">
                                 </div>
                                 <div class="col-md-2">
+                                    <label for="tstatsCtrlMode" class="small fw-bold">藥品管制類別</label>
+                                    <select class="form-select form-select-sm" id="tstatsCtrlMode">
+                                        <option value="non_ctrl" selected>一般藥品（預設）</option>
+                                        <option value="ctrl_only">僅管制藥品</option>
+                                        <option value="all">全部合併計算</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
+                                    <label for="tstatsDeptScope" class="small fw-bold">病房／護理站視角</label>
+                                    <select class="form-select form-select-sm" id="tstatsDeptScope">
+                                        <option value="nursing_rollup" selected>病房總歸「護理部」（可看細項）</option>
+                                        <option value="detail_station">僅看各細項單位／護理站</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
                                     <label for="tstatsSortBy" class="small fw-bold">排名依據</label>
                                     <select class="form-select form-select-sm" id="tstatsSortBy">
                                         <option value="count" selected>依調撥次數排序</option>
                                         <option value="qty">依調撥總量排序</option>
                                     </select>
                                 </div>
-                                <div class="col-md-6 d-flex flex-wrap align-items-center gap-2">
-                                    <button type="button" class="btn btn-outline-secondary btn-sm fw-bold" id="tstatsTodayBtn">今日</button>
-                                    <button type="button" class="btn btn-outline-secondary btn-sm fw-bold" id="tstatsWeekBtn">近 7 天</button>
-                                    <button type="button" class="btn btn-outline-secondary btn-sm fw-bold" id="tstatsMonthBtn">近 30 天</button>
-                                    <div class="ms-auto d-flex gap-2">
-                                        <button type="button" class="btn btn-primary btn-sm fw-bold" id="tstatsSearchBtn">🔍 統計查詢</button>
-                                        <button type="button" class="btn btn-success btn-sm fw-bold" id="tstatsExportCsvBtn">📥 匯出 CSV</button>
-                                    </div>
+                                <div class="col-md-2 d-flex gap-1">
+                                    <button type="button" class="btn btn-primary btn-sm fw-bold flex-fill" id="tstatsSearchBtn">🔍 查詢</button>
+                                    <button type="button" class="btn btn-success btn-sm fw-bold flex-fill" id="tstatsExportCsvBtn">📥 CSV</button>
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2 pt-2 border-top">
+                                <div class="d-flex flex-wrap align-items-center gap-1">
+                                    <span class="small fw-bold text-secondary me-1">快速區間：</span>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 fw-bold" id="tstatsTodayBtn">今日</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 fw-bold" id="tstatsWeekBtn">近 7 天</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 fw-bold" id="tstatsMonthBtn">近 30 天</button>
+                                </div>
+
+                                <!-- 星期一～星期日複選 -->
+                                <div class="d-flex flex-wrap align-items-center gap-1">
+                                    <span class="small fw-bold text-primary me-1">📅 星期複選：</span>
+                                    <div id="tstatsWeekdayGroup" class="d-flex flex-wrap gap-1"></div>
+                                    <button type="button" class="btn btn-outline-primary py-0 px-2" style="font-size:0.75rem;" id="tstatsWeekdayAllBtn">全選</button>
+                                    <button type="button" class="btn btn-outline-secondary py-0 px-2" style="font-size:0.75rem;" id="tstatsWeekdayClearBtn">清除</button>
                                 </div>
                             </div>
 
@@ -501,18 +528,18 @@
                                 </div>
                             </div>
 
-                            <!-- 單位流向複選 -->
+                            <!-- 單位流向複選（已排序） -->
                             <div class="mt-3 pt-2 border-top">
                                 <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
                                     <label class="small fw-bold text-dark mb-0">
-                                        🚚 單位流向篩選（可自行勾選流向，未勾選任何流向時預設統計全部流向）：
+                                        🚚 單位流向篩選（已依類別與站別排序，可自行複選；未勾選時預設統計全部流向）：
                                     </label>
                                     <div class="d-flex gap-1">
                                         <button type="button" class="btn btn-outline-dark py-0 px-2" style="font-size:0.75rem;" id="tstatsFlowSelectAllBtn">全選流向</button>
                                         <button type="button" class="btn btn-outline-secondary py-0 px-2" style="font-size:0.75rem;" id="tstatsFlowClearAllBtn">全取流向</button>
                                     </div>
                                 </div>
-                                <div id="tstatsFlowCheckboxContainer" class="d-flex flex-wrap gap-2 p-2 bg-white border rounded" style="max-height: 120px; overflow-y: auto;">
+                                <div id="tstatsFlowCheckboxContainer" class="d-flex flex-wrap gap-2 p-2 bg-white border rounded" style="max-height: 135px; overflow-y: auto;">
                                     <span class="text-muted small">尚未載入流向</span>
                                 </div>
                             </div>
