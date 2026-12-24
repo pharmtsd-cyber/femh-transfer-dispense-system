@@ -42,6 +42,25 @@
         return s.replace('T', ' ').substring(0, 19);
     }
 
+    // 統一校正 #stStatusFilter 選項為「已入SAP」、「未入SAP」
+    function normalizeStFilterOptions() {
+        const sel = document.getElementById('stStatusFilter');
+        if (!sel) return;
+        const rawVal = String(sel.value || '待處理').trim();
+        const mappedVal = rawVal === '已輸入SAP'
+            ? '已入SAP'
+            : ((rawVal === '不輸入SAP' || rawVal === '未輸入SAP') ? '未入SAP' : rawVal);
+
+        sel.innerHTML = `
+            <option value="待處理">待處理（未標記）</option>
+            <option value="全部">全部狀態</option>
+            <option value="已入SAP">已入SAP</option>
+            <option value="未入SAP">未入SAP</option>
+        `;
+        if (Array.from(sel.options).some(o => o.value === mappedVal)) {
+            sel.value = mappedVal;
+        }
+    }
 
     function isStoreBatchCtrlTransferRecord(r) {
         const act = String(r?.action_type || '').trim();
@@ -55,7 +74,6 @@
     function classifyStWorkType(r) {
         return isStoreBatchCtrlTransferRecord(r) ? '藥庫調撥管制藥作業' : '一般調撥作業';
     }
-
 
     function isStDoneStatus(r) {
         if (!r || r.record_status === '已作廢') return false;
@@ -263,6 +281,7 @@
 
         return (stRowsCache || []).filter(r => {
             if (r.record_status === '已作廢') return false;
+            if (String(r?.action_type || '').trim() === '管針調還') return false;
             if (workTypeFilter !== '全部' && classifyStWorkType(r) !== workTypeFilter) return false;
             if (flowFilter !== '全部' && getFlowKey(r) !== flowFilter) return false;
             if (!matchesStStatusFilter(r, statusFilter)) return false;
@@ -344,6 +363,7 @@
     }
 
     function renderStGroupedView() {
+        normalizeStFilterOptions();
         const container = document.getElementById('stGroupedContainer');
         const totalBadge = document.getElementById('stPageTotalBadge');
         if (!container) return;
@@ -562,6 +582,7 @@
 
     async function fetchStoreCtrlTransfers() {
         if (isStLoading) return;
+        normalizeStFilterOptions();
         const startDate = document.getElementById('stStartDate')?.value || '';
         const endDate = document.getElementById('stEndDate')?.value || '';
         if (startDate && endDate && endDate < startDate) {
@@ -577,7 +598,8 @@
                 category: '調撥',
                 isCtrl: '1'
             });
-            const ctrlTransfers = Array.isArray(rows) ? rows : [];
+            const ctrlTransfers = (Array.isArray(rows) ? rows : [])
+                .filter(r => String(r?.action_type || '').trim() !== '管針調還');
             stRowsCache = ctrlTransfers;
             const validIds = new Set(
                 stRowsCache
@@ -765,10 +787,13 @@
     }
 
     window.initCtrlStoreTransferView = async function () {
+        normalizeStFilterOptions();
         await fetchStoreCtrlTransfers();
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        normalizeStFilterOptions();
+
         document.getElementById('storeToggleCreatePanelBtn')?.addEventListener('click', async () => {
             const panel = document.getElementById('storeCreateBatchPanel');
             if (!panel) return;
