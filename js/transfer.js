@@ -194,7 +194,16 @@
         if (qtyEl) qtyEl.value = '';
     }
 
-function buildFullDeptOptionsHtml(currentOut, currentIn) {
+    function captureFullDeptSnapshotIfValid(selectEl) {
+        if (!selectEl || !selectEl.innerHTML) return;
+        const optVals = Array.from(selectEl.options).map(o => String(o.value || '').trim()).filter(Boolean);
+        const onlyPiDepts = optVals.length > 0 && optVals.every(v => v === '住院藥局' || v === '急診藥局');
+        if (!onlyPiDepts && (optVals.length > 2 || selectEl.innerHTML.includes('藥品管理組'))) {
+            deptOptionsSnapshotHtml = selectEl.innerHTML;
+        }
+    }
+
+    function buildFullDeptOptionsHtml(currentOut, currentIn) {
         if (deptOptionsSnapshotHtml && deptOptionsSnapshotHtml.includes('<option')) {
             return deptOptionsSnapshotHtml;
         }
@@ -204,27 +213,33 @@ function buildFullDeptOptionsHtml(currentOut, currentIn) {
             : (Array.isArray(window.allTransferUnits) ? window.allTransferUnits : []);
 
         const activeUnits = rawUnits.filter(u =>
-            u && (u.status === '啟用' || u.status === '可用' || u.status === undefined)
+            u && u.status !== '停用' && u.status !== '關檔' && u.is_active !== 0 && u.is_active !== false
         );
 
         if (activeUnits.length) {
             const grouped = new Map();
             activeUnits.forEach(u => {
-                const name = String(u.unit_name || u.name || u.value || '').trim();
+                if (typeof u === 'string') {
+                    const name = u.trim();
+                    if (!name) return;
+                    if (!grouped.has('單位')) grouped.set('單位', []);
+                    if (!grouped.get('單位').includes(name)) grouped.get('單位').push(name);
+                    return;
+                }
+                const name = String(u.unit_name || u.dept_name || u.name || u.value || '').trim();
                 if (!name) return;
-                const cat = String(u.unit_category || u.category || '其他').trim();
+                const cat = String(u.unit_category || u.category || u.dept_category || '單位').trim();
                 if (!grouped.has(cat)) grouped.set(cat, []);
                 if (!grouped.get(cat).includes(name)) grouped.get(cat).push(name);
             });
 
-            let html = '';
-            grouped.forEach((names, cat) => {
-                html += `<optgroup label="${API.escapeHtml(cat)}">`;
-                html += names.map(n => `<option value="${API.escapeHtml(n)}">${API.escapeHtml(n)}</option>`).join('');
-                html += `</optgroup>`;
-            });
-            if (html) {
-                deptOptionsSnapshotHtml = html;
+            if (grouped.size > 0) {
+                let html = '';
+                grouped.forEach((names, cat) => {
+                    html += `<optgroup label="${API.escapeHtml(cat)}">`;
+                    html += names.map(n => `<option value="${API.escapeHtml(n)}">${API.escapeHtml(n)}</option>`).join('');
+                    html += `</optgroup>`;
+                });
                 return html;
             }
         }
@@ -247,8 +262,8 @@ function buildFullDeptOptionsHtml(currentOut, currentIn) {
         const inEl = document.getElementById('inDept');
         if (!outEl || !inEl) return;
 
-        if (transferWorkType !== 'pi_return' && outEl.options.length > 2) {
-            deptOptionsSnapshotHtml = outEl.innerHTML;
+        if (transferWorkType !== 'pi_return') {
+            captureFullDeptSnapshotIfValid(outEl);
         }
 
         if (transferWorkType === 'pi_return') {
@@ -267,6 +282,7 @@ function buildFullDeptOptionsHtml(currentOut, currentIn) {
             if (fullHtml) {
                 outEl.innerHTML = fullHtml;
                 inEl.innerHTML = fullHtml;
+                captureFullDeptSnapshotIfValid(outEl);
             }
             if (prevOut && Array.from(outEl.options).some(o => o.value === prevOut)) {
                 outEl.value = prevOut;
@@ -547,13 +563,21 @@ function buildFullDeptOptionsHtml(currentOut, currentIn) {
         const badge = document.getElementById('transferStationBadge');
         if (badge && station) badge.textContent = transferWorkType === 'pi_return' ? '管針調還' : station;
 
-        if (outEl && outEl.innerHTML) {
-            deptOptionsSnapshotHtml = outEl.innerHTML;
+        if (transferWorkType !== 'pi_return') {
+            captureFullDeptSnapshotIfValid(outEl);
         }
 
         if (transferWorkType === 'pi_return') {
             syncDeptSelectForWorkType();
             return;
+        }
+
+        if (outEl && inEl) {
+            const fullHtml = buildFullDeptOptionsHtml(outEl.value, inEl.value);
+            if (fullHtml && outEl.options.length <= 2) {
+                outEl.innerHTML = fullHtml;
+                inEl.innerHTML = fullHtml;
+            }
         }
 
         if (outEl) {
@@ -1059,10 +1083,7 @@ function buildFullDeptOptionsHtml(currentOut, currentIn) {
     }
 
     window.initTransferModule = function () {
-        const outEl = document.getElementById('outDept');
-        if (outEl && outEl.innerHTML) {
-            deptOptionsSnapshotHtml = outEl.innerHTML;
-        }
+        captureFullDeptSnapshotIfValid(document.getElementById('outDept'));
         transferWorkType = 'general';
         applyTransferWorkCategoryUI();
         syncAllowCtrlBarcodeUI(false);
@@ -1073,10 +1094,7 @@ function buildFullDeptOptionsHtml(currentOut, currentIn) {
     };
 
     document.addEventListener('DOMContentLoaded', () => {
-        const outEl = document.getElementById('outDept');
-        if (outEl && outEl.innerHTML) {
-            deptOptionsSnapshotHtml = outEl.innerHTML;
-        }
+        captureFullDeptSnapshotIfValid(document.getElementById('outDept'));
 
         syncAllowCtrlBarcodeUI(false);
 
