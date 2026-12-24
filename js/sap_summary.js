@@ -34,6 +34,31 @@
         return s.replace('T', ' ').substring(0, 19);
     }
 
+    // 統一校正 SAP 狀態篩選器選項為「已入SAP」、「未入SAP」
+    function normalizeSapFilterOptions() {
+        const mapVal = (v) => {
+            const s = String(v ?? '').trim();
+            if (s === '已輸入SAP') return '已入SAP';
+            if (s === '不輸入SAP' || s === '未輸入SAP') return '未入SAP';
+            return s;
+        };
+
+        ['sapStatusFilter', 'stStatusFilter'].forEach((id) => {
+            const sel = document.getElementById(id);
+            if (!sel) return;
+            const prevVal = mapVal(sel.value || '待處理');
+            sel.innerHTML = `
+                <option value="待處理">待處理（未標記）</option>
+                <option value="全部">全部狀態</option>
+                <option value="已入SAP">已入SAP</option>
+                <option value="未入SAP">未入SAP</option>
+            `;
+            if (Array.from(sel.options).some(o => o.value === prevVal)) {
+                sel.value = prevVal;
+            }
+        });
+    }
+
     // SAP 狀態僅認「已入SAP」、「未入SAP」；其餘皆為「待處理」
     function getSapStatusNormalized(r) {
         if (r && r.record_status === '已作廢') return '已作廢';
@@ -428,6 +453,7 @@
     }
 
     function renderSapGroupedView() {
+        normalizeSapFilterOptions();
         ensureZeroOffsetToggleControl();
         syncSapActionButtonsLabel();
         const container = document.getElementById('sapGroupedContainer');
@@ -637,6 +663,7 @@
 
     async function fetchSapSummary({ keepSelection = false } = {}) {
         if (isSapLoading) return;
+        normalizeSapFilterOptions();
         const startDate = document.getElementById('sapStartDate')?.value || '';
         const endDate = document.getElementById('sapEndDate')?.value || '';
         if (startDate && endDate && endDate < startDate) {
@@ -791,11 +818,13 @@
     }
 
     window.initSapSummaryView = async function () {
+        normalizeSapFilterOptions();
         syncSapActionButtonsLabel();
         await fetchSapSummary({ keepSelection: false });
     };
 
     document.addEventListener('DOMContentLoaded', () => {
+        normalizeSapFilterOptions();
         ensureZeroOffsetToggleControl();
         syncSapActionButtonsLabel();
         document.getElementById('sapSearchBtn')?.addEventListener('click', () => fetchSapSummary({ keepSelection: false }));
