@@ -86,14 +86,18 @@
         const s = String(name || '').trim();
         if (!s || s === '-') return false;
         if (s === '護理部') return true;
-        if (s.includes('護理站') || s.includes('病房')) return true;
-        if (/^\d{1,2}[A-Z]$/i.test(s)) return true;
 
         const units = Array.isArray(window.transferUnitsDB) ? window.transferUnitsDB : [];
-        const matched = units.find(u => String(u?.unit_name || '').trim() === s);
-        if (matched && String(matched.unit_category || '').trim() === '護理部') {
-            return true;
+        const matched = units.find(u =>
+            String(u?.unit_name || u?.name || '').trim() === s
+        );
+        if (matched) {
+            const cat = String(matched.unit_category || matched.category || '').trim();
+            if (cat === '護理部' || cat.includes('護理')) return true;
         }
+
+        if (s.includes('護理站') || s.includes('病房')) return true;
+        if (/^\d{1,2}[A-Z]$/i.test(s)) return true;
         return false;
     }
 
