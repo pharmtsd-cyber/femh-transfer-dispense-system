@@ -257,7 +257,6 @@
     }
 
     function classifyCtrlCategory(r) {
-        if (isPiReturnRow(r)) return '管針調還';
         if (isNonSameDayOpdBarcodeReturn(r)) return '非當日退藥';
         const cat = String(r.record_category || '').trim();
         const act = String(r.action_type || '').trim();
@@ -267,7 +266,6 @@
     }
 
     function classifyItemModeSegment(r) {
-        if (isPiReturnRow(r)) return '管針調還';
         if (isNonSameDayOpdBarcodeReturn(r)) return '非當日退藥';
         const act = String(r.action_type || '').trim();
         if (act) return act;
@@ -279,7 +277,6 @@
 
     function getSegmentSortRank(segName, station) {
         const cleanSeg = String(segName || '').trim();
-        if (cleanSeg === '管針調還') return -1;
         if (cleanSeg === '藥庫批次調撥') return 0;
         if (cleanSeg === '非當日退藥') return 1;
         if (station === '住院藥局') {
@@ -596,6 +593,7 @@
         const revFilter = document.getElementById('ctrlHistReviewStatus')?.value || '全部';
 
         return (rows || []).filter(r => {
+            if (isPiReturnRow(r)) return false;
             if (!belongsToLoginStation(r, station)) return false;
 
             const catLabel = classifyCtrlCategory(r);
@@ -643,11 +641,9 @@
     function renderRowHtml(r, groupAttr = '') {
         const voided = isVoidRow(r);
         const catLabel = classifyCtrlCategory(r);
-        const badgeClass = catLabel === '管針調還'
-            ? 'bg-danger'
-            : (catLabel === '非當日退藥'
-                ? 'bg-info text-dark'
-                : (catLabel === '調撥管制藥' ? 'bg-primary' : (catLabel === '退藥' ? 'bg-warning text-dark' : 'bg-danger')));
+        const badgeClass = catLabel === '非當日退藥'
+            ? 'bg-info text-dark'
+            : (catLabel === '調撥管制藥' ? 'bg-primary' : (catLabel === '退藥' ? 'bg-warning text-dark' : 'bg-danger'));
 
         const detailInfo = String(r.record_category || '').trim() === '調撥'
             ? `<div class="small text-muted">${API.escapeHtml(r.out_dept || '-')} → ${API.escapeHtml(r.in_dept || '-')}</div>`
@@ -1240,9 +1236,7 @@
                 const normalList = sortedList.filter(x => !isVoidRow(x));
                 const unreviewedCount = normalList.filter(x => !isCtrlReviewedOrDone(x)).length;
                 const grpToken = `grp_${idx}`;
-                const hdrCls = segName === '管針調還'
-                    ? 'bg-warning bg-opacity-25 text-dark'
-                    : (segName === '非當日退藥' ? 'bg-info bg-opacity-25 text-dark' : 'bg-danger bg-opacity-10');
+                const hdrCls = segName === '非當日退藥' ? 'bg-info bg-opacity-25 text-dark' : 'bg-danger bg-opacity-10';
 
                 return `
                     <div class="card mb-3 border-danger">
@@ -1397,7 +1391,7 @@
         });
     }
 
-function updateReviewProgressModal(doneCount, totalCount, statusLabel = '已覆核') {
+    function updateReviewProgressModal(doneCount, totalCount, statusLabel = '已覆核') {
         const safeTotal = Math.max(1, Number(totalCount || 1));
         const safeDone = Math.min(safeTotal, Math.max(0, Number(doneCount || 0)));
         const pct = Math.round((safeDone / safeTotal) * 100);
@@ -1692,6 +1686,7 @@ function updateReviewProgressModal(doneCount, totalCount, statusLabel = '已覆�
 
         const rows = await API.get('getTransactions', { startDate, endDate, isCtrl: '1' });
         ctrlHistRowsCache = (Array.isArray(rows) ? rows : []).filter(r => {
+            if (isPiReturnRow(r)) return false;
             if (!belongsToLoginStation(r, station)) return false;
             const tp = toTaipeiStr(r.created_at);
             return tp && tp >= startStr && tp <= endStr;
