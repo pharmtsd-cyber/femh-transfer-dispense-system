@@ -194,12 +194,60 @@
         if (qtyEl) qtyEl.value = '';
     }
 
+function buildFullDeptOptionsHtml(currentOut, currentIn) {
+        if (deptOptionsSnapshotHtml && deptOptionsSnapshotHtml.includes('<option')) {
+            return deptOptionsSnapshotHtml;
+        }
+
+        const rawUnits = Array.isArray(window.transferUnitsDB)
+            ? window.transferUnitsDB
+            : (Array.isArray(window.allTransferUnits) ? window.allTransferUnits : []);
+
+        const activeUnits = rawUnits.filter(u =>
+            u && (u.status === '啟用' || u.status === '可用' || u.status === undefined)
+        );
+
+        if (activeUnits.length) {
+            const grouped = new Map();
+            activeUnits.forEach(u => {
+                const name = String(u.unit_name || u.name || u.value || '').trim();
+                if (!name) return;
+                const cat = String(u.unit_category || u.category || '其他').trim();
+                if (!grouped.has(cat)) grouped.set(cat, []);
+                if (!grouped.get(cat).includes(name)) grouped.get(cat).push(name);
+            });
+
+            let html = '';
+            grouped.forEach((names, cat) => {
+                html += `<optgroup label="${API.escapeHtml(cat)}">`;
+                html += names.map(n => `<option value="${API.escapeHtml(n)}">${API.escapeHtml(n)}</option>`).join('');
+                html += `</optgroup>`;
+            });
+            if (html) {
+                deptOptionsSnapshotHtml = html;
+                return html;
+            }
+        }
+
+        const fallback = Array.from(new Set([
+            '藥品管理組',
+            '門診藥局',
+            '住院藥局',
+            '急診藥局',
+            '調配藥局',
+            currentOut,
+            currentIn
+        ].map(v => String(v || '').trim()).filter(Boolean)));
+
+        return fallback.map(n => `<option value="${API.escapeHtml(n)}">${API.escapeHtml(n)}</option>`).join('');
+    }
+
     function syncDeptSelectForWorkType() {
         const outEl = document.getElementById('outDept');
         const inEl = document.getElementById('inDept');
         if (!outEl || !inEl) return;
 
-        if (outEl.innerHTML && !deptOptionsSnapshotHtml) {
+        if (transferWorkType !== 'pi_return' && outEl.options.length > 2) {
             deptOptionsSnapshotHtml = outEl.innerHTML;
         }
 
@@ -212,13 +260,20 @@
             inEl.innerHTML = allowedHtml;
             outEl.value = '住院藥局';
             inEl.value = '急診藥局';
-        } else if (deptOptionsSnapshotHtml) {
+        } else {
             const prevOut = outEl.value;
             const prevIn = inEl.value;
-            outEl.innerHTML = deptOptionsSnapshotHtml;
-            inEl.innerHTML = deptOptionsSnapshotHtml;
-            if (prevOut && Array.from(outEl.options).some(o => o.value === prevOut)) outEl.value = prevOut;
-            if (prevIn && Array.from(inEl.options).some(o => o.value === prevIn)) inEl.value = prevIn;
+            const fullHtml = buildFullDeptOptionsHtml(prevOut, prevIn);
+            if (fullHtml) {
+                outEl.innerHTML = fullHtml;
+                inEl.innerHTML = fullHtml;
+            }
+            if (prevOut && Array.from(outEl.options).some(o => o.value === prevOut)) {
+                outEl.value = prevOut;
+            }
+            if (prevIn && Array.from(inEl.options).some(o => o.value === prevIn)) {
+                inEl.value = prevIn;
+            }
         }
 
         checkTransferDeptAlert();
