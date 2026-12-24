@@ -554,4 +554,8 @@ window.switchTab = async function(tabName) {
     if (targetTab === 'storage-lookup') {
         await window.initStorageLookupView?.();
     }
+
+    if (targetTab === 'transfer-stats') {
+        await window.initTransferStatsView?.();
+    }
 };
