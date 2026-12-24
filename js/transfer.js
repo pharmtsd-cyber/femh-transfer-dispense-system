@@ -347,21 +347,21 @@
             (pc && String(d?.price_code || '').trim().toUpperCase() === pc)
         );
     }
-    
+
     function resolveBothSidesBalanceHtml(r) {
         if (!r || r.record_status === '已作廢') return '-';
         if (!isCtrlDrugForBalance(r)) return '-';
-    
+
         const balMap =
             (typeof r.balances === 'object' && r.balances) ||
             (typeof r.balances_by_station === 'object' && r.balances_by_station) ||
             (typeof r.stationBalances === 'object' && r.stationBalances) ||
             null;
-    
+
         const outDept = String(r.out_dept || '').trim();
         const inDept = String(r.in_dept || '').trim();
         const stName = String(r.station || '').trim();
-    
+
         const pickBal = (dept) => {
             if (!dept || isStoreStation(dept)) return null;
             if (balMap) {
@@ -380,12 +380,11 @@
             }
             return null;
         };
-    
+
         if (outDept && inDept && outDept !== inDept) {
             const outIsStore = isStoreStation(outDept);
             const inIsStore = isStoreStation(inDept);
-    
-            // 遇到藥品管理組時，不顯示藥品管理組結存量，只顯示另一個單位
+
             if (outIsStore && !inIsStore) {
                 const inBal = pickBal(inDept);
                 const inText = inBal !== null ? String(inBal) : '-';
@@ -395,7 +394,7 @@
                     </div>
                 `;
             }
-    
+
             if (inIsStore && !outIsStore) {
                 const outBal = pickBal(outDept);
                 const outText = outBal !== null ? String(outBal) : '-';
@@ -405,7 +404,7 @@
                     </div>
                 `;
             }
-    
+
             if (!outIsStore && !inIsStore) {
                 const outBal = pickBal(outDept);
                 const inBal = pickBal(inDept);
@@ -418,16 +417,16 @@
                     </div>
                 `;
             }
-    
+
             return '-';
         }
-    
+
         const targetSingle = !isStoreStation(stName)
             ? stName
             : (!isStoreStation(inDept) ? inDept : (!isStoreStation(outDept) ? outDept : ''));
-    
+
         if (!targetSingle) return '-';
-    
+
         const singleBal = pickBal(targetSingle);
         if (singleBal !== null) {
             return API.escapeHtml(String(singleBal));
@@ -745,6 +744,7 @@
             };
 
             if (isPiReturn) {
+                payload.sap_status = '未入SAP';
                 payload.sap_reason = '管針調還';
             }
 
