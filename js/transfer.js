@@ -204,26 +204,14 @@
         }
 
         if (transferWorkType === 'pi_return') {
-            if (deptOptionsSnapshotHtml) {
-                if (outEl.innerHTML !== deptOptionsSnapshotHtml) outEl.innerHTML = deptOptionsSnapshotHtml;
-                if (inEl.innerHTML !== deptOptionsSnapshotHtml) inEl.innerHTML = deptOptionsSnapshotHtml;
-            }
-            [outEl, inEl].forEach(sel => {
-                Array.from(sel.querySelectorAll('option')).forEach(opt => {
-                    if (String(opt.value || '').trim() === '藥品管理組') {
-                        opt.remove();
-                    }
-                });
-                Array.from(sel.querySelectorAll('optgroup')).forEach(grp => {
-                    if (grp.children.length === 0) grp.remove();
-                });
-            });
-            const st = getCurrentStation();
-            if (st && Array.from(outEl.options).some(o => o.value === st)) {
-                outEl.value = st;
-            }
-            const fallbackIn = Array.from(inEl.options).find(o => o.value !== outEl.value);
-            if (fallbackIn) inEl.value = fallbackIn.value;
+            const allowedHtml = `
+                <option value="住院藥局">住院藥局</option>
+                <option value="急診藥局">急診藥局</option>
+            `;
+            outEl.innerHTML = allowedHtml;
+            inEl.innerHTML = allowedHtml;
+            outEl.value = '住院藥局';
+            inEl.value = '急診藥局';
         } else if (deptOptionsSnapshotHtml) {
             const prevOut = outEl.value;
             const prevIn = inEl.value;
@@ -240,6 +228,7 @@
         const isPi = transferWorkType === 'pi_return';
         const generalRadio = document.getElementById('transferModeGeneral');
         const piRadio = document.getElementById('transferModePiReturn');
+        const piHint = document.getElementById('piReturnHintText');
         const modeBarcodeRadio = document.getElementById('modeBarcode');
         const modeManualRadio = document.getElementById('modeManual');
         const modeGroup = modeBarcodeRadio?.closest('.btn-group');
@@ -250,6 +239,7 @@
 
         if (generalRadio) generalRadio.checked = !isPi;
         if (piRadio) piRadio.checked = isPi;
+        if (piHint) piHint.classList.toggle('hidden', !isPi);
 
         if (isPi) {
             if (modeManualRadio) modeManualRadio.checked = true;
@@ -658,8 +648,9 @@
             await Swal.fire('單位設定錯誤', '請選擇不同的撥出單位與撥入單位', 'warning');
             return false;
         }
-        if (isPiReturn && (outDept === '藥品管理組' || inDept === '藥品管理組')) {
-            await Swal.fire('單位限制', '管針調還不可選擇「藥品管理組」', 'warning');
+        const allowedPiDepts = ['急診藥局', '住院藥局'];
+        if (isPiReturn && (!allowedPiDepts.includes(outDept) || !allowedPiDepts.includes(inDept))) {
+            await Swal.fire('單位限制', '管針調還僅限「住院藥局」與「急診藥局」互調', 'warning');
             return false;
         }
         if (!selectedTransferOperator?.empId) {
@@ -742,11 +733,6 @@
                 operator_name: selectedTransferOperator.name,
                 remark: finalRemark
             };
-
-            if (isPiReturn) {
-                payload.sap_status = '未入SAP';
-                payload.sap_reason = '管針調還';
-            }
 
             const createdRes = await API.post('createTransaction', payload);
 
