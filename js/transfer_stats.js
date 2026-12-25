@@ -13,7 +13,7 @@
     let rawTransferRows = [];
     let selectedDrugMap = new Map();
     let selectedFlows = new Set();
-    let hasUserCustomizedFlows = false; // 首次載入時預設勾選「藥品管理組 ➔ 各單位」
+    let hasUserCustomizedFlows = false;
     let selectedWeekdays = new Set();
     let activeWeekdayDrill = null;
     let topNLimit = 10;
@@ -87,7 +87,6 @@
         if (!s || s === '-') return false;
         if (s === '護理部') return true;
 
-        // 優先依「調撥單位與類別維護」的 unit_category 判斷
         const units = Array.isArray(window.transferUnitsDB) ? window.transferUnitsDB : [];
         const matched = units.find(u =>
             String(u?.unit_name || u?.name || '').trim() === s
@@ -393,15 +392,21 @@
                     drug_name: String(r.drug_name || '').trim() || '',
                     transferCount: 0,
                     totalQty: 0,
-                    flowsSet: new Set(),
+                    flowStatsMap: new Map(),
                     weekdaysSet: new Set()
                 });
             }
             const dRec = drugRankMap.get(dKey);
             dRec.transferCount += 1;
             dRec.totalQty += absQty;
-            dRec.flowsSet.add(flow);
             if (wd !== null) dRec.weekdaysSet.add(wd);
+
+            if (!dRec.flowStatsMap.has(flow)) {
+                dRec.flowStatsMap.set(flow, { flow, count: 0, qty: 0 });
+            }
+            const dfRec = dRec.flowStatsMap.get(flow);
+            dfRec.count += 1;
+            dfRec.qty += absQty;
 
             if (!flowStatMap.has(flow)) {
                 flowStatMap.set(flow, {
@@ -444,16 +449,18 @@
                 const wRec = weekdayMap.get(wd);
                 wRec.totalCount += 1;
                 wRec.totalQty += absQty;
-                if (!wRec.topDrugsMap.has(dKey)) {
-                    wRec.topDrugsMap.set(dKey, {
-                        key: dKey,
+                const wdDrugKey = `${dKey}__${flow}`;
+                if (!wRec.topDrugsMap.has(wdDrugKey)) {
+                    wRec.topDrugsMap.set(wdDrugKey, {
+                        key: wdDrugKey,
                         inv_code: String(r.inv_code || '').trim() || '-',
                         drug_name: String(r.drug_name || '').trim() || '',
+                        flow,
                         transferCount: 0,
                         totalQty: 0
                     });
                 }
-                const wdDrug = wRec.topDrugsMap.get(dKey);
+                const wdDrug = wRec.topDrugsMap.get(wdDrugKey);
                 wdDrug.transferCount += 1;
                 wdDrug.totalQty += absQty;
             }
@@ -470,7 +477,15 @@
             return String(a.inv_code || '').localeCompare(String(b.inv_code || ''), undefined, { numeric: true, sensitivity: 'base' });
         };
 
-        const rankedDrugs = Array.from(drugRankMap.values()).sort(sortComparator);
+        const rankedDrugs = Array.from(drugRankMap.values())
+            .sort(sortComparator)
+            .map(d => ({
+                ...d,
+                flowDetails: Array.from(d.flowStatsMap.values()).sort((a, b) =>
+                    sortBy === 'qty' ? b.qty - a.qty : b.count - a.count
+                )
+            }));
+
         const allFlowGroups = Array.from(flowStatMap.values())
             .sort((a, b) => compareFlowKey(a.flow, b.flow))
             .map(fg => ({
@@ -507,9 +522,10 @@
         if (typeof Chart === 'undefined') return;
 
         const sortBy = document.getElementById('tstatsSortBy')?.value || 'count';
+        const limit = topNLimit > 0 ? topNLimit : 10;
         const topFlows = [...allFlowGroups]
             .sort((a, b) => (sortBy === 'qty' ? b.totalQty - a.totalQty : b.totalCount - a.totalCount))
-            .slice(0, 10);
+            .slice(0, limit);
 
         const flowCtx = document.getElementById('tstatsFlowChart')?.getContext('2d');
         if (!flowCtx || !topFlows.length) return;
@@ -616,6 +632,12 @@
         }).join('');
     }
 
+    function applyTopNLimitChange(rawVal) {
+        const parsed = parseInt(rawVal, 10);
+        topNLimit = (!isNaN(parsed) && parsed > 0) ? Math.min(999, parsed) : 10;
+        renderTransferStatsView();
+    }
+
     function renderTransferStatsView() {
         const container = document.getElementById('tstatsResultContainer');
         if (!container) return;
@@ -623,6 +645,7 @@
         const sortBy = document.getElementById('tstatsSortBy')?.value || 'count';
         const metricField = sortBy === 'qty' ? 'totalQty' : 'transferCount';
         const metricUnit = sortBy === 'qty' ? '' : ' 次';
+        const limit = topNLimit > 0 ? topNLimit : 10;
 
         const filteredRows = getFilteredStatsRows({ ignoreWeekdayDrill: false });
         const chartBaseRows = getFilteredStatsRows({ ignoreWeekdayDrill: true });
@@ -647,23 +670,24 @@
                </div>`
             : '';
 
-        // 週一～週日調撥習慣與常調藥品（儲存格內以橫條圖呈現常調藥品）
+        // 週一～週日調撥習慣與常調藥品（儲存格內以橫條圖呈現常調藥品＋流向分類）
         const weekdaySummaryHtml = weekdayStatsForChart.map(w => {
-            const top3 = w.topDrugs.slice(0, 3);
-            const maxWdVal = top3.length ? Math.max(...top3.map(td => td[metricField]), 1) : 1;
-            const barsHtml = top3.length
-                ? top3.map(td => {
+            const topItems = w.topDrugs.slice(0, limit);
+            const maxWdVal = topItems.length ? Math.max(...topItems.map(td => td[metricField]), 1) : 1;
+            const barsHtml = topItems.length
+                ? topItems.map(td => {
                     const pct = Math.max(4, Math.round((td[metricField] / maxWdVal) * 100));
                     return `
-                        <div class="mb-1">
-                            <div class="d-flex justify-content-between align-items-center small lh-sm">
-                                <span class="text-truncate me-2" title="${API.escapeHtml(`${td.inv_code} ${td.drug_name}`)}">
+                        <div class="mb-2">
+                            <div class="d-flex justify-content-between align-items-center small lh-sm gap-1">
+                                <span class="text-truncate" title="${API.escapeHtml(`${td.inv_code} ${td.drug_name}（${td.flow}）`)}">
+                                    <span class="badge bg-light text-dark border me-1">${API.escapeHtml(td.flow)}</span>
                                     <span class="font-monospace fw-bold">${API.escapeHtml(td.inv_code)}</span>
                                     ${API.escapeHtml(td.drug_name)}
                                 </span>
                                 <span class="fw-bold text-nowrap text-secondary">${td.transferCount}次 / ${td.totalQty}</span>
                             </div>
-                            <div class="progress" style="height: 7px;">
+                            <div class="progress mt-1" style="height: 7px;">
                                 <div class="progress-bar bg-success" role="progressbar" style="width: ${pct}%;"></div>
                             </div>
                         </div>
@@ -674,20 +698,23 @@
             const isSelected = activeWeekdayDrill === w.day;
             return `
                 <tr class="${isSelected ? 'table-danger' : ''}" style="cursor:pointer;" data-weekday="${w.day}">
-                    <td class="fw-bold align-middle">${API.escapeHtml(w.label)}</td>
-                    <td class="text-primary fw-bold align-middle">${w.totalCount} 次</td>
-                    <td class="text-success fw-bold align-middle">${w.totalQty}</td>
+                    <td class="fw-bold align-middle text-nowrap">${API.escapeHtml(w.label)}</td>
+                    <td class="text-primary fw-bold align-middle text-nowrap">${w.totalCount} 次</td>
+                    <td class="text-success fw-bold align-middle text-nowrap">${w.totalQty}</td>
                     <td class="text-start py-2">${barsHtml}</td>
                 </tr>
             `;
         }).join('');
 
-        // 藥品調撥總排名 + 合併橫條圖（預設 Top 10，可自訂 Top N）
-        const shownDrugs = topNLimit > 0 ? rankedDrugs.slice(0, topNLimit) : rankedDrugs;
+        // 藥品調撥總排名 + 合併橫條圖 + 流向明細
+        const shownDrugs = rankedDrugs.slice(0, limit);
         const maxDrugMetric = shownDrugs.length ? Math.max(...shownDrugs.map(d => d[metricField]), 1) : 1;
 
         const rankRowsHtml = shownDrugs.map((d, idx) => {
             const pct = Math.max(3, Math.round((d[metricField] / maxDrugMetric) * 100));
+            const flowBadgesHtml = d.flowDetails.map(fd =>
+                `<span class="badge bg-light text-dark border me-1 mb-1">${API.escapeHtml(fd.flow)}：${fd.count}次/${fd.qty}</span>`
+            ).join('');
             const wdNames = Array.from(d.weekdaysSet)
                 .sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b))
                 .map(getWeekdayLabel)
@@ -706,13 +733,13 @@
                     </td>
                     <td class="fw-bold text-primary align-middle text-nowrap">${d.transferCount} 次</td>
                     <td class="fw-bold text-success align-middle text-nowrap">${d.totalQty}</td>
-                    <td class="align-middle text-nowrap"><span class="badge bg-light text-dark border">${d.flowsSet.size} 個流向</span></td>
+                    <td class="text-start align-middle">${flowBadgesHtml || '-'}</td>
                     <td class="text-start small text-muted align-middle">${API.escapeHtml(wdNames || '-')}</td>
                 </tr>
             `;
         }).join('');
 
-        const flowChartHeight = Math.max(240, Math.min(allFlowGroups.length, 10) * 38 + 60);
+        const flowChartHeight = Math.max(280, Math.min(allFlowGroups.length, limit) * 40 + 70);
 
         container.innerHTML = `
             ${drillBannerHtml}
@@ -745,44 +772,53 @@
                 </div>
             </div>
 
-            <!-- 流向次數／總量對比（橫條圖） -->
-            <div class="card mb-4 border-warning">
-                <div class="card-header bg-warning bg-opacity-10 fw-bold small text-dark">
-                    🚚 流向次數／總量對比（橫條圖，Top 10）
+            <!-- 左右各半：流向次數／總量對比 + 週一～週日調撥習慣與常調藥品 -->
+            <div class="row g-3 mb-4">
+                <div class="col-lg-6">
+                    <div class="card border-warning h-100">
+                        <div class="card-header bg-warning bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                            <strong class="small text-dark">🚚 流向次數／總量對比</strong>
+                            <span class="small text-muted">顯示 Top ${limit}</span>
+                        </div>
+                        <div class="card-body" style="height: ${flowChartHeight}px;">
+                            <canvas id="tstatsFlowChart"></canvas>
+                        </div>
+                    </div>
                 </div>
-                <div class="card-body" style="height: ${flowChartHeight}px;">
-                    <canvas id="tstatsFlowChart"></canvas>
+
+                <div class="col-lg-6">
+                    <div class="card border-success h-100">
+                        <div class="card-header bg-success bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                            <strong class="small text-success">📅 週一～週日調撥習慣與常調藥品</strong>
+                            <div class="d-flex align-items-center gap-1 small">
+                                <label for="tstatsWeekdayTopNInput" class="fw-bold mb-0">Top：</label>
+                                <input type="number" id="tstatsWeekdayTopNInput" class="form-control form-control-sm text-center fw-bold tstats-topn-sync" style="width: 64px;" min="1" max="999" value="${limit}">
+                            </div>
+                        </div>
+                        <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
+                            <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
+                                <thead class="table-success sticky-top">
+                                    <tr>
+                                        <th style="width:12%;">星期</th>
+                                        <th style="width:14%;">次數</th>
+                                        <th style="width:14%;">總量</th>
+                                        <th class="text-start">常調藥品（依流向分類＋橫條圖）</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${weekdaySummaryHtml}</tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             </div>
 
-            <!-- 週一～週日調撥習慣與常調藥品 -->
-            <div class="card mb-4 border-success">
-                <div class="card-header bg-success bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
-                    <strong class="text-success">📅 週一～週日調撥習慣與常調藥品</strong>
-                    <span class="small text-muted">顯示各星期前 3 名常調藥品（橫條圖）</span>
-                </div>
-                <div class="table-responsive">
-                    <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
-                        <thead class="table-success">
-                            <tr>
-                                <th style="width:9%;">星期</th>
-                                <th style="width:12%;">調撥次數</th>
-                                <th style="width:12%;">調撥總量</th>
-                                <th class="text-start">常調藥品 Top 3</th>
-                            </tr>
-                        </thead>
-                        <tbody>${weekdaySummaryHtml}</tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- 藥品調撥總排名（合併橫條圖＋自訂 Top N） -->
+            <!-- 藥品調撥總排名（合併橫條圖＋自訂 Top N＋流向明細） -->
             <div class="card mb-4 border-primary">
                 <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
                     <strong class="text-primary">🏆 藥品調撥總排名</strong>
                     <div class="d-flex flex-wrap align-items-center gap-2 small">
                         <label for="tstatsTopNInput" class="fw-bold mb-0">顯示 Top：</label>
-                        <input type="number" id="tstatsTopNInput" class="form-control form-control-sm text-center fw-bold" style="width: 72px;" min="1" max="999" value="${topNLimit}">
+                        <input type="number" id="tstatsTopNInput" class="form-control form-control-sm text-center fw-bold tstats-topn-sync" style="width: 72px;" min="1" max="999" value="${limit}">
                         <span class="text-muted">（共 ${rankedDrugs.length} 項）</span>
                         <span class="fw-bold ms-2">合計：${totalCountSum} 次｜總量：${totalQtySum}${metricUnit}</span>
                     </div>
@@ -792,12 +828,12 @@
                         <thead class="table-primary">
                             <tr>
                                 <th style="width:6%;">排名</th>
-                                <th style="width:13%;">藥品代碼</th>
-                                <th class="text-start" style="width:36%;">藥品名稱 ／ 比例橫條圖</th>
+                                <th style="width:12%;">藥品代碼</th>
+                                <th class="text-start" style="width:28%;">藥品名稱 ／ 比例橫條圖</th>
                                 <th style="width:10%;">調撥次數</th>
                                 <th style="width:10%;">調撥總量</th>
-                                <th style="width:10%;">涉及流向</th>
-                                <th style="width:15%;" class="text-start">出沒星期</th>
+                                <th class="text-start" style="width:21%;">流向明細</th>
+                                <th class="text-start" style="width:13%;">出沒星期</th>
                             </tr>
                         </thead>
                         <tbody>${rankRowsHtml}</tbody>
@@ -824,10 +860,8 @@
             renderTransferStatsView();
         });
 
-        document.getElementById('tstatsTopNInput')?.addEventListener('change', (e) => {
-            const parsed = parseInt(e.target.value, 10);
-            topNLimit = (!isNaN(parsed) && parsed > 0) ? Math.min(999, parsed) : 10;
-            renderTransferStatsView();
+        container.querySelectorAll('.tstats-topn-sync').forEach(inp => {
+            inp.addEventListener('change', (e) => applyTopNLimitChange(e.target.value));
         });
 
         container.querySelectorAll('tbody tr[data-weekday]').forEach(tr => {
@@ -865,22 +899,23 @@
         const lines = [];
 
         lines.push(['【藥品調撥總排名】', `區間：${startDate || '不限'} ~ ${endDate || '不限'}`, `類別：${ctrlMode}`].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
-        lines.push(['排名', '藥品代碼', '藥品名稱', '調撥次數', '調撥總量', '涉及流向數', '出沒星期'].map(v => `"${v}"`).join(','));
+        lines.push(['排名', '藥品代碼', '藥品名稱', '調撥次數', '調撥總量', '流向明細', '出沒星期'].map(v => `"${v}"`).join(','));
         rankedDrugs.forEach((d, idx) => {
+            const flowSummaryText = d.flowDetails.map(fd => `${fd.flow} (${fd.count}次/${fd.qty})`).join('、');
             const wdNames = Array.from(d.weekdaysSet)
                 .sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b))
                 .map(getWeekdayLabel)
                 .join('、');
-            lines.push([idx + 1, d.inv_code, d.drug_name, d.transferCount, d.totalQty, d.flowsSet.size, wdNames]
+            lines.push([idx + 1, d.inv_code, d.drug_name, d.transferCount, d.totalQty, flowSummaryText, wdNames]
                 .map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
         });
 
         lines.push('');
         lines.push(['【週一～週日調撥習慣與常調藥品】'].map(v => `"${v}"`).join(','));
-        lines.push(['星期', '調撥次數', '調撥總量', '常調藥品 Top 3'].map(v => `"${v}"`).join(','));
+        lines.push(['星期', '調撥次數', '調撥總量', '常調藥品（含流向）'].map(v => `"${v}"`).join(','));
         weekdayStats.forEach(w => {
-            const top3Text = w.topDrugs.slice(0, 3).map(td => `${td.inv_code} ${td.drug_name} (${td.transferCount}次/${td.totalQty})`).join('、');
-            lines.push([w.label, w.totalCount, w.totalQty, top3Text].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
+            const topText = w.topDrugs.slice(0, topNLimit).map(td => `[${td.flow}] ${td.inv_code} ${td.drug_name} (${td.transferCount}次/${td.totalQty})`).join('、');
+            lines.push([w.label, w.totalCount, w.totalQty, topText].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
         });
 
         lines.push('');
