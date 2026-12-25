@@ -11,13 +11,13 @@
     ];
 
     let rawTransferRows = [];
-    let selectedDrugMap = new Map(); // drugKey -> { key, inv_code, price_code, drug_name }
+    let selectedDrugMap = new Map();
     let selectedFlows = new Set();
-    let selectedWeekdays = new Set(); // 空集合代表週一～週日全納入
-    let activeWeekdayDrill = null; // 0~6 或 null，點選星期圖表可交叉篩選
+    let hasUserCustomizedFlows = false; // 首次載入時預設勾選「藥品管理組 ➔ 各單位」
+    let selectedWeekdays = new Set();
+    let activeWeekdayDrill = null;
+    let topNLimit = 10;
     let isStatsLoading = false;
-    let drugRankChartInstance = null;
-    let weekdayChartInstance = null;
     let flowChartInstance = null;
 
     function getTaipeiDateStr(offsetDays = 0) {
@@ -45,7 +45,7 @@
         const m = tp.match(/^(\d{4})-(\d{2})-(\d{2})/);
         if (!m) return null;
         const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-        return dt.getUTCDay(); // 0=日, 1=一 ... 6=六
+        return dt.getUTCDay();
     }
 
     function getWeekdayLabel(dayNum) {
@@ -87,6 +87,7 @@
         if (!s || s === '-') return false;
         if (s === '護理部') return true;
 
+        // 優先依「調撥單位與類別維護」的 unit_category 判斷
         const units = Array.isArray(window.transferUnitsDB) ? window.transferUnitsDB : [];
         const matched = units.find(u =>
             String(u?.unit_name || u?.name || '').trim() === s
@@ -99,6 +100,16 @@
         if (s.includes('護理站') || s.includes('病房')) return true;
         if (/^\d{1,2}[A-Z]$/i.test(s)) return true;
         return false;
+    }
+
+    function isStoreOutDeptName(name) {
+        const s = String(name || '').trim();
+        return s === '藥品管理組' || s === '藥庫';
+    }
+
+    function isStoreOutFlow(flowKey) {
+        const [outDept] = String(flowKey || '').split(' ➔ ');
+        return isStoreOutDeptName(outDept);
     }
 
     function mapDeptNameForScope(deptRaw) {
@@ -289,15 +300,18 @@
 
     function rebuildFlowCheckboxes() {
         const container = document.getElementById('tstatsFlowCheckboxContainer');
-        const badge = document.getElementById('tstatsFlowCountBadge');
         if (!container) return;
 
         const scopedRows = (rawTransferRows || []).filter(r => !isExcludedTransferRecord(r) && matchesCtrlMode(r));
         const allFlows = Array.from(new Set(scopedRows.map(getFlowKey))).sort(compareFlowKey);
-        if (badge) badge.textContent = `${allFlows.length} 個流向`;
 
-        const prevSelected = Array.from(selectedFlows).filter(f => allFlows.includes(f));
-        selectedFlows = new Set(prevSelected);
+        if (!hasUserCustomizedFlows) {
+            const storeOutFlows = allFlows.filter(isStoreOutFlow);
+            selectedFlows = new Set(storeOutFlows);
+        } else {
+            const prevSelected = Array.from(selectedFlows).filter(f => allFlows.includes(f));
+            selectedFlows = new Set(prevSelected);
+        }
 
         if (!allFlows.length) {
             container.innerHTML = '<span class="text-muted small">此條件下尚無調撥流向</span>';
@@ -317,6 +331,7 @@
 
         container.querySelectorAll('.tstats-flow-chk').forEach(chk => {
             chk.addEventListener('change', () => {
+                hasUserCustomizedFlows = true;
                 const val = chk.value;
                 if (chk.checked) selectedFlows.add(val);
                 else selectedFlows.delete(val);
@@ -363,6 +378,7 @@
         (rows || []).forEach(r => {
             const dKey = getDrugKey(r);
             const flow = getFlowKey(r);
+            const outDeptScoped = mapDeptNameForScope(r?.out_dept);
             const rawOut = String(r?.out_dept || '').trim() || '-';
             const rawIn = String(r?.in_dept || '').trim() || '-';
             const rawFlow = `${rawOut} ➔ ${rawIn}`;
@@ -390,6 +406,8 @@
             if (!flowStatMap.has(flow)) {
                 flowStatMap.set(flow, {
                     flow,
+                    outDept: outDeptScoped,
+                    isStoreOut: isStoreOutDeptName(outDeptScoped),
                     totalCount: 0,
                     totalQty: 0,
                     drugsMap: new Map(),
@@ -453,11 +471,8 @@
         };
 
         const rankedDrugs = Array.from(drugRankMap.values()).sort(sortComparator);
-        const flowGroups = Array.from(flowStatMap.values())
-            .sort((a, b) => {
-                if (sortBy === 'qty') return b.totalQty - a.totalQty;
-                return b.totalCount - a.totalCount;
-            })
+        const allFlowGroups = Array.from(flowStatMap.values())
+            .sort((a, b) => compareFlowKey(a.flow, b.flow))
             .map(fg => ({
                 ...fg,
                 drugs: Array.from(fg.drugsMap.values()).sort(sortComparator),
@@ -465,6 +480,9 @@
                     sortBy === 'qty' ? b.qty - a.qty : b.count - a.count
                 )
             }));
+
+        const storeOutFlowGroups = allFlowGroups.filter(fg => fg.isStoreOut);
+        const otherOutFlowGroups = allFlowGroups.filter(fg => !fg.isStoreOut);
 
         const weekdayStats = WEEKDAY_ITEMS.map(w => {
             const rec = weekdayMap.get(w.day);
@@ -474,183 +492,79 @@
             };
         });
 
-        return { rankedDrugs, flowGroups, weekdayStats };
+        return { rankedDrugs, allFlowGroups, storeOutFlowGroups, otherOutFlowGroups, weekdayStats };
     }
 
     function destroyCharts() {
-        [drugRankChartInstance, weekdayChartInstance, flowChartInstance].forEach(inst => {
-            if (inst && typeof inst.destroy === 'function') inst.destroy();
-        });
-        drugRankChartInstance = null;
-        weekdayChartInstance = null;
+        if (flowChartInstance && typeof flowChartInstance.destroy === 'function') {
+            flowChartInstance.destroy();
+        }
         flowChartInstance = null;
     }
 
-    function renderBiCharts(rankedDrugs, weekdayStatsForChart, flowGroups) {
+    function renderFlowHorizontalChart(allFlowGroups) {
         destroyCharts();
         if (typeof Chart === 'undefined') return;
 
         const sortBy = document.getElementById('tstatsSortBy')?.value || 'count';
-        const metricField = sortBy === 'qty' ? 'totalQty' : 'transferCount';
-        const metricTitle = sortBy === 'qty' ? '調撥總量' : '調撥次數';
+        const topFlows = [...allFlowGroups]
+            .sort((a, b) => (sortBy === 'qty' ? b.totalQty - a.totalQty : b.totalCount - a.totalCount))
+            .slice(0, 10);
 
-        // 1. 藥品 Top 10 排行圖
-        const top10Drugs = rankedDrugs.slice(0, 10);
-        const drugCtx = document.getElementById('tstatsDrugRankChart')?.getContext('2d');
-        if (drugCtx && top10Drugs.length) {
-            drugRankChartInstance = new Chart(drugCtx, {
-                type: 'bar',
-                data: {
-                    labels: top10Drugs.map(d => `${d.inv_code} ${d.drug_name}`.slice(0, 18)),
-                    datasets: [{
-                        label: metricTitle,
-                        data: top10Drugs.map(d => d[metricField]),
-                        backgroundColor: 'rgba(13, 110, 253, 0.75)',
-                        borderColor: 'rgba(13, 110, 253, 1)',
-                        borderWidth: 1
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: { legend: { display: false } },
-                    scales: { y: { beginAtZero: true } }
-                }
-            });
-        }
-
-        // 2. 週一～週日分布圖（可點選交叉篩選）
-        const wdCtx = document.getElementById('tstatsWeekdayChart')?.getContext('2d');
-        if (wdCtx) {
-            weekdayChartInstance = new Chart(wdCtx, {
-                type: 'bar',
-                data: {
-                    labels: weekdayStatsForChart.map(w => w.label),
-                    datasets: [{
-                        label: metricTitle,
-                        data: weekdayStatsForChart.map(w => w[metricField]),
-                        backgroundColor: weekdayStatsForChart.map(w =>
-                            activeWeekdayDrill === w.day ? 'rgba(220, 53, 69, 0.85)' : 'rgba(25, 135, 84, 0.72)'
-                        ),
-                        borderWidth: 1
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    onClick: (_evt, elements) => {
-                        if (!elements || !elements.length) return;
-                        const idx = elements[0].index;
-                        const clickedDay = weekdayStatsForChart[idx]?.day;
-                        if (clickedDay === undefined) return;
-                        activeWeekdayDrill = activeWeekdayDrill === clickedDay ? null : clickedDay;
-                        renderTransferStatsView();
-                    },
-                    plugins: { legend: { display: false } },
-                    scales: { y: { beginAtZero: true } }
-                }
-            });
-        }
-
-        // 3. 各單位流向 Top 8 對比圖
-        const topFlows = flowGroups.slice(0, 8);
         const flowCtx = document.getElementById('tstatsFlowChart')?.getContext('2d');
-        if (flowCtx && topFlows.length) {
-            flowChartInstance = new Chart(flowCtx, {
-                type: 'bar',
-                data: {
-                    labels: topFlows.map(f => f.flow),
-                    datasets: [
-                        {
-                            label: '調撥次數',
-                            data: topFlows.map(f => f.totalCount),
-                            backgroundColor: 'rgba(13, 110, 253, 0.7)',
-                            yAxisID: 'y'
-                        },
-                        {
-                            label: '調撥總量',
-                            data: topFlows.map(f => f.totalQty),
-                            backgroundColor: 'rgba(255, 193, 7, 0.75)',
-                            yAxisID: 'y1'
-                        }
-                    ]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    scales: {
-                        y: { type: 'linear', position: 'left', beginAtZero: true },
-                        y1: { type: 'linear', position: 'right', beginAtZero: true, grid: { drawOnChartArea: false } }
+        if (!flowCtx || !topFlows.length) return;
+
+        flowChartInstance = new Chart(flowCtx, {
+            type: 'bar',
+            data: {
+                labels: topFlows.map(f => f.flow),
+                datasets: [
+                    {
+                        label: '調撥次數',
+                        data: topFlows.map(f => f.totalCount),
+                        backgroundColor: 'rgba(13, 110, 253, 0.78)',
+                        xAxisID: 'xCount'
+                    },
+                    {
+                        label: '調撥總量',
+                        data: topFlows.map(f => f.totalQty),
+                        backgroundColor: 'rgba(255, 193, 7, 0.82)',
+                        xAxisID: 'xQty'
+                    }
+                ]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    xCount: {
+                        type: 'linear',
+                        position: 'top',
+                        beginAtZero: true,
+                        title: { display: true, text: '次數' }
+                    },
+                    xQty: {
+                        type: 'linear',
+                        position: 'bottom',
+                        beginAtZero: true,
+                        grid: { drawOnChartArea: false },
+                        title: { display: true, text: '總量' }
+                    },
+                    y: {
+                        ticks: { autoSkip: false }
                     }
                 }
-            });
-        }
+            }
+        });
     }
 
-    function renderTransferStatsView() {
-        const container = document.getElementById('tstatsResultContainer');
-        const drugBadge = document.getElementById('tstatsDrugCountBadge');
-        const txBadge = document.getElementById('tstatsTxCountBadge');
-        if (!container) return;
-
-        const filteredRows = getFilteredStatsRows({ ignoreWeekdayDrill: false });
-        const chartBaseRows = getFilteredStatsRows({ ignoreWeekdayDrill: true });
-        const { rankedDrugs, flowGroups } = computeStatistics(filteredRows);
-        const { weekdayStats: weekdayStatsForChart } = computeStatistics(chartBaseRows);
-
-        if (drugBadge) drugBadge.textContent = `${rankedDrugs.length} 項藥品`;
-        if (txBadge) txBadge.textContent = `${filteredRows.length} 筆紀錄`;
-
-        if (!filteredRows.length) {
-            destroyCharts();
-            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">查無符合條件的調撥統計資料（已排除已作廢與管針調還）</div>';
-            return;
+    function buildFlowCardsHtml(groups, sectionPrefix) {
+        if (!groups.length) {
+            return '<div class="text-muted small py-2 px-3 border rounded bg-light">此分類下無調撥流向紀錄</div>';
         }
-
-        const totalCountSum = rankedDrugs.reduce((s, d) => s + d.transferCount, 0);
-        const totalQtySum = rankedDrugs.reduce((s, d) => s + d.totalQty, 0);
-        const topFlowText = flowGroups[0] ? `${flowGroups[0].flow}（${flowGroups[0].totalCount}次 / ${flowGroups[0].totalQty}）` : '-';
-
-        const drillBannerHtml = activeWeekdayDrill !== null
-            ? `<div class="alert alert-danger py-2 px-3 d-flex justify-content-between align-items-center mb-3 small">
-                <div>目前正依圖表交叉篩選：<strong>${API.escapeHtml(getWeekdayLabel(activeWeekdayDrill))}</strong></div>
-                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" id="tstatsClearDrillBtn">取消星期交叉篩選</button>
-               </div>`
-            : '';
-
-        const weekdaySummaryHtml = weekdayStatsForChart.map(w => {
-            const top3Text = w.topDrugs.slice(0, 3).map(td => `${td.inv_code} ${td.drug_name} (${td.transferCount}次/${td.totalQty})`).join('、');
-            const isSelected = activeWeekdayDrill === w.day;
-            return `
-                <tr class="${isSelected ? 'table-danger fw-bold' : ''}" style="cursor:pointer;" data-weekday="${w.day}">
-                    <td>${API.escapeHtml(w.label)}</td>
-                    <td class="text-primary fw-bold">${w.totalCount} 次</td>
-                    <td class="text-success fw-bold">${w.totalQty}</td>
-                    <td class="text-start small">${API.escapeHtml(top3Text || '-')}</td>
-                </tr>
-            `;
-        }).join('');
-
-        const rankRowsHtml = rankedDrugs.map((d, idx) => {
-            const wdNames = Array.from(d.weekdaysSet)
-                .sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b))
-                .map(getWeekdayLabel)
-                .join('、');
-            return `
-                <tr>
-                    <td class="fw-bold">${idx + 1}</td>
-                    <td class="font-monospace fw-bold">${API.escapeHtml(d.inv_code)}</td>
-                    <td class="text-start fw-bold">${API.escapeHtml(d.drug_name)}</td>
-                    <td class="fw-bold text-primary">${d.transferCount} 次</td>
-                    <td class="fw-bold text-success">${d.totalQty}</td>
-                    <td><span class="badge bg-light text-dark border">${d.flowsSet.size} 個流向</span></td>
-                    <td class="text-start small text-muted">${API.escapeHtml(wdNames || '-')}</td>
-                </tr>
-            `;
-        }).join('');
-
-        const flowCardsHtml = flowGroups.map((fg, gIdx) => {
-            const detailId = `tstatsFlowDetail_${gIdx}`;
+        return groups.map((fg, gIdx) => {
+            const detailId = `tstatsFlowDetail_${sectionPrefix}_${gIdx}`;
             const subRows = fg.drugs.map((fd, dIdx) => `
                 <tr>
                     <td>${dIdx + 1}</td>
@@ -700,6 +614,105 @@
                 </div>
             `;
         }).join('');
+    }
+
+    function renderTransferStatsView() {
+        const container = document.getElementById('tstatsResultContainer');
+        if (!container) return;
+
+        const sortBy = document.getElementById('tstatsSortBy')?.value || 'count';
+        const metricField = sortBy === 'qty' ? 'totalQty' : 'transferCount';
+        const metricUnit = sortBy === 'qty' ? '' : ' 次';
+
+        const filteredRows = getFilteredStatsRows({ ignoreWeekdayDrill: false });
+        const chartBaseRows = getFilteredStatsRows({ ignoreWeekdayDrill: true });
+        const { rankedDrugs, allFlowGroups, storeOutFlowGroups, otherOutFlowGroups } = computeStatistics(filteredRows);
+        const { weekdayStats: weekdayStatsForChart } = computeStatistics(chartBaseRows);
+
+        if (!filteredRows.length) {
+            destroyCharts();
+            container.innerHTML = '<div class="text-center text-muted py-4 border rounded bg-light">查無符合條件的調撥統計資料</div>';
+            return;
+        }
+
+        const totalCountSum = rankedDrugs.reduce((s, d) => s + d.transferCount, 0);
+        const totalQtySum = rankedDrugs.reduce((s, d) => s + d.totalQty, 0);
+        const topFlowObj = [...allFlowGroups].sort((a, b) => (sortBy === 'qty' ? b.totalQty - a.totalQty : b.totalCount - a.totalCount))[0];
+        const topFlowText = topFlowObj ? `${topFlowObj.flow}（${topFlowObj.totalCount}次 / ${topFlowObj.totalQty}）` : '-';
+
+        const drillBannerHtml = activeWeekdayDrill !== null
+            ? `<div class="alert alert-danger py-2 px-3 d-flex justify-content-between align-items-center mb-3 small">
+                <div>目前正依星期篩選：<strong>${API.escapeHtml(getWeekdayLabel(activeWeekdayDrill))}</strong></div>
+                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" id="tstatsClearDrillBtn">取消星期篩選</button>
+               </div>`
+            : '';
+
+        // 週一～週日調撥習慣與常調藥品（儲存格內以橫條圖呈現常調藥品）
+        const weekdaySummaryHtml = weekdayStatsForChart.map(w => {
+            const top3 = w.topDrugs.slice(0, 3);
+            const maxWdVal = top3.length ? Math.max(...top3.map(td => td[metricField]), 1) : 1;
+            const barsHtml = top3.length
+                ? top3.map(td => {
+                    const pct = Math.max(4, Math.round((td[metricField] / maxWdVal) * 100));
+                    return `
+                        <div class="mb-1">
+                            <div class="d-flex justify-content-between align-items-center small lh-sm">
+                                <span class="text-truncate me-2" title="${API.escapeHtml(`${td.inv_code} ${td.drug_name}`)}">
+                                    <span class="font-monospace fw-bold">${API.escapeHtml(td.inv_code)}</span>
+                                    ${API.escapeHtml(td.drug_name)}
+                                </span>
+                                <span class="fw-bold text-nowrap text-secondary">${td.transferCount}次 / ${td.totalQty}</span>
+                            </div>
+                            <div class="progress" style="height: 7px;">
+                                <div class="progress-bar bg-success" role="progressbar" style="width: ${pct}%;"></div>
+                            </div>
+                        </div>
+                    `;
+                }).join('')
+                : '<span class="text-muted small">-</span>';
+
+            const isSelected = activeWeekdayDrill === w.day;
+            return `
+                <tr class="${isSelected ? 'table-danger' : ''}" style="cursor:pointer;" data-weekday="${w.day}">
+                    <td class="fw-bold align-middle">${API.escapeHtml(w.label)}</td>
+                    <td class="text-primary fw-bold align-middle">${w.totalCount} 次</td>
+                    <td class="text-success fw-bold align-middle">${w.totalQty}</td>
+                    <td class="text-start py-2">${barsHtml}</td>
+                </tr>
+            `;
+        }).join('');
+
+        // 藥品調撥總排名 + 合併橫條圖（預設 Top 10，可自訂 Top N）
+        const shownDrugs = topNLimit > 0 ? rankedDrugs.slice(0, topNLimit) : rankedDrugs;
+        const maxDrugMetric = shownDrugs.length ? Math.max(...shownDrugs.map(d => d[metricField]), 1) : 1;
+
+        const rankRowsHtml = shownDrugs.map((d, idx) => {
+            const pct = Math.max(3, Math.round((d[metricField] / maxDrugMetric) * 100));
+            const wdNames = Array.from(d.weekdaysSet)
+                .sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b))
+                .map(getWeekdayLabel)
+                .join('、');
+            return `
+                <tr style="height: 56px;">
+                    <td class="fw-bold align-middle">${idx + 1}</td>
+                    <td class="font-monospace fw-bold align-middle">${API.escapeHtml(d.inv_code)}</td>
+                    <td class="text-start align-middle">
+                        <div class="fw-bold lh-sm mb-1" style="white-space: normal; word-break: break-word;">
+                            ${API.escapeHtml(d.drug_name)}
+                        </div>
+                        <div class="progress" style="height: 10px;">
+                            <div class="progress-bar ${sortBy === 'qty' ? 'bg-success' : 'bg-primary'}" role="progressbar" style="width: ${pct}%;"></div>
+                        </div>
+                    </td>
+                    <td class="fw-bold text-primary align-middle text-nowrap">${d.transferCount} 次</td>
+                    <td class="fw-bold text-success align-middle text-nowrap">${d.totalQty}</td>
+                    <td class="align-middle text-nowrap"><span class="badge bg-light text-dark border">${d.flowsSet.size} 個流向</span></td>
+                    <td class="text-start small text-muted align-middle">${API.escapeHtml(wdNames || '-')}</td>
+                </tr>
+            `;
+        }).join('');
+
+        const flowChartHeight = Math.max(240, Math.min(allFlowGroups.length, 10) * 38 + 60);
 
         container.innerHTML = `
             ${drillBannerHtml}
@@ -732,47 +745,29 @@
                 </div>
             </div>
 
-            <!-- 互動式 BI 圖表區 -->
-            <div class="row g-3 mb-4">
-                <div class="col-lg-5">
-                    <div class="card border-primary h-100">
-                        <div class="card-header bg-light fw-bold small text-primary">🏆 藥品調撥 Top 10 排行圖</div>
-                        <div class="card-body" style="height: 250px;">
-                            <canvas id="tstatsDrugRankChart"></canvas>
-                        </div>
-                    </div>
+            <!-- 流向次數／總量對比（橫條圖） -->
+            <div class="card mb-4 border-warning">
+                <div class="card-header bg-warning bg-opacity-10 fw-bold small text-dark">
+                    🚚 流向次數／總量對比（橫條圖，Top 10）
                 </div>
-                <div class="col-lg-4">
-                    <div class="card border-success h-100">
-                        <div class="card-header bg-light fw-bold small text-success">📅 週一～週日分布圖（點選柱狀交叉篩選）</div>
-                        <div class="card-body" style="height: 250px;">
-                            <canvas id="tstatsWeekdayChart"></canvas>
-                        </div>
-                    </div>
-                </div>
-                <div class="col-lg-3">
-                    <div class="card border-warning h-100">
-                        <div class="card-header bg-light fw-bold small text-dark">🚚 流向次數／總量對比</div>
-                        <div class="card-body" style="height: 250px;">
-                            <canvas id="tstatsFlowChart"></canvas>
-                        </div>
-                    </div>
+                <div class="card-body" style="height: ${flowChartHeight}px;">
+                    <canvas id="tstatsFlowChart"></canvas>
                 </div>
             </div>
 
-            <!-- 週一～週日固定調撥藥品分析表 -->
+            <!-- 週一～週日調撥習慣與常調藥品 -->
             <div class="card mb-4 border-success">
                 <div class="card-header bg-success bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
-                    <strong class="text-success">📅 週一～週日調撥習慣與常調藥品（點列可交叉篩選）</strong>
-                    <span class="small text-muted">顯示各星期前 3 名常調藥品</span>
+                    <strong class="text-success">📅 週一～週日調撥習慣與常調藥品</strong>
+                    <span class="small text-muted">顯示各星期前 3 名常調藥品（橫條圖）</span>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
                         <thead class="table-success">
                             <tr>
-                                <th style="width:10%;">星期</th>
-                                <th style="width:13%;">調撥次數</th>
-                                <th style="width:13%;">調撥總量</th>
+                                <th style="width:9%;">星期</th>
+                                <th style="width:12%;">調撥次數</th>
+                                <th style="width:12%;">調撥總量</th>
                                 <th class="text-start">常調藥品 Top 3</th>
                             </tr>
                         </thead>
@@ -781,23 +776,28 @@
                 </div>
             </div>
 
-            <!-- 藥品調撥總排名表 -->
+            <!-- 藥品調撥總排名（合併橫條圖＋自訂 Top N） -->
             <div class="card mb-4 border-primary">
                 <div class="card-header bg-primary bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
                     <strong class="text-primary">🏆 藥品調撥總排名</strong>
-                    <span class="small fw-bold">合計調撥次數：${totalCountSum} 次｜合計調撥總量：${totalQtySum}</span>
+                    <div class="d-flex flex-wrap align-items-center gap-2 small">
+                        <label for="tstatsTopNInput" class="fw-bold mb-0">顯示 Top：</label>
+                        <input type="number" id="tstatsTopNInput" class="form-control form-control-sm text-center fw-bold" style="width: 72px;" min="1" max="999" value="${topNLimit}">
+                        <span class="text-muted">（共 ${rankedDrugs.length} 項）</span>
+                        <span class="fw-bold ms-2">合計：${totalCountSum} 次｜總量：${totalQtySum}${metricUnit}</span>
+                    </div>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-bordered table-hover table-sm text-center align-middle mb-0">
                         <thead class="table-primary">
                             <tr>
-                                <th style="width:7%;">排名</th>
-                                <th style="width:14%;">藥品代碼</th>
-                                <th class="text-start">藥品名稱</th>
-                                <th style="width:12%;">調撥次數</th>
-                                <th style="width:12%;">調撥總量</th>
-                                <th style="width:12%;">涉及流向</th>
-                                <th style="width:23%;" class="text-start">出沒星期</th>
+                                <th style="width:6%;">排名</th>
+                                <th style="width:13%;">藥品代碼</th>
+                                <th class="text-start" style="width:36%;">藥品名稱 ／ 比例橫條圖</th>
+                                <th style="width:10%;">調撥次數</th>
+                                <th style="width:10%;">調撥總量</th>
+                                <th style="width:10%;">涉及流向</th>
+                                <th style="width:15%;" class="text-start">出沒星期</th>
                             </tr>
                         </thead>
                         <tbody>${rankRowsHtml}</tbody>
@@ -805,17 +805,28 @@
                 </div>
             </div>
 
-            <!-- 各單位流向藥品統計 -->
+            <!-- 各單位流向藥品統計（分段：藥品管理組撥出 vs 其他單位撥出） -->
+            <div class="mb-4">
+                <h6 class="fw-bold text-primary mb-2">🚚 各單位流向藥品統計 — 藥品管理組撥出（${storeOutFlowGroups.length} 個流向）</h6>
+                ${buildFlowCardsHtml(storeOutFlowGroups, 'store')}
+            </div>
+
             <div>
-                <h6 class="fw-bold text-secondary mb-2">🚚 各單位流向藥品統計</h6>
-                ${flowCardsHtml}
+                <h6 class="fw-bold text-secondary mb-2">🚚 各單位流向藥品統計 — 其他單位撥出（${otherOutFlowGroups.length} 個流向）</h6>
+                ${buildFlowCardsHtml(otherOutFlowGroups, 'other')}
             </div>
         `;
 
-        renderBiCharts(rankedDrugs, weekdayStatsForChart, flowGroups);
+        renderFlowHorizontalChart(allFlowGroups);
 
         document.getElementById('tstatsClearDrillBtn')?.addEventListener('click', () => {
             activeWeekdayDrill = null;
+            renderTransferStatsView();
+        });
+
+        document.getElementById('tstatsTopNInput')?.addEventListener('change', (e) => {
+            const parsed = parseInt(e.target.value, 10);
+            topNLimit = (!isNaN(parsed) && parsed > 0) ? Math.min(999, parsed) : 10;
             renderTransferStatsView();
         });
 
@@ -847,7 +858,7 @@
             return;
         }
 
-        const { rankedDrugs, flowGroups, weekdayStats } = computeStatistics(filteredRows);
+        const { rankedDrugs, storeOutFlowGroups, otherOutFlowGroups, weekdayStats } = computeStatistics(filteredRows);
         const startDate = document.getElementById('tstatsStartDate')?.value || '';
         const endDate = document.getElementById('tstatsEndDate')?.value || '';
         const ctrlMode = document.getElementById('tstatsCtrlMode')?.value || 'non_ctrl';
@@ -860,19 +871,12 @@
                 .sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b))
                 .map(getWeekdayLabel)
                 .join('、');
-            lines.push([
-                idx + 1,
-                d.inv_code,
-                d.drug_name,
-                d.transferCount,
-                d.totalQty,
-                d.flowsSet.size,
-                wdNames
-            ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
+            lines.push([idx + 1, d.inv_code, d.drug_name, d.transferCount, d.totalQty, d.flowsSet.size, wdNames]
+                .map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
         });
 
         lines.push('');
-        lines.push(['【週一～週日統計】'].map(v => `"${v}"`).join(','));
+        lines.push(['【週一～週日調撥習慣與常調藥品】'].map(v => `"${v}"`).join(','));
         lines.push(['星期', '調撥次數', '調撥總量', '常調藥品 Top 3'].map(v => `"${v}"`).join(','));
         weekdayStats.forEach(w => {
             const top3Text = w.topDrugs.slice(0, 3).map(td => `${td.inv_code} ${td.drug_name} (${td.transferCount}次/${td.totalQty})`).join('、');
@@ -880,18 +884,22 @@
         });
 
         lines.push('');
-        lines.push(['【各單位流向藥品統計】'].map(v => `"${v}"`).join(','));
+        lines.push(['【各單位流向藥品統計 - 藥品管理組撥出】'].map(v => `"${v}"`).join(','));
         lines.push(['單位流向', '流向內名次', '藥品代碼', '藥品名稱', '調撥次數', '調撥總量'].map(v => `"${v}"`).join(','));
-        flowGroups.forEach(fg => {
+        storeOutFlowGroups.forEach(fg => {
             fg.drugs.forEach((fd, idx) => {
-                lines.push([
-                    fg.flow,
-                    idx + 1,
-                    fd.inv_code,
-                    fd.drug_name,
-                    fd.transferCount,
-                    fd.totalQty
-                ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
+                lines.push([fg.flow, idx + 1, fd.inv_code, fd.drug_name, fd.transferCount, fd.totalQty]
+                    .map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
+            });
+        });
+
+        lines.push('');
+        lines.push(['【各單位流向藥品統計 - 其他單位撥出】'].map(v => `"${v}"`).join(','));
+        lines.push(['單位流向', '流向內名次', '藥品代碼', '藥品名稱', '調撥次數', '調撥總量'].map(v => `"${v}"`).join(','));
+        otherOutFlowGroups.forEach(fg => {
+            fg.drugs.forEach((fd, idx) => {
+                lines.push([fg.flow, idx + 1, fd.inv_code, fd.drug_name, fd.transferCount, fd.totalQty]
+                    .map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
             });
         });
 
@@ -931,11 +939,17 @@
     }
 
     window.initTransferStatsView = async function () {
+        if (!Array.isArray(window.transferUnitsDB) || !window.transferUnitsDB.length) {
+            try {
+                const units = await API.get('getTransferUnits');
+                if (Array.isArray(units)) window.transferUnitsDB = units;
+            } catch (_) {}
+        }
         const sEl = document.getElementById('tstatsStartDate');
         const eEl = document.getElementById('tstatsEndDate');
-        const today = getTaipeiDateStr(0);
-        if (sEl && !sEl.value) sEl.value = getTaipeiDateStr(29);
-        if (eEl && !eEl.value) eEl.value = today;
+        if (sEl && !sEl.value) sEl.value = getTaipeiDateStr(6);
+        if (eEl && !eEl.value) eEl.value = getTaipeiDateStr(0);
+        hasUserCustomizedFlows = false;
         renderWeekdayCheckboxes();
         renderSelectedDrugTags();
         await fetchAndRenderTransferStats();
@@ -970,7 +984,19 @@
             renderTransferStatsView();
         });
 
+        document.getElementById('tstatsFlowStoreOutBtn')?.addEventListener('click', () => {
+            hasUserCustomizedFlows = true;
+            selectedFlows.clear();
+            document.querySelectorAll('#tstatsFlowCheckboxContainer .tstats-flow-chk').forEach(chk => {
+                const isStore = isStoreOutFlow(chk.value);
+                chk.checked = isStore;
+                if (isStore) selectedFlows.add(chk.value);
+            });
+            renderTransferStatsView();
+        });
+
         document.getElementById('tstatsFlowSelectAllBtn')?.addEventListener('click', () => {
+            hasUserCustomizedFlows = true;
             document.querySelectorAll('#tstatsFlowCheckboxContainer .tstats-flow-chk').forEach(chk => {
                 chk.checked = true;
                 selectedFlows.add(chk.value);
@@ -979,6 +1005,7 @@
         });
 
         document.getElementById('tstatsFlowClearAllBtn')?.addEventListener('click', () => {
+            hasUserCustomizedFlows = true;
             document.querySelectorAll('#tstatsFlowCheckboxContainer .tstats-flow-chk').forEach(chk => {
                 chk.checked = false;
             });
