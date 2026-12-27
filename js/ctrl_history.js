@@ -309,7 +309,6 @@
         return st === station;
     }
 
-    // 覆核狀態僅認「已覆核」、「異常」；其餘皆為「待處理」
     function getReviewStatusText(r) {
         if (isVoidRow(r)) return '免覆核';
         const raw = String(r?.review_status ?? '').trim();
@@ -517,8 +516,8 @@
                     title: '批次標記異常',
                     html: `
                         <div class="text-start small">
-                            <div class="mb-2">已勾選 <strong>${ids.length}</strong> 筆紀錄，請輸入異常 Note：</div>
-                            <input type="text" id="swalBatchReviewNoteInput" class="form-control form-control-sm" value="${API.escapeHtml(defaultNote)}" placeholder="請輸入異常原因 Note（必填）">
+                            <div class="mb-2">已勾選 <strong>${ids.length}</strong> 筆紀錄，請輸入異常原因：</div>
+                            <input type="text" id="swalBatchReviewNoteInput" class="form-control form-control-sm" value="${API.escapeHtml(defaultNote)}" placeholder="請輸入異常原因（必填）">
                         </div>
                     `,
                     showCancelButton: true,
@@ -528,7 +527,7 @@
                     preConfirm: () => {
                         const val = String(document.getElementById('swalBatchReviewNoteInput')?.value || '').trim();
                         if (!val) {
-                            Swal.showValidationMessage('異常 Note 不可空白');
+                            Swal.showValidationMessage('異常原因不可空白');
                             return false;
                         }
                         return val;
@@ -634,7 +633,7 @@
             const note = String(r?.review_reason || '').trim();
             return `
                 <span class="badge bg-warning text-dark">異常</span>
-                ${note ? `<div class="small text-danger mt-1" style="max-width:150px;margin:0 auto;word-break:break-word;">Note：${API.escapeHtml(note)}</div>` : ''}
+                ${note ? `<div class="small text-danger mt-1" style="max-width:150px;margin:0 auto;word-break:break-word;">原因：${API.escapeHtml(note)}</div>` : ''}
             `;
         }
         return '<span class="badge bg-secondary">待處理</span>';
@@ -860,60 +859,14 @@
         }
     };
 
-    window.onShiftMarkAbnormalClick = async function (invCode) {
-        const key = String(invCode || '').trim().toUpperCase();
-        const row = shiftCalcRowsCache.find(r => String(r.inv_code || '').trim().toUpperCase() === key);
-        if (!row || !row.editable) return;
-
-        const currentReason = String(shiftAbnormalReasonMap[key] || document.getElementById('ctrlHistBatchReasonInput')?.value || '').trim();
-        const ask = await Swal.fire({
-            title: `標記實體點交異常（${API.escapeHtml(row.inv_code)}）`,
-            html: `
-                <div class="text-start small">
-                    <div class="mb-2"><strong>藥品：</strong>${API.escapeHtml(row.drug_name || '')}</div>
-                    <div class="mb-2"><strong>當班結存（理論）：</strong><span class="fw-bold text-primary">${row.current_balance}</span></div>
-                    <label for="swalShiftAbnReason" class="form-label fw-bold text-danger mb-1">差異／交班 Note（必填）：</label>
-                    <input type="text" id="swalShiftAbnReason" class="form-control form-control-sm" value="${API.escapeHtml(currentReason)}" placeholder="請輸入差異原因或交班 Note">
-                </div>
-            `,
-            showCancelButton: true,
-            confirmButtonText: '解鎖修改實體點交',
-            cancelButtonText: '取消',
-            confirmButtonColor: '#f59e0b',
-            preConfirm: () => {
-                const reason = String(document.getElementById('swalShiftAbnReason')?.value || '').trim();
-                if (!reason) {
-                    Swal.showValidationMessage('請先輸入差異／交班 Note');
-                    return false;
-                }
-                return reason;
-            }
-        });
-
-        if (!ask.isConfirmed || !ask.value) return;
-        shiftAbnormalReasonMap[key] = ask.value;
-        row.abnormalUnlocked = true;
-
-        const reasonInp = document.getElementById('ctrlHistBatchReasonInput');
-        if (reasonInp && !String(reasonInp.value || '').trim()) {
-            reasonInp.value = ask.value;
-        }
-
-        renderShiftModeView();
-        setTimeout(() => {
-            const inp = document.querySelector(`#shiftMainRow_${CSS.escape(key)} .shift-actual-qty-input`);
-            inp?.focus();
-            inp?.select();
-        }, 40);
-    };
-
-    window.onShiftActualQtyInput = function (invCode, val) {
+    // 實體點交數量修改：當下不強制要求輸入原因，直接更新並存回快照
+    window.onShiftActualQtyInput = async function (invCode, val) {
         const key = String(invCode || '').trim().toUpperCase();
         const row = shiftCalcRowsCache.find(r => String(r.inv_code || '').trim().toUpperCase() === key);
         const theo = Number(row?.current_balance ?? 0);
 
-        const cleanNum = typeof window.setHandoverActualQtyDraft === 'function'
-            ? window.setHandoverActualQtyDraft(invCode, val)
+        const cleanNum = typeof window.persistHandoverActualQtyDraft === 'function'
+            ? await window.persistHandoverActualQtyDraft(invCode, val)
             : (isNaN(parseInt(val, 10)) ? theo : parseInt(val, 10));
 
         if (row) row.actual_qty = cleanNum;
@@ -931,10 +884,11 @@
         if (diffBox) {
             if (diff !== 0) {
                 const sign = diff > 0 ? `+${diff}` : `${diff}`;
-                const rText = shiftAbnormalReasonMap[key] ? `｜Note：${shiftAbnormalReasonMap[key]}` : '';
+                const rText = shiftAbnormalReasonMap[key] ? `｜理由：${shiftAbnormalReasonMap[key]}` : '';
                 diffBox.innerHTML = `<span class="badge bg-warning text-dark">差 ${API.escapeHtml(sign)}</span>${rText ? `<div class="small text-danger mt-1">${API.escapeHtml(rText)}</div>` : ''}`;
                 diffBox.classList.remove('hidden');
             } else {
+                delete shiftAbnormalReasonMap[key];
                 diffBox.innerHTML = '';
                 diffBox.classList.add('hidden');
             }
@@ -981,19 +935,10 @@
 
         shiftCalcRowsCache = (rows || []).map(r => {
             const key = String(r.inv_code || '').trim().toUpperCase();
-            const isUnlockedByAbnormal = Boolean(r.editable && r.abnormalUnlocked);
-            const theo = Number(r.current_balance ?? 0);
-            const nextActual = isUnlockedByAbnormal ? Number(r.actual_qty ?? theo) : theo;
-            if (r.editable && !isUnlockedByAbnormal) {
-                r.actual_qty = theo;
-                window.setHandoverActualQtyDraft?.(r.inv_code, theo);
-                delete shiftAbnormalReasonMap[key];
+            if (r.abnormal_reason && !shiftAbnormalReasonMap[key]) {
+                shiftAbnormalReasonMap[key] = String(r.abnormal_reason).trim();
             }
-            return {
-                ...r,
-                actual_qty: nextActual,
-                abnormalUnlocked: isUnlockedByAbnormal
-            };
+            return { ...r };
         });
     }
 
@@ -1056,8 +1001,8 @@
             const act = Number(row.actual_qty ?? theo);
             const diff = act - theo;
             const hasDiff = diff !== 0;
-            const canInputActual = Boolean(row.editable && row.abnormalUnlocked);
-            const reasonText = String(shiftAbnormalReasonMap[invUpper] || '').trim();
+            const canInputActual = Boolean(row.editable);
+            const reasonText = String(shiftAbnormalReasonMap[invUpper] || row.abnormal_reason || '').trim();
 
             const transferVal = Number(row.transfer_qty ?? 0);
             const usageVal = Number(row.dispense_qty ?? 0);
@@ -1070,13 +1015,8 @@
 
             const diffBadgeHtml = `<div id="shiftDiffBadge_${API.escapeHtml(invUpper)}" class="mt-1 ${hasDiff ? '' : 'hidden'}">
                 <span class="badge bg-warning text-dark">${API.escapeHtml(hasDiff ? `差 ${diff > 0 ? '+' + diff : diff}` : '')}</span>
-                ${reasonText ? `<div class="small text-danger mt-1">Note：${API.escapeHtml(reasonText)}</div>` : ''}
+                ${reasonText ? `<div class="small text-danger mt-1">理由：${API.escapeHtml(reasonText)}</div>` : ''}
             </div>`;
-
-            const abnBtnLabel = (row.abnormalUnlocked || hasDiff) ? '已標記異常' : '標記異常';
-            const abnBtnHtml = row.editable
-                ? `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1 mt-1 fw-bold" onclick="onShiftMarkAbnormalClick('${escapeJsSingleQuote(row.inv_code)}')">${abnBtnLabel}</button>`
-                : '';
 
             const detailRowId = `shiftDrugDetailRow_${idx}`;
             const grpToken = `shift_grp_${idx}`;
@@ -1136,10 +1076,9 @@
                     <td class="fw-bold text-primary fs-6 py-2">${theo}</td>
                     <td class="py-2">
                         <div class="d-flex flex-column align-items-center">
-                            <input type="number" class="form-control form-control-sm text-center shift-actual-qty-input ${hasDiff ? 'border-danger fw-bold' : ''}" style="width:76px;"
+                            <input type="number" class="form-control form-control-sm text-center shift-actual-qty-input ${hasDiff ? 'border-danger fw-bold' : ''}" style="width:82px;"
                                 value="${act}" ${canInputActual ? '' : 'readonly'}
                                 onchange="onShiftActualQtyInput('${escapeJsSingleQuote(row.inv_code)}', this.value)">
-                            ${abnBtnHtml}
                         </div>
                         ${diffBadgeHtml}
                     </td>
@@ -1517,6 +1456,7 @@
         }
     }
 
+    // 標記處方箋／紀錄異常時要求輸入原因
     window.markCtrlSingleAbnormal = async function (txId) {
         const row = ctrlHistRowsCache.find(r => String(r.id) === String(txId));
         if (!row || isVoidRow(row)) return;
@@ -1546,8 +1486,8 @@
                         <input type="password" id="swalAbnPwdInput" class="form-control form-control-sm" autocomplete="new-password">
                     </div>
                     <div>
-                        <label for="swalAbnReasonInput" class="form-label fw-bold text-danger mb-1">異常 Note 說明（不可空白）：</label>
-                        <input type="text" id="swalAbnReasonInput" class="form-control form-control-sm" autocomplete="off" value="${API.escapeHtml(row.review_reason || '')}">
+                        <label for="swalAbnReasonInput" class="form-label fw-bold text-danger mb-1">異常原因（必填）：</label>
+                        <input type="text" id="swalAbnReasonInput" class="form-control form-control-sm" autocomplete="off" value="${API.escapeHtml(row.review_reason || '')}" placeholder="請輸入異常原因">
                     </div>
                 </div>
             `,
@@ -1640,7 +1580,7 @@
                     return false;
                 }
                 if (!reason) {
-                    Swal.showValidationMessage('異常 Note 說明不可空白');
+                    Swal.showValidationMessage('異常原因不可空白');
                     return false;
                 }
                 return { empId: selectedOp.empId, name: selectedOp.name, password: pwd, reason };
