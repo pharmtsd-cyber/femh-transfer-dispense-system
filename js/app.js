@@ -135,7 +135,10 @@ function bindBaseUIEvents() {
         document.getElementById('loginBtn')?.addEventListener('click', handleLogin);
     }
 
-    document.getElementById('logoutBtn')?.addEventListener('click', () => location.reload());
+    document.getElementById('logoutBtn')?.addEventListener('click', () => {
+        document.getElementById('headerRealtimeBalanceBtn')?.classList.add('hidden');
+        location.reload();
+    });
     document.getElementById('navWorkItemSetupTab')?.classList.add('hidden');
     document.getElementById('content-work-item-setup')?.classList.add('hidden');
 
@@ -418,6 +421,7 @@ async function handleLogin() {
         document.getElementById('navWorkItemSetupTab')?.classList.toggle('hidden', !isAdmin);
 
         document.getElementById('headerUserInfo').classList.remove('hidden');
+        document.getElementById('headerRealtimeBalanceBtn')?.classList.remove('hidden');
         document.getElementById('loginSection').classList.add('hidden');
         document.getElementById('sidebarToggleBtn')?.classList.remove('hidden');
 
