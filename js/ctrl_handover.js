@@ -5,6 +5,7 @@
     let currentPeriodStartStr = '';
     let currentLockedEndStr = '';
     let actualQtyDraftMap = {};
+    let abnormalHandoverReasonMap = {};
     let lastVoidOperatorMap = {};
     let isHandoverActionBusy = false;
 
@@ -169,6 +170,34 @@
     function resolveDefaultHandoverToUser() {
         const loginUser = getCurrentLoginUser();
         return loginUser ? { ...loginUser } : null;
+    }
+
+    function extractAbnormalHandoverReason(item) {
+        if (!item) return '';
+        const direct = String(
+            item.abnormal_handover_reason ||
+            item.abnormal_reason ||
+            item.handover_abnormal_reason ||
+            ''
+        ).trim();
+        if (direct) return direct;
+
+        if (Array.isArray(item.snapshot)) {
+            const notes = [];
+            item.snapshot.forEach(s => {
+                if (!s) return;
+                const theo = Number(s.theoretical_qty ?? s.current_balance ?? 0);
+                const act = s.actual_qty !== undefined && s.actual_qty !== null && s.actual_qty !== ''
+                    ? Number(s.actual_qty)
+                    : theo;
+                const rsn = String(s.abnormal_reason || '').trim();
+                if (act !== theo && rsn) {
+                    notes.push(`${s.inv_code || ''}：${rsn}`);
+                }
+            });
+            if (notes.length) return notes.join('；');
+        }
+        return '';
     }
 
     async function persistHandoverStaffChange(rec, nextFrom, nextTo) {
@@ -478,17 +507,11 @@
     function hasCompletedOpenShiftInCurrentCycle(validList = null) {
         const list = Array.isArray(validList) ? validList : getSortedValidHandovers();
         if (!list.length) return false;
-
-        // 依時間序由新到舊找最新一筆「已完成」紀錄
         const latestCompleted = list.find(r => String(r?.check_status || '').trim() === '已完成');
         if (!latestCompleted) return false;
-
-        // 若最新已完成的是「關門班」，代表該輪已結束，新的一輪尚未完成「開門班」
         if (normalizeShiftLabel(latestCompleted.shift_type) === '關門班') {
             return false;
         }
-
-        // 否則確認是否存在已完成的「開門班」
         return list.some(r =>
             String(r?.check_status || '').trim() === '已完成' &&
             normalizeShiftLabel(r?.shift_type) === '開門班'
@@ -512,7 +535,6 @@
         let effectiveRecommendedShift = state.recommendedShift;
         if (select) {
             if (!hasOpenDone) {
-                // 尚未完成開門班前，交接別只能選開門班
                 effectiveRecommendedShift = '開門班';
                 Array.from(select.options).forEach(opt => {
                     const isOpen = normalizeShiftLabel(opt.value) === '開門班';
@@ -731,6 +753,15 @@
             });
         }
 
+        const curRecSnapMap = new Map();
+        if (Array.isArray(record.snapshot)) {
+            record.snapshot.forEach(s => {
+                const k = String(s?.inv_code || '').trim().toUpperCase();
+                if (!k) return;
+                curRecSnapMap.set(k, s);
+            });
+        }
+
         const masterPriceMap = new Map();
         [
             ...(Array.isArray(window.allCtrlDrugsDB) ? window.allCtrlDrugsDB : []),
@@ -786,21 +817,36 @@
                 }
             }
 
-            const endPointBalance = (rtBal !== null && !isNaN(rtBal))
-                ? (rtBal - postLockedDeltaSum)
-                : (prevSnapMap.has(inv) ? (prevSnapMap.get(inv) + periodNet) : periodNet);
+            const endPointBalance = prevSnapMap.has(inv)
+                ? (prevSnapMap.get(inv) + periodNet)
+                : ((rtBal !== null && !isNaN(rtBal)) ? (rtBal - postLockedDeltaSum) : periodNet);
 
-            const startPointBalance = endPointBalance - periodNet;
+            const startPointBalance = prevSnapMap.has(inv)
+                ? prevSnapMap.get(inv)
+                : (endPointBalance - periodNet);
 
             const hasPrevReference = isPendingRec && prevSnapMap.has(inv);
             const prevRefVal = hasPrevReference ? prevSnapMap.get(inv) : null;
             const prevBalanceMismatch = hasPrevReference && Number(startPointBalance) !== Number(prevRefVal);
 
-            const actualQty = isEditableLatest
-                ? (syncActualWithBalance
-                    ? endPointBalance
-                    : (actualQtyDraftMap[inv] !== undefined ? Number(actualQtyDraftMap[inv]) : endPointBalance))
-                : endPointBalance;
+            const savedSnapItem = curRecSnapMap.get(inv);
+            const savedActual = savedSnapItem && savedSnapItem.actual_qty !== undefined && savedSnapItem.actual_qty !== null && savedSnapItem.actual_qty !== ''
+                ? Number(savedSnapItem.actual_qty)
+                : null;
+            const savedAbnReason = savedSnapItem ? String(savedSnapItem.abnormal_reason || '').trim() : '';
+            if (savedAbnReason && !abnormalHandoverReasonMap[inv]) {
+                abnormalHandoverReasonMap[inv] = savedAbnReason;
+            }
+
+            const actualQty = syncActualWithBalance
+                ? endPointBalance
+                : (actualQtyDraftMap[inv] !== undefined
+                    ? Number(actualQtyDraftMap[inv])
+                    : (savedActual !== null && !isNaN(savedActual) ? savedActual : endPointBalance));
+
+            if (isEditableLatest && actualQtyDraftMap[inv] === undefined && savedActual !== null && !isNaN(savedActual)) {
+                actualQtyDraftMap[inv] = savedActual;
+            }
 
             return {
                 inv_code: d.inv_code,
@@ -814,12 +860,81 @@
                 period_net_change: periodNet,
                 current_balance: endPointBalance,
                 actual_qty: actualQty,
+                abnormal_reason: abnormalHandoverReasonMap[inv] || savedAbnReason || '',
                 editable: isEditableLatest,
                 txList: drugPeriodTx
             };
         });
 
         return currentHandoverCalcRows;
+    };
+
+    function buildSnapshotPayload(reasonByInv = {}) {
+        return (currentHandoverCalcRows || []).map(r => {
+            const k = String(r.inv_code || '').trim().toUpperCase();
+            const theo = Number(r.current_balance ?? 0);
+            const act = Number(r.actual_qty ?? theo);
+            const reason = act !== theo
+                ? String(reasonByInv[k] || abnormalHandoverReasonMap[k] || r.abnormal_reason || '').trim()
+                : '';
+            return {
+                inv_code: r.inv_code,
+                price_code: String(r.price_code || '').trim().toUpperCase(),
+                drug_name: r.drug_name,
+                prev_balance: r.prev_balance,
+                period_net_change: r.period_net_change,
+                transfer_qty: r.transfer_qty,
+                dispense_qty: r.dispense_qty,
+                non_same_day_return_qty: r.non_same_day_return_qty,
+                theoretical_qty: theo,
+                actual_qty: act,
+                abnormal_reason: reason
+            };
+        });
+    }
+
+    window.persistHandoverActualQtyDraft = async function (invCode, val, opts = {}) {
+        const key = String(invCode || '').trim().toUpperCase();
+        const row = currentHandoverCalcRows.find(r => String(r.inv_code || '').trim().toUpperCase() === key);
+        const theo = Number(row?.current_balance ?? 0);
+        const parsed = parseInt(val, 10);
+        const cleanNum = isNaN(parsed) ? theo : parsed;
+
+        actualQtyDraftMap[key] = cleanNum;
+        if (row) row.actual_qty = cleanNum;
+
+        const targetRec = opts.record || getPendingHandover() || getLatestValidHandover();
+        if (!targetRec || String(targetRec.check_status || '').trim() !== '待核對') {
+            return cleanNum;
+        }
+
+        const fromEmpId = String(targetRec.handover_emp_id || getCurrentLoginUser()?.empId || '').trim();
+        if (!fromEmpId) return cleanNum;
+
+        try {
+            await API.post('upsertPendingHandover', {
+                id: targetRec.id,
+                station: targetRec.station || getCurrentStationName(),
+                shift_type: normalizeShiftLabel(targetRec.shift_type),
+                handover_emp_id: fromEmpId,
+                receiver_emp_id: String(targetRec.receiver_emp_id || '').trim(),
+                remark: targetRec.remark || '',
+                abnormal_handover_reason: extractAbnormalHandoverReason(targetRec),
+                period_start: toTaipeiTimeStr(targetRec.period_start || targetRec.created_at),
+                locked_end: toTaipeiTimeStr(targetRec.locked_end || targetRec.created_at),
+                snapshot: buildSnapshotPayload()
+            });
+            if (Array.isArray(window.handoverList)) {
+                const hit = window.handoverList.find(h => String(h.id) === String(targetRec.id));
+                if (hit) {
+                    hit.snapshot = buildSnapshotPayload();
+                }
+            }
+        } catch (err) {
+            console.warn('儲存實體點交數量快照失敗:', err);
+        }
+
+        return cleanNum;
     };
 
     window.setHandoverActualQtyDraft = function (invCode, val) {
@@ -841,21 +956,6 @@
             })
             .filter(Boolean);
     };
-
-    function buildSnapshotPayload() {
-        return (currentHandoverCalcRows || []).map(r => ({
-            inv_code: r.inv_code,
-            price_code: String(r.price_code || '').trim().toUpperCase(),
-            drug_name: r.drug_name,
-            prev_balance: r.prev_balance,
-            period_net_change: r.period_net_change,
-            transfer_qty: r.transfer_qty,
-            dispense_qty: r.dispense_qty,
-            non_same_day_return_qty: r.non_same_day_return_qty,
-            theoretical_qty: r.current_balance,
-            actual_qty: r.actual_qty
-        }));
-    }
 
     async function saveUpdatedLockedEnd(rec, nextEndTime) {
         const fixedStart = toTaipeiTimeStr(rec.period_start || rec.created_at);
@@ -890,6 +990,7 @@
                 handover_emp_id: rec.handover_emp_id || window.currentUser?.empId || '',
                 receiver_emp_id: rec.receiver_emp_id || '',
                 remark: rec.remark || '',
+                abnormal_handover_reason: '',
                 period_start: fixedStart,
                 locked_end: cleanEnd,
                 snapshot
@@ -968,6 +1069,7 @@
             const lockedEnd = createdAtNow;
 
             actualQtyDraftMap = {};
+            abnormalHandoverReasonMap = {};
             const tempRec = {
                 id: `HO_${Date.now()}`,
                 station,
@@ -1096,6 +1198,37 @@
         await saveUpdatedLockedEnd(rec, res.value);
     };
 
+    async function collectPeriodAbnormalTxInfo(station, periodStart, lockedEnd) {
+        const startDate = String(periodStart || '').substring(0, 10);
+        const endDate = String(lockedEnd || '').substring(0, 10);
+        try {
+            const rows = await API.get('getTransactions', {
+                startDate,
+                endDate,
+                category: '全部',
+                isCtrl: '1'
+            });
+            const list = Array.isArray(rows) ? rows : [];
+            const abnormalRows = list.filter(r => {
+                if (!r || r.record_status === '已作廢') return false;
+                if (String(r.review_status || '').trim() !== '異常') return false;
+                const ts = toTaipeiTimeStr(r.created_at);
+                if (!ts || (periodStart && ts < periodStart) || (lockedEnd && ts > lockedEnd)) return false;
+                if (station) {
+                    const matchSt = String(r.station || '').trim() === station ||
+                        String(r.out_dept || '').trim() === station ||
+                        String(r.in_dept || '').trim() === station;
+                    if (!matchSt) return false;
+                }
+                return true;
+            });
+            const missingReasonRows = abnormalRows.filter(r => !String(r.review_reason || '').trim());
+            return { abnormalRows, missingReasonRows };
+        } catch (_) {
+            return { abnormalRows: [], missingReasonRows: [] };
+        }
+    }
+
     window.promptCompleteHandoverReceiver = async function (handoverId) {
         if (isHandoverActionBusy) return;
         const rec = (window.handoverList || []).find(r => String(r.id) === String(handoverId));
@@ -1116,6 +1249,8 @@
         await window.computeHandoverShiftCalcRows(rec, { syncActualWithBalance: false });
         const diffs = window.getHandoverBalanceDiffs();
         const hasDiff = diffs.length > 0;
+        const { abnormalRows, missingReasonRows } = await collectPeriodAbnormalTxInfo(station, periodStart, lockedEnd);
+        const needAbnormalHandoverReason = hasDiff || missingReasonRows.length > 0;
 
         const defaultReceiver = (rec.receiver_emp_id || rec.receiver_name)
             ? { empId: String(rec.receiver_emp_id || '').trim(), name: String(rec.receiver_name || rec.receiver_emp_id || '').trim() }
@@ -1123,20 +1258,35 @@
         let selectedReceiver = defaultReceiver ? { ...defaultReceiver } : null;
         let activeIdx = -1;
 
+        const existingAbnReason = extractAbnormalHandoverReason(rec) ||
+            diffs.map(d => abnormalHandoverReasonMap[String(d.row.inv_code || '').trim().toUpperCase()] || d.row.abnormal_reason || '').find(Boolean) ||
+            '';
+
         const diffSummaryHtml = hasDiff
             ? `<div class="alert alert-warning py-2 px-2 small mb-2">
-                <strong>⚠️ 偵測到 ${diffs.length} 項實體點交與當班結存不符</strong>，請務必於下方填寫差異原因備註：
-                <div class="mt-1">${diffs.slice(0, 5).map(d => `<div>• ${API.escapeHtml(d.row.inv_code)}：理論 ${d.theo} / 實體 ${d.act}（差 ${d.diff > 0 ? '+' + d.diff : d.diff}）</div>`).join('')}</div>
+                <strong>⚠️ 偵測到 ${diffs.length} 項實體點交與理論結存不符</strong>：
+                <div class="mt-1">${diffs.slice(0, 6).map(d => `<div>• ${API.escapeHtml(d.row.inv_code)}：理論 ${d.theo} / 實體 ${d.act}（差 ${d.diff > 0 ? '+' + d.diff : d.diff}）</div>`).join('')}</div>
+               </div>`
+            : '';
+
+        const abnormalTxHtml = abnormalRows.length
+            ? `<div class="alert alert-info py-2 px-2 small mb-2">
+                <strong>📌 區間內異常標記紀錄（${abnormalRows.length} 筆）</strong>：
+                <div class="mt-1">${abnormalRows.slice(0, 5).map(r => {
+                    const rsn = String(r.review_reason || '').trim();
+                    return `<div>• ${API.escapeHtml(r.inv_code || '')} ${API.escapeHtml(r.drug_name || '')}：${rsn ? `<span class="text-success fw-bold">已填原因（${API.escapeHtml(rsn)}）</span>` : '<span class="text-danger fw-bold">尚未填寫原因</span>'}</div>`;
+                }).join('')}</div>
                </div>`
             : '';
 
         const result = await Swal.fire({
             title: '接班確認與密碼驗證',
-            width: 560,
+            width: 580,
             html: `
                 <div class="text-start small">
                     <div class="mb-2">交接單號：<span class="font-monospace fw-bold">${API.escapeHtml(rec.id)}</span>（${API.escapeHtml(normalizeShiftLabel(rec.shift_type))}｜交班人：${API.escapeHtml(rec.handover_name || rec.handover_emp_id || '-')}）</div>
                     ${diffSummaryHtml}
+                    ${abnormalTxHtml}
                     <label class="form-label fw-bold mb-1">接班藥師（可輸入員編或姓名，↑↓ 選取）：</label>
                     <div class="position-relative mb-2">
                         <input type="text" id="swalHoRecOpInput" class="form-control form-control-sm" autocomplete="off"
@@ -1149,6 +1299,10 @@
                     </div>
                     <label for="swalHoRecPwdInput" class="form-label fw-bold mb-1">接班藥師密碼：</label>
                     <input type="password" id="swalHoRecPwdInput" class="form-control form-control-sm mb-2" placeholder="請輸入接班藥師登入密碼" autocomplete="off">
+                    ${needAbnormalHandoverReason ? `
+                        <label for="swalHoAbnormalReasonInput" class="form-label fw-bold text-danger mb-1">異常交班理由（必填）：</label>
+                        <input type="text" id="swalHoAbnormalReasonInput" class="form-control form-control-sm mb-2" value="${API.escapeHtml(existingAbnReason)}" placeholder="請輸入異常交班理由...">
+                    ` : ''}
                     <label for="swalHoRecRemarkInput" class="form-label fw-bold mb-1">
                         備註${hasDiff ? '（差異原因必填）' : '（交／接班為同一人時必填）'}：
                     </label>
@@ -1243,6 +1397,7 @@
                 }
 
                 const pwd = String(document.getElementById('swalHoRecPwdInput')?.value || '').trim();
+                const abnReason = String(document.getElementById('swalHoAbnormalReasonInput')?.value ?? existingAbnReason).trim();
                 const remark = String(document.getElementById('swalHoRecRemarkInput')?.value || '').trim();
                 const handoverEmpId = String(rec.handover_emp_id || '').trim();
 
@@ -1258,8 +1413,12 @@
                     Swal.showValidationMessage('交班藥師與接班藥師為同一人時，必須填寫備註');
                     return false;
                 }
-                if (hasDiff && !remark) {
-                    Swal.showValidationMessage('實體點交與當班結存不符時，必須填寫差異原因備註');
+                if (needAbnormalHandoverReason && !abnReason) {
+                    Swal.showValidationMessage('有異常交班數量或尚未填寫原因的異常紀錄時，必須輸入異常交班理由');
+                    return false;
+                }
+                if (hasDiff && !remark && !abnReason) {
+                    Swal.showValidationMessage('實體點交與理論結存不符時，必須填寫原因備註');
                     return false;
                 }
 
@@ -1267,7 +1426,8 @@
                     receiverEmpId: selectedReceiver.empId,
                     receiverName: selectedReceiver.name,
                     password: pwd,
-                    remark
+                    abnormalHandoverReason: abnReason,
+                    remark: remark || abnReason
                 };
             }
         });
@@ -1286,7 +1446,13 @@
         try {
             const shiftType = normalizeShiftLabel(rec.shift_type);
             const handoverEmpId = String(rec.handover_emp_id || window.currentUser?.empId || '').trim();
-            const snapshot = buildSnapshotPayload();
+            const reasonByInv = {};
+            diffs.forEach(d => {
+                const k = String(d.row.inv_code || '').trim().toUpperCase();
+                reasonByInv[k] = result.value.abnormalHandoverReason;
+                abnormalHandoverReasonMap[k] = result.value.abnormalHandoverReason;
+            });
+            const snapshot = buildSnapshotPayload(reasonByInv);
 
             await API.post('confirmHandover', {
                 id: rec.id,
@@ -1295,6 +1461,7 @@
                 receiver_emp_id: result.value.receiverEmpId,
                 receiver_password: result.value.password,
                 remark: result.value.remark,
+                abnormal_handover_reason: result.value.abnormalHandoverReason,
                 period_start: periodStart,
                 locked_end: lockedEnd,
                 snapshot
@@ -1313,6 +1480,7 @@
             }
 
             actualQtyDraftMap = {};
+            abnormalHandoverReasonMap = {};
             await window.fetchHandoverHistoryFromDB();
             await Swal.fire({
                 icon: 'success',
@@ -1526,6 +1694,7 @@
             });
             lastVoidOperatorMap[String(id)] = auth.operator_name || window.currentUser?.name || '';
             actualQtyDraftMap = {};
+            abnormalHandoverReasonMap = {};
             await window.fetchHandoverHistoryFromDB();
             await Swal.fire({ icon: 'success', title: '已完成作廢', timer: 1200, showConfirmButton: false });
         } catch (err) {
@@ -1581,6 +1750,7 @@
                </div>`
             : `<span>${API.escapeHtml(item.receiver_name || '-')}</span>`;
 
+        const abnormalHandoverReasonText = !isVoid ? (extractAbnormalHandoverReason(item) || '-') : '-';
         const voidReasonText = isVoid ? (item.void_reason || item.cancel_reason || item.remark || '-') : '-';
         const updatedAtText = (item.updated_at || item.edited_at || item.completed_at)
             ? toTaipeiTimeStr(item.updated_at || item.edited_at || item.completed_at)
@@ -1612,6 +1782,7 @@
                 <td>${handoverCellHtml}</td>
                 <td>${receiverCellHtml}</td>
                 <td class="text-start small">${API.escapeHtml(item.remark || '-')}</td>
+                <td class="text-start small ${abnormalHandoverReasonText !== '-' ? 'text-danger fw-bold' : 'text-muted'}">${API.escapeHtml(abnormalHandoverReasonText)}</td>
                 <td class="text-start small text-danger">${API.escapeHtml(voidReasonText)}</td>
                 <td class="font-monospace small">${API.escapeHtml(updatedAtText)}</td>
                 <td class="small">${API.escapeHtml(updatedByText)}</td>
@@ -1640,7 +1811,7 @@
         const statusFilter = String(document.getElementById('hoHistStatusFilter')?.value || '非已作廢').trim();
 
         if (!Array.isArray(window.handoverList) || !window.handoverList.length) {
-            tbody.innerHTML = '<tr><td colspan="12" class="text-muted py-4">尚無交接紀錄</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="13" class="text-muted py-4">尚無交接紀錄</td></tr>';
             return;
         }
 
@@ -1659,7 +1830,7 @@
         });
 
         if (!filtered.length) {
-            tbody.innerHTML = '<tr><td colspan="12" class="text-muted py-4">此篩選條件下尚無交接紀錄</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="13" class="text-muted py-4">此篩選條件下尚無交接紀錄</td></tr>';
             return;
         }
 
@@ -1687,7 +1858,7 @@
             if (isMultiDay) {
                 html += `
                     <tr class="table-secondary">
-                        <td colspan="12" class="text-start fw-bold py-1 px-3">
+                        <td colspan="13" class="text-start fw-bold py-1 px-3">
                             📅 日期：${API.escapeHtml(dKey)}（共 ${items.length} 筆，依時間序遞增）
                         </td>
                     </tr>
