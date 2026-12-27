@@ -24,6 +24,9 @@
             </button>
         </div>
         <div id="headerUserInfo" class="hidden d-flex align-items-center gap-1 gap-md-2 flex-shrink-0">
+            <button type="button" class="btn btn-sm btn-light text-dark fw-bold py-0 px-2 flex-shrink-0" id="headerRealtimeBalanceBtn" onclick="openCtrlRealtimeBalanceModal('header')">
+                📊 查看目前即時結存量
+            </button>
             <div class="form-check form-switch d-none d-md-flex align-items-center border border-light rounded px-2 py-1 bg-white bg-opacity-25">
                 <input class="form-check-input me-2" type="checkbox" id="workModeSwitch" style="cursor: pointer;">
                 <label class="form-check-label text-light fw-bold small" for="workModeSwitch" id="workModeLabel">🔒 個人鎖定模式</label>
@@ -438,7 +441,7 @@
                     </div>
                 </div>
 
-            <!-- 調撥統計排行（互動式 BI 面板） -->
+                <!-- 調撥統計排行（互動式 BI 面板） -->
                 <div id="content-transfer-stats" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white border-primary border-2">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
@@ -890,6 +893,7 @@
                                         <th>交班人</th>
                                         <th>接班人</th>
                                         <th>備註</th>
+                                        <th>異常交班理由</th>
                                         <th>作廢理由</th>
                                         <th>更新時間</th>
                                         <th>更新人員</th>
@@ -987,7 +991,6 @@
                             <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                                 <h5 class="text-danger fw-bold mb-0">💊 1-3級管藥調劑作業</h5>
                                 <div class="d-flex align-items-center gap-2">
-                                    <button type="button" class="btn btn-sm btn-outline-danger fw-bold" onclick="openCtrlRealtimeBalanceModal('dispense')">📊 查看目前即時結存量</button>
                                     <span class="badge bg-danger" id="ctrlStationDisplay"></span>
                                 </div>
                             </div>
@@ -1158,7 +1161,6 @@
                             <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
                                 <h5 class="fw-bold mb-0" style="color: #c2410c;">🔙 1-3級管藥退藥作業</h5>
                                 <div class="d-flex align-items-center gap-2">
-                                    <button type="button" class="btn btn-sm btn-outline-warning text-dark fw-bold" onclick="openCtrlRealtimeBalanceModal('return')">📊 查看目前即時結存量</button>
                                     <span class="badge text-dark" style="background-color: #fdba74;" id="ctrlRetStationDisplay"></span>
                                 </div>
                             </div>
