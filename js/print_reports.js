@@ -118,7 +118,6 @@
         return hit ? String(hit.name || '').trim() : '';
     }
 
-    // 限制日期選擇器不可超過台北今日
     function enforceDateInputMaxToday() {
         const today = getTaipeiTodayStr();
         ['ctrlPrintStartDate', 'ctrlPrintEndDate'].forEach(id => {
@@ -158,8 +157,7 @@
         return { inQty: 0, outQty: 0, delta: 0, isReturn: false };
     }
 
-    // 依報表單位（station）與當日有效交易歷程計算入庫、出庫與當日結存
-    function buildDaySummaryForStation(invUpper, dayStr, station, dayTxList, openingBalance, realtimeBalOverride = null) {
+    function buildDaySummaryForStation(invUpper, dayStr, station, dayTxList, openingBalance) {
         let inSum = 0;
         let outSum = 0;
         let running = Number(openingBalance || 0);
@@ -183,15 +181,11 @@
             };
         });
 
-        const closingQty = (realtimeBalOverride !== null && realtimeBalOverride !== undefined && !isNaN(Number(realtimeBalOverride)))
-            ? Number(realtimeBalOverride)
-            : running;
-
         return {
             openingBalance: Number(openingBalance || 0),
             inQty: inSum,
             outQty: outSum,
-            closingQty,
+            closingQty: running,
             txWithBalance
         };
     }
@@ -350,21 +344,11 @@
             handovers = await API.get('getHandovers', { station }).catch(() => handovers);
         }
 
-        // 撈取截至結束日為止的所有管制藥正常歷程，以確保第一天 00:00:00 的期初結存準確
-        const [allCtrlTxUpToEnd, realtimeBalRes] = await Promise.all([
-            API.get('getTransactions', {
-                endDate: dates[dates.length - 1],
-                category: '全部',
-                isCtrl: '1'
-            }).catch(() => []),
-            dates[dates.length - 1] === todayStr
-                ? API.get('getCtrlRealtimeBalances', { station }).catch(() => null)
-                : Promise.resolve(null)
-        ]);
-
-        const realtimeBalMap = (realtimeBalRes?.balances && typeof realtimeBalRes.balances === 'object')
-            ? realtimeBalRes.balances
-            : {};
+        const allCtrlTxUpToEnd = await API.get('getTransactions', {
+            endDate: dates[dates.length - 1],
+            category: '全部',
+            isCtrl: '1'
+        }).catch(() => []);
 
         const validStationTx = (Array.isArray(allCtrlTxUpToEnd) ? allCtrlTxUpToEnd : [])
             .filter(t => {
@@ -436,21 +420,12 @@
 
             const dayCols = dates.map(dayStr => {
                 const dayTx = validTx.filter(t => toTaipeiTimeStr(t.created_at).substring(0, 10) === dayStr);
-                const isTodayNotEnded = dayStr === todayStr;
-                const matchedRtKey = isTodayNotEnded
-                    ? Object.keys(realtimeBalMap).find(k => String(k || '').trim().toUpperCase() === invUpper)
-                    : null;
-                const rtOverride = matchedRtKey !== null && matchedRtKey !== undefined
-                    ? Number(realtimeBalMap[matchedRtKey])
-                    : null;
-
                 const dayInfo = buildDaySummaryForStation(
                     invUpper,
                     dayStr,
                     station,
                     dayTx,
-                    carryBalance,
-                    rtOverride
+                    carryBalance
                 );
                 carryBalance = dayInfo.closingQty;
 
@@ -489,7 +464,7 @@
             let carry = resolveInitialOpeningBeforeRangeFromHistory(code, dates[0], station, validStationTx);
             dates.forEach(dayStr => {
                 const dayTx = validTx.filter(t => toTaipeiTimeStr(t.created_at).substring(0, 10) === dayStr);
-                const dayInfo = buildDaySummaryForStation(code, dayStr, station, dayTx, carry, null);
+                const dayInfo = buildDaySummaryForStation(code, dayStr, station, dayTx, carry);
                 carry = dayInfo.closingQty;
                 dayInfo.txWithBalance.forEach(item => {
                     if (item.id !== undefined && item.id !== null) {
