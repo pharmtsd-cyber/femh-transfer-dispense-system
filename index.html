@@ -109,6 +109,7 @@
                     <a class="nav-link text-danger" data-tab="ctrl-query-only" href="#">🔎 管制藥紀錄查詢</a>
                     <a class="nav-link text-danger" id="navCtrlPrintReportTab" data-tab="ctrl-print-report" href="#">🖨️ 管制藥報表列印</a>
                     <a class="nav-link text-danger hidden" id="navCtrlAmpPreSapTab" data-tab="ctrl-amp-pre-sap" href="#">💉 管針預入帳</a>
+                    <a class="nav-link text-danger" id="navAbnormalListTab" data-tab="abnormal-list" href="#">⚠️ 異常清單</a>
                     <hr class="my-2">
                     <a class="nav-link" id="navDrugMasterTab" data-tab="drug-master-add" href="#">➕ 藥品主檔臨時維護</a>
                     <a class="nav-link" id="navStorageLookupTab" data-tab="storage-lookup" href="#">📍 查儲位／盤點表</a>
@@ -1843,6 +1844,89 @@
     </div>
 </div>
 
+<!-- 異常清單 -->
+<div id="content-abnormal-list" class="hidden">
+    <div class="card academic-card p-3 p-md-4 bg-white border-danger border-2">
+        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+            <h5 class="text-danger fw-bold mb-0">⚠️ 異常清單</h5>
+            <span class="badge bg-danger" id="abnStationBadge"></span>
+        </div>
+
+        <div class="p-3 bg-light border rounded mb-3">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label for="abnStartDateTime" class="small fw-bold">開始時間（留空不限）</label>
+                    <input type="datetime-local" step="1" class="form-control form-control-sm font-monospace" id="abnStartDateTime">
+                </div>
+                <div class="col-md-3">
+                    <label for="abnEndDateTime" class="small fw-bold">結束時間（留空不限）</label>
+                    <input type="datetime-local" step="1" class="form-control form-control-sm font-monospace" id="abnEndDateTime">
+                </div>
+                <div class="col-md-3">
+                    <label for="abnKeywordInput" class="small fw-bold">關鍵字篩選</label>
+                    <input type="text" class="form-control form-control-sm" id="abnKeywordInput" placeholder="藥品代碼、藥名、原因、藥師...">
+                </div>
+                <div class="col-md-3 d-flex gap-2">
+                    <button type="button" class="btn btn-outline-secondary btn-sm fw-bold flex-fill" id="abnClearTimeBtn">不限時間</button>
+                    <button type="button" class="btn btn-danger btn-sm fw-bold flex-fill" id="abnSearchBtn">🔍 查詢</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <div class="card border-warning h-100">
+                    <div class="card-header bg-warning bg-opacity-10 d-flex justify-content-between align-items-center py-2">
+                        <strong class="text-dark">🔄 交接班異常</strong>
+                        <span class="badge bg-warning text-dark" id="abnHandoverCountBadge">0 筆</span>
+                    </div>
+                    <div class="table-responsive" style="max-height: 540px; overflow-y: auto;">
+                        <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 small">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th style="width:20%;">時間</th>
+                                    <th style="width:14%;">班別／狀態</th>
+                                    <th style="width:18%;">交／接班</th>
+                                    <th class="text-start">異常理由</th>
+                                    <th style="width:10%;">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="abnHandoverListBody">
+                                <tr><td colspan="5" class="text-muted py-4">載入中...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="card border-danger h-100">
+                    <div class="card-header bg-danger bg-opacity-10 d-flex justify-content-between align-items-center py-2">
+                        <strong class="text-danger">💊 調劑管制藥 LOG 異常</strong>
+                        <span class="badge bg-danger" id="abnTxCountBadge">0 筆</span>
+                    </div>
+                    <div class="table-responsive" style="max-height: 540px; overflow-y: auto;">
+                        <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 small">
+                            <thead class="table-light sticky-top">
+                                <tr>
+                                    <th style="width:20%;">時間</th>
+                                    <th class="text-start" style="width:26%;">項目／藥品</th>
+                                    <th style="width:10%;">數量</th>
+                                    <th class="text-start">異常原因／覆核</th>
+                                    <th style="width:11%;">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="abnTxListBody">
+                                <tr><td colspan="5" class="text-muted py-4">載入中...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script src="js/api.js"></script>
@@ -1874,6 +1958,7 @@
 <script src="js/ctrl_amp_pre_sap.js"></script>
 <script src="js/header_quick_tools.js"></script>
 <script src="js/mobile_mode.js"></script>
-
+<script src="js/abnormal_list.js"></script>
+    
 </body>
 </html>
