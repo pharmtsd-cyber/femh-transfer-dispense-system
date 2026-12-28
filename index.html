@@ -1821,7 +1821,7 @@
                     </div>
                 </div>
 
-                 <!-- 異常清單 -->
+                <!-- 異常清單 -->
                 <div id="content-abnormal-list" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white border-danger border-2">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
@@ -1834,9 +1834,9 @@
                                 <div class="col-md-2">
                                     <label for="abnStatusFilter" class="small fw-bold">處理狀態</label>
                                     <select class="form-select form-select-sm fw-bold" id="abnStatusFilter">
-                                        <option value="全部" selected>全部狀態</option>
-                                        <option value="異常">異常（待處理）</option>
-                                        <option value="已完成">已完成／已覆核</option>
+                                        <option value="異常" selected>異常</option>
+                                        <option value="已處理">已處理</option>
+                                        <option value="全部">全部狀態</option>
                                     </select>
                                 </div>
                                 <div class="col-md-2">
@@ -1864,7 +1864,7 @@
                                 <div class="card border-warning h-100">
                                     <div class="card-header bg-warning bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
                                         <div class="d-flex align-items-center gap-2">
-                                            <strong class="text-dark">🔄 交接班異常（交接班作業）</strong>
+                                            <strong class="text-dark">🔄 交接班異常</strong>
                                             <span class="badge bg-warning text-dark" id="abnHandoverCountBadge">0 筆</span>
                                         </div>
                                         <span class="small fw-bold text-dark" id="abnSelectedHoCountLabel">已選 0 筆</span>
@@ -1876,9 +1876,9 @@
                                             <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="abnDeselectAllHoBtn">全取</button>
                                         </div>
                                         <div class="d-flex flex-wrap gap-1">
-                                            <input type="text" class="form-control form-control-sm py-0" id="abnBatchHoNoteInput" placeholder="交接班處理補充（選填）" style="width: 155px;">
-                                            <button type="button" class="btn btn-sm btn-success py-0 px-2 fw-bold" id="abnBatchDoneHoBtn">批次已完成</button>
-                                            <button type="button" class="btn btn-sm btn-warning text-dark py-0 px-2 fw-bold" id="abnBatchUndoHoBtn">批次取消已完成</button>
+                                            <input type="text" class="form-control form-control-sm py-0" id="abnBatchHoNoteInput" placeholder="補充說明（選填）" style="width: 145px;">
+                                            <button type="button" class="btn btn-sm btn-success py-0 px-2 fw-bold" id="abnBatchOpHoBtn">批次操作</button>
+                                            <button type="button" class="btn btn-sm btn-warning text-dark py-0 px-2 fw-bold" id="abnBatchUndoHoBtn">批次復原</button>
                                         </div>
                                     </div>
 
@@ -1890,7 +1890,7 @@
                                                     <th style="width:18%;">時間</th>
                                                     <th style="width:15%;">班別／狀態</th>
                                                     <th style="width:16%;">交／接班</th>
-                                                    <th class="text-start">異常原因（含處理人／時間）</th>
+                                                    <th class="text-start">理由備註</th>
                                                     <th style="width:19%;">操作</th>
                                                 </tr>
                                             </thead>
@@ -1907,7 +1907,7 @@
                                 <div class="card border-danger h-100">
                                     <div class="card-header bg-danger bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
                                         <div class="d-flex align-items-center gap-2">
-                                            <strong class="text-danger">💊 管制藥異常（覆核作業模式）</strong>
+                                            <strong class="text-danger">💊 管制藥異常（作業模式）</strong>
                                             <span class="badge bg-danger" id="abnTxCountBadge">0 筆</span>
                                         </div>
                                         <span class="small fw-bold text-danger" id="abnSelectedTxCountLabel">已選 0 筆</span>
@@ -1919,9 +1919,9 @@
                                             <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="abnDeselectAllTxBtn">全取</button>
                                         </div>
                                         <div class="d-flex flex-wrap gap-1">
-                                            <input type="text" class="form-control form-control-sm py-0" id="abnBatchTxNoteInput" placeholder="覆核補充原因（選填）" style="width: 155px;">
-                                            <button type="button" class="btn btn-sm btn-success py-0 px-2 fw-bold" id="abnBatchApproveTxBtn">批次已覆核</button>
-                                            <button type="button" class="btn btn-sm btn-warning text-dark py-0 px-2 fw-bold" id="abnBatchRevertTxBtn">批次取消已覆核</button>
+                                            <input type="text" class="form-control form-control-sm py-0" id="abnBatchTxNoteInput" placeholder="補充說明（選填）" style="width: 145px;">
+                                            <button type="button" class="btn btn-sm btn-success py-0 px-2 fw-bold" id="abnBatchOpTxBtn">批次操作</button>
+                                            <button type="button" class="btn btn-sm btn-warning text-dark py-0 px-2 fw-bold" id="abnBatchUndoTxBtn">批次復原</button>
                                         </div>
                                     </div>
 
@@ -1933,7 +1933,7 @@
                                                     <th style="width:17%;">時間</th>
                                                     <th class="text-start" style="width:23%;">工作項目／藥品</th>
                                                     <th style="width:8%;">數量</th>
-                                                    <th class="text-start">異常原因（含處理人／時間）</th>
+                                                    <th class="text-start">理由備註</th>
                                                     <th style="width:20%;">操作</th>
                                                 </tr>
                                             </thead>
