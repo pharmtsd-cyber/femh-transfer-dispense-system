@@ -969,6 +969,10 @@
         });
 
         try {
+            // ★ 關鍵修正：重算前先清空舊的實體點交草稿與異常原因暫存
+            actualQtyDraftMap = {};
+            abnormalHandoverReasonMap = {};
+
             const updatedRec = {
                 ...rec,
                 period_start: fixedStart,
