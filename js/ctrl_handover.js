@@ -402,10 +402,6 @@
         );
 
         const isKeyStation = station === '門診藥局' || station === '住院藥局';
-        const isKeyLocked = isKeyStation && typeof window.evaluateKeyLockForStation === 'function'
-            ? Boolean(window.evaluateKeyLockForStation(station))
-            : false;
-
         const isDispenseReturnOpen = Boolean(
             latestValid &&
             !(latestShift === '關門班' && latestDone) &&
@@ -450,9 +446,7 @@
                 canCreate = false;
                 blockReason = `今日（${todayPrefix}）已完成「關門班」交接；若需重新調整請先將該筆關門班作廢，否則請於明日再執行開門班。`;
                 statusHint = blockReason;
-                stepperHtml = isKeyStation && isKeyLocked
-                    ? `開門班 ➔ 關門班 ➔ 鑰匙交接 (已完成／鎖定中) ➔ <span class="text-primary">● 待隔日開門班解鎖</span>`
-                    : `開門班 ➔ 關門班 (已完成) ➔ <span class="text-primary">● 待隔日執行開門班</span>`;
+                stepperHtml = `開門班 ➔ 關門班 (已完成) ➔ <span class="text-primary">● 待隔日執行開門班</span>`;
             } else {
                 canCreate = true;
                 statusHint = `前次（${latestDate}）已完成「關門班」，目前可新增「開門班」展開新循環。`;
