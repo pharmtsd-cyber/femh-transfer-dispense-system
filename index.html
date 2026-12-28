@@ -1821,7 +1821,7 @@
                     </div>
                 </div>
 
-                <!-- 異常清單 -->
+                 <!-- 異常清單 -->
                 <div id="content-abnormal-list" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white border-danger border-2">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
@@ -1832,11 +1832,11 @@
                         <div class="p-3 bg-light border rounded mb-3">
                             <div class="row g-2 align-items-end">
                                 <div class="col-md-2">
-                                    <label for="abnStatusFilter" class="small fw-bold">異常處理狀態</label>
+                                    <label for="abnStatusFilter" class="small fw-bold">處理狀態</label>
                                     <select class="form-select form-select-sm fw-bold" id="abnStatusFilter">
                                         <option value="全部" selected>全部狀態</option>
                                         <option value="異常">異常（待處理）</option>
-                                        <option value="已覆核">已覆核</option>
+                                        <option value="已完成">已完成／已覆核</option>
                                     </select>
                                 </div>
                                 <div class="col-md-2">
@@ -1858,61 +1858,83 @@
                             </div>
                         </div>
 
-                        <div class="d-flex flex-wrap justify-content-between align-items-center p-2 mb-3 bg-white border border-danger rounded gap-2">
-                            <div class="d-flex align-items-center gap-2">
-                                <button type="button" class="btn btn-sm btn-outline-dark" id="abnSelectAllTxBtn">☑️ 全選 LOG</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" id="abnDeselectAllTxBtn">⬜ 全取</button>
-                                <span class="small fw-bold text-danger" id="abnSelectedTxCountLabel">已選 0 筆 LOG</span>
-                            </div>
-                            <div class="d-flex flex-wrap align-items-center gap-2">
-                                <input type="text" class="form-control form-control-sm" id="abnBatchNoteInput" placeholder="覆核補充原因／備註（選填）" style="width: 220px;">
-                                <button type="button" class="btn btn-sm btn-success fw-bold" id="abnBatchApproveTxBtn">✅ 批次標記已覆核</button>
-                                <button type="button" class="btn btn-sm btn-warning text-dark fw-bold" id="abnBatchRevertTxBtn">↩️ 取消已覆核（恢復前狀態）</button>
-                            </div>
-                        </div>
-
                         <div class="row g-3">
+                            <!-- 左半：交接班異常（對齊管藥交接班作業） -->
                             <div class="col-lg-6">
                                 <div class="card border-warning h-100">
-                                    <div class="card-header bg-warning bg-opacity-10 d-flex justify-content-between align-items-center py-2">
-                                        <strong class="text-dark">🔄 交接班異常</strong>
-                                        <span class="badge bg-warning text-dark" id="abnHandoverCountBadge">0 筆</span>
+                                    <div class="card-header bg-warning bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                                        <div class="d-flex align-items-center gap-2">
+                                            <strong class="text-dark">🔄 交接班異常（交接班作業）</strong>
+                                            <span class="badge bg-warning text-dark" id="abnHandoverCountBadge">0 筆</span>
+                                        </div>
+                                        <span class="small fw-bold text-dark" id="abnSelectedHoCountLabel">已選 0 筆</span>
                                     </div>
-                                    <div class="table-responsive" style="max-height: 540px; overflow-y: auto;">
+
+                                    <div class="p-2 bg-light border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                        <div class="d-flex gap-1">
+                                            <button type="button" class="btn btn-sm btn-outline-dark py-0 px-2" id="abnSelectAllHoBtn">全選</button>
+                                            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="abnDeselectAllHoBtn">全取</button>
+                                        </div>
+                                        <div class="d-flex flex-wrap gap-1">
+                                            <input type="text" class="form-control form-control-sm py-0" id="abnBatchHoNoteInput" placeholder="交接班處理補充（選填）" style="width: 155px;">
+                                            <button type="button" class="btn btn-sm btn-success py-0 px-2 fw-bold" id="abnBatchDoneHoBtn">批次已完成</button>
+                                            <button type="button" class="btn btn-sm btn-warning text-dark py-0 px-2 fw-bold" id="abnBatchUndoHoBtn">批次取消已完成</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="table-responsive" style="max-height: 520px; overflow-y: auto;">
                                         <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 small">
                                             <thead class="table-light sticky-top">
                                                 <tr>
+                                                    <th style="width:32px;">選</th>
                                                     <th style="width:18%;">時間</th>
-                                                    <th style="width:14%;">班別／狀態</th>
+                                                    <th style="width:15%;">班別／狀態</th>
                                                     <th style="width:16%;">交／接班</th>
                                                     <th class="text-start">異常原因（含處理人／時間）</th>
-                                                    <th style="width:18%;">操作</th>
+                                                    <th style="width:19%;">操作</th>
                                                 </tr>
                                             </thead>
                                             <tbody id="abnHandoverListBody">
-                                                <tr><td colspan="5" class="text-muted py-4">載入中...</td></tr>
+                                                <tr><td colspan="6" class="text-muted py-4">載入中...</td></tr>
                                             </tbody>
                                         </table>
                                     </div>
                                 </div>
                             </div>
 
+                            <!-- 右半：管制藥異常（對齊覆核管制藥／作業模式） -->
                             <div class="col-lg-6">
                                 <div class="card border-danger h-100">
-                                    <div class="card-header bg-danger bg-opacity-10 d-flex justify-content-between align-items-center py-2">
-                                        <strong class="text-danger">💊 調劑管制藥 LOG 異常</strong>
-                                        <span class="badge bg-danger" id="abnTxCountBadge">0 筆</span>
+                                    <div class="card-header bg-danger bg-opacity-10 d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                                        <div class="d-flex align-items-center gap-2">
+                                            <strong class="text-danger">💊 管制藥異常（覆核作業模式）</strong>
+                                            <span class="badge bg-danger" id="abnTxCountBadge">0 筆</span>
+                                        </div>
+                                        <span class="small fw-bold text-danger" id="abnSelectedTxCountLabel">已選 0 筆</span>
                                     </div>
-                                    <div class="table-responsive" style="max-height: 540px; overflow-y: auto;">
+
+                                    <div class="p-2 bg-light border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                        <div class="d-flex gap-1">
+                                            <button type="button" class="btn btn-sm btn-outline-dark py-0 px-2" id="abnSelectAllTxBtn">全選</button>
+                                            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="abnDeselectAllTxBtn">全取</button>
+                                        </div>
+                                        <div class="d-flex flex-wrap gap-1">
+                                            <input type="text" class="form-control form-control-sm py-0" id="abnBatchTxNoteInput" placeholder="覆核補充原因（選填）" style="width: 155px;">
+                                            <button type="button" class="btn btn-sm btn-success py-0 px-2 fw-bold" id="abnBatchApproveTxBtn">批次已覆核</button>
+                                            <button type="button" class="btn btn-sm btn-warning text-dark py-0 px-2 fw-bold" id="abnBatchRevertTxBtn">批次取消已覆核</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="table-responsive" style="max-height: 520px; overflow-y: auto;">
                                         <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 small">
                                             <thead class="table-light sticky-top">
                                                 <tr>
-                                                    <th style="width:34px;">選</th>
+                                                    <th style="width:32px;">選</th>
                                                     <th style="width:17%;">時間</th>
-                                                    <th class="text-start" style="width:23%;">項目／藥品</th>
+                                                    <th class="text-start" style="width:23%;">工作項目／藥品</th>
                                                     <th style="width:8%;">數量</th>
                                                     <th class="text-start">異常原因（含處理人／時間）</th>
-                                                    <th style="width:18%;">操作</th>
+                                                    <th style="width:20%;">操作</th>
                                                 </tr>
                                             </thead>
                                             <tbody id="abnTxListBody">
