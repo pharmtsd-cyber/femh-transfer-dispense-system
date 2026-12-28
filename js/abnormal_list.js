@@ -4,11 +4,11 @@
     let isAbnormalActionBusy = false;
     let cachedHandovers = [];
     let cachedAbnormalTx = [];
+    let selectedHoIds = new Set();
     let selectedTxIds = new Set();
 
-    // 紀錄變為完成狀態前的前一個狀態與原因（txId -> { status, reason }，以及 hoId -> { status, reason }）
-    const prevTxStateMap = new Map();
     const prevHoStateMap = new Map();
+    const prevTxStateMap = new Map();
 
     function escapeJsSingleQuote(val) {
         return String(val ?? '')
@@ -80,42 +80,24 @@
         return true;
     }
 
-    // 交接班異常（左半部）：狀態為「已完成」／「取消已完成」
-    function stripCompletedAuditSuffix(reasonText) {
+    function stripAuditSuffix(reasonText) {
         return String(reasonText || '')
-            .replace(/\s*（已完成｜處理人：[^）]*）\s*/g, '')
+            .replace(/\s*（(?:已完成|已覆核)｜處理人：[^）]*）\s*/g, '')
             .trim();
     }
 
-    function buildCompletedReasonWithAudit(baseReason, extraNote = '') {
-        const cleanBase = stripCompletedAuditSuffix(baseReason);
-        const cleanExtra = stripCompletedAuditSuffix(extraNote);
-        const mergedReason = [cleanBase, cleanExtra].filter(Boolean).join('；') || '已確認處理';
+    function buildAnnotatedReason(baseReason, extraNote, tagLabel) {
+        const cleanBase = stripAuditSuffix(baseReason);
+        const cleanExtra = stripAuditSuffix(extraNote);
+        const merged = [cleanBase, cleanExtra].filter(Boolean).join('；') || '已確認處理';
         const op = getOperatorInfo();
-        const procTime = nowTaipeiStr();
-        return `${mergedReason}（已完成｜處理人：${op.display}｜處理時間：${procTime}）`;
+        return `${merged}（${tagLabel}｜處理人：${op.display}｜處理時間：${nowTaipeiStr()}）`;
     }
 
     function isHandoverAbnormalDone(statusText, reasonText = '') {
         const st = String(statusText || '').trim();
         if (st === '已完成') return true;
         return /（已完成｜處理人：/.test(String(reasonText || ''));
-    }
-
-    // 調劑管制藥 LOG 異常（右半部）：狀態為「已覆核」／「取消已覆核」
-    function stripApprovedAuditSuffix(reasonText) {
-        return String(reasonText || '')
-            .replace(/\s*（已覆核｜處理人：[^）]*）\s*/g, '')
-            .trim();
-    }
-
-    function buildApprovedReasonWithAudit(baseReason, extraNote = '') {
-        const cleanBase = stripApprovedAuditSuffix(baseReason);
-        const cleanExtra = stripApprovedAuditSuffix(extraNote);
-        const mergedReason = [cleanBase, cleanExtra].filter(Boolean).join('；') || '已確認處理';
-        const op = getOperatorInfo();
-        const procTime = nowTaipeiStr();
-        return `${mergedReason}（已覆核｜處理人：${op.display}｜處理時間：${procTime}）`;
     }
 
     function isTxAbnormalApproved(statusText, reasonText = '') {
@@ -181,7 +163,6 @@
             handoverName: String(ho.handover_name || ho.handover_emp_id || '-').trim(),
             receiverName: String(ho.receiver_name || ho.receiver_emp_id || '-').trim(),
             reasonText: fullReason,
-            cleanReasonText: stripCompletedAuditSuffix(fullReason),
             abnormalStatus: done ? '已完成' : '異常'
         };
     }
@@ -204,17 +185,19 @@
         return isTxAbnormalApproved(rev, tx?.review_reason) ? '已覆核' : '異常';
     }
 
-    function updateSelectedTxLabel() {
-        const lbl = document.getElementById('abnSelectedTxCountLabel');
-        if (lbl) lbl.textContent = `已選 ${selectedTxIds.size} 筆 LOG`;
-    }
-
     function matchesStatusFilter(itemStatus, filterValue) {
         if (!filterValue || filterValue === '全部') return true;
         if (filterValue === '已完成') {
             return itemStatus === '已完成' || itemStatus === '已覆核';
         }
         return itemStatus === filterValue;
+    }
+
+    function updateSelectedLabels() {
+        const hoLbl = document.getElementById('abnSelectedHoCountLabel');
+        const txLbl = document.getElementById('abnSelectedTxCountLabel');
+        if (hoLbl) hoLbl.textContent = `已選 ${selectedHoIds.size} 筆`;
+        if (txLbl) txLbl.textContent = `已選 ${selectedTxIds.size} 筆`;
     }
 
     function renderAbnormalLists() {
@@ -261,21 +244,25 @@
         if (txBadge) txBadge.textContent = `${filteredTx.length} 筆`;
 
         if (!filteredHo.length) {
-            hoBody.innerHTML = '<tr><td colspan="5" class="text-muted py-4">目前條件下無交接班異常紀錄</td></tr>';
+            hoBody.innerHTML = '<tr><td colspan="6" class="text-muted py-4">目前條件下無交接班異常紀錄</td></tr>';
         } else {
             hoBody.innerHTML = filteredHo.map(item => {
                 const safeId = escapeJsSingleQuote(item.id);
                 const isDone = item.abnormalStatus === '已完成';
+                const checked = selectedHoIds.has(String(item.id)) ? 'checked' : '';
                 const statusBadge = isDone
                     ? '<span class="badge bg-success">已完成</span>'
                     : '<span class="badge bg-warning text-dark">異常</span>';
 
-                const actionBtn = isDone
+                const toggleBtn = isDone
                     ? `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1 fw-bold" onclick="window.revertAbnormalHandover('${safeId}')">取消已完成</button>`
                     : `<button type="button" class="btn btn-sm btn-success py-0 px-1 fw-bold" onclick="window.approveAbnormalHandover('${safeId}')">已完成</button>`;
 
                 return `
                     <tr>
+                        <td>
+                            <input type="checkbox" class="form-check-input abn-ho-chk" data-id="${API.escapeHtml(String(item.id))}" ${checked}>
+                        </td>
                         <td class="font-monospace small text-nowrap">${API.escapeHtml(item.timeStr || '-')}</td>
                         <td>
                             <span class="badge bg-dark">${API.escapeHtml(item.shiftType)}</span>
@@ -288,8 +275,8 @@
                         <td class="text-start small ${isDone ? 'text-dark' : 'text-danger fw-bold'}">${API.escapeHtml(item.reasonText)}</td>
                         <td class="text-nowrap">
                             <div class="d-flex flex-column gap-1">
-                                ${actionBtn}
-                                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" onclick="openHandoverDetailById('${safeId}')">明細</button>
+                                ${toggleBtn}
+                                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" onclick="openHandoverDetailById('${safeId}')">詳細</button>
                             </div>
                         </td>
                     </tr>
@@ -298,7 +285,7 @@
         }
 
         if (!filteredTx.length) {
-            txBody.innerHTML = '<tr><td colspan="6" class="text-muted py-4">目前條件下無調劑管制藥 LOG 異常紀錄</td></tr>';
+            txBody.innerHTML = '<tr><td colspan="6" class="text-muted py-4">目前條件下無管制藥異常紀錄</td></tr>';
         } else {
             txBody.innerHTML = filteredTx.map(({ tx, abnStatus }) => {
                 const tp = toTaipeiStr(tx.created_at);
@@ -309,12 +296,11 @@
                 const revAt = toTaipeiStr(tx.reviewed_at || '');
                 const safeId = escapeJsSingleQuote(tx.id);
                 const checked = selectedTxIds.has(Number(tx.id)) ? 'checked' : '';
-
                 const statusBadge = isApproved
                     ? '<span class="badge bg-success mb-1">已覆核</span>'
                     : '<span class="badge bg-warning text-dark mb-1">異常</span>';
 
-                const actionBtn = isApproved
+                const toggleBtn = isApproved
                     ? `<button type="button" class="btn btn-sm btn-outline-warning text-dark py-0 px-1 fw-bold" onclick="window.revertAbnormalTx('${safeId}')">取消已覆核</button>`
                     : `<button type="button" class="btn btn-sm btn-success py-0 px-1 fw-bold" onclick="window.approveAbnormalTx('${safeId}')">已覆核</button>`;
 
@@ -336,7 +322,7 @@
                         </td>
                         <td class="text-nowrap">
                             <div class="d-flex flex-column gap-1">
-                                ${actionBtn}
+                                ${toggleBtn}
                                 <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="window.switchTab?.('ctrl-history')">覆核頁</button>
                             </div>
                         </td>
@@ -345,96 +331,35 @@
             }).join('');
         }
 
+        hoBody.querySelectorAll('.abn-ho-chk').forEach(chk => {
+            chk.addEventListener('change', () => {
+                const id = String(chk.getAttribute('data-id') || '');
+                if (!id) return;
+                if (chk.checked) selectedHoIds.add(id);
+                else selectedHoIds.delete(id);
+                updateSelectedLabels();
+            });
+        });
+
         txBody.querySelectorAll('.abn-tx-chk').forEach(chk => {
             chk.addEventListener('change', () => {
                 const id = Number(chk.getAttribute('data-id'));
+                if (!id) return;
                 if (chk.checked) selectedTxIds.add(id);
                 else selectedTxIds.delete(id);
-                updateSelectedTxLabel();
+                updateSelectedLabels();
             });
         });
-        updateSelectedTxLabel();
+
+        updateSelectedLabels();
     }
 
-    async function applyTxReviewChange(txList, targetStatus, extraNote = '') {
-        if (isAbnormalActionBusy || !Array.isArray(txList) || !txList.length) return;
-        isAbnormalActionBusy = true;
-        const op = getOperatorInfo();
-
-        try {
-            for (const tx of txList) {
-                const txId = Number(tx.id);
-                const curStatus = getTxCurrentAbnormalStatus(tx);
-                const curReason = String(tx.review_reason || '').trim();
-
-                if (targetStatus === '已覆核') {
-                    if (!prevTxStateMap.has(txId)) {
-                        prevTxStateMap.set(txId, {
-                            status: curStatus || '異常',
-                            reason: curReason
-                        });
-                    }
-                    const annotatedReason = buildApprovedReasonWithAudit(curReason, extraNote);
-                    await API.post('updateCtrlReviewStatus', {
-                        ids: [txId],
-                        review_status: '已覆核',
-                        review_reason: annotatedReason,
-                        station: getCurrentStationName(),
-                        operator_id: op.empId,
-                        operator_name: op.name
-                    });
-                } else {
-                    const prev = prevTxStateMap.get(txId);
-                    const restoredStatus = (prev && prev.status && prev.status !== '已覆核') ? prev.status : '異常';
-                    const restoredReason = prev
-                        ? stripApprovedAuditSuffix(prev.reason)
-                        : stripApprovedAuditSuffix(curReason);
-                    prevTxStateMap.delete(txId);
-
-                    await API.post('updateCtrlReviewStatus', {
-                        ids: [txId],
-                        review_status: restoredStatus,
-                        review_reason: restoredReason,
-                        station: getCurrentStationName(),
-                        operator_id: op.empId,
-                        operator_name: op.name
-                    });
-                }
-            }
-
-            selectedTxIds.clear();
-            await fetchAndRenderAbnormalList();
-            await window.refreshHandoverReviewBanner?.();
-            await Swal.fire({
-                icon: 'success',
-                title: targetStatus === '已覆核' ? '已標記為已覆核並加註處理資訊' : '已取消已覆核並恢復前一個狀態',
-                timer: 1200,
-                showConfirmButton: false
-            });
-        } catch (err) {
-            await Swal.fire('更新失敗', err.message || '無法更新異常狀態', 'error');
-        } finally {
-            isAbnormalActionBusy = false;
-        }
-    }
-
-    window.approveAbnormalTx = async function (txId) {
-        const tx = cachedAbnormalTx.find(r => String(r.id) === String(txId));
-        if (!tx) return;
-        const batchNote = String(document.getElementById('abnBatchNoteInput')?.value || '').trim();
-        await applyTxReviewChange([tx], '已覆核', batchNote);
-    };
-
-    window.revertAbnormalTx = async function (txId) {
-        const tx = cachedAbnormalTx.find(r => String(r.id) === String(txId));
-        if (!tx) return;
-        await applyTxReviewChange([tx], '恢復前狀態', '');
-    };
-
-    async function persistHandoverAbnormalChange(hoItem, nextDone, nextReasonText) {
+    async function persistHandoverSingleChange(hoItem, nextDone, nextReasonText) {
         const ho = hoItem.rawHo;
+        const op = getOperatorInfo();
+        const nextStatus = nextDone ? '已完成' : '異常';
         const station = String(ho.station || getCurrentStationName() || '').trim();
-        const fromEmpId = String(ho.handover_emp_id || getOperatorInfo().empId || '').trim();
+        const fromEmpId = String(ho.handover_emp_id || op.empId || '').trim();
         const toEmpId = String(ho.receiver_emp_id || '').trim();
 
         const updatedSnap = Array.isArray(ho.snapshot)
@@ -444,11 +369,11 @@
                 const act = (s.actual_qty !== undefined && s.actual_qty !== null && s.actual_qty !== '')
                     ? Number(s.actual_qty)
                     : theo;
-                const hasItemDiff = act !== theo || String(s.abnormal_reason || '').trim() !== '';
-                return hasItemDiff
+                const hasDiff = act !== theo || String(s.abnormal_reason || '').trim() !== '';
+                return hasDiff
                     ? {
                         ...s,
-                        abnormal_status: nextDone ? '已完成' : '異常',
+                        abnormal_status: nextStatus,
                         abnormal_reason: nextReasonText
                     }
                     : s;
@@ -471,32 +396,41 @@
         }
 
         ho.abnormal_handover_reason = nextReasonText;
-        ho.abnormal_review_status = nextDone ? '已完成' : '異常';
+        ho.abnormal_review_status = nextStatus;
         ho.snapshot = updatedSnap;
     }
 
-    window.approveAbnormalHandover = async function (hoId) {
-        if (isAbnormalActionBusy) return;
-        const rawHo = cachedHandovers.find(h => String(h.id) === String(hoId));
-        const parsed = extractHandoverReasonAndStatus(rawHo);
-        if (!parsed) return;
-
+    async function applyHandoverBatchChange(hoItems, targetMode, extraNote = '') {
+        if (isAbnormalActionBusy || !Array.isArray(hoItems) || !hoItems.length) return;
         isAbnormalActionBusy = true;
+
         try {
-            const key = String(parsed.id);
-            if (!prevHoStateMap.has(key)) {
-                prevHoStateMap.set(key, {
-                    status: parsed.abnormalStatus || '異常',
-                    reason: parsed.reasonText || ''
-                });
+            for (const parsed of hoItems) {
+                const key = String(parsed.id);
+                if (targetMode === '已完成') {
+                    if (!prevHoStateMap.has(key)) {
+                        prevHoStateMap.set(key, {
+                            status: parsed.abnormalStatus || '異常',
+                            reason: parsed.reasonText || ''
+                        });
+                    }
+                    const annotated = buildAnnotatedReason(parsed.reasonText, extraNote, '已完成');
+                    await persistHandoverSingleChange(parsed, true, annotated);
+                } else {
+                    const prev = prevHoStateMap.get(key);
+                    const restored = prev
+                        ? stripAuditSuffix(prev.reason)
+                        : stripAuditSuffix(parsed.reasonText);
+                    prevHoStateMap.delete(key);
+                    await persistHandoverSingleChange(parsed, false, restored);
+                }
             }
-            const extraNote = String(document.getElementById('abnBatchNoteInput')?.value || '').trim();
-            const annotatedReason = buildCompletedReasonWithAudit(parsed.reasonText, extraNote);
-            await persistHandoverAbnormalChange(parsed, true, annotatedReason);
+
+            selectedHoIds.clear();
             renderAbnormalLists();
             await Swal.fire({
                 icon: 'success',
-                title: '交接班異常已標記為已完成',
+                title: targetMode === '已完成' ? '交接班異常已標記為已完成' : '已取消已完成並恢復前一個狀態',
                 timer: 1200,
                 showConfirmButton: false
             });
@@ -505,36 +439,96 @@
         } finally {
             isAbnormalActionBusy = false;
         }
-    };
+    }
 
-    window.revertAbnormalHandover = async function (hoId) {
-        if (isAbnormalActionBusy) return;
+    window.approveAbnormalHandover = async function (hoId) {
         const rawHo = cachedHandovers.find(h => String(h.id) === String(hoId));
         const parsed = extractHandoverReasonAndStatus(rawHo);
         if (!parsed) return;
+        const extraNote = String(document.getElementById('abnBatchHoNoteInput')?.value || '').trim();
+        await applyHandoverBatchChange([parsed], '已完成', extraNote);
+    };
 
+    window.revertAbnormalHandover = async function (hoId) {
+        const rawHo = cachedHandovers.find(h => String(h.id) === String(hoId));
+        const parsed = extractHandoverReasonAndStatus(rawHo);
+        if (!parsed) return;
+        await applyHandoverBatchChange([parsed], '恢復前狀態', '');
+    };
+
+    async function applyTxReviewChange(txList, targetStatus, extraNote = '') {
+        if (isAbnormalActionBusy || !Array.isArray(txList) || !txList.length) return;
         isAbnormalActionBusy = true;
-        try {
-            const key = String(parsed.id);
-            const prev = prevHoStateMap.get(key);
-            const restoredReason = prev
-                ? stripCompletedAuditSuffix(prev.reason)
-                : stripCompletedAuditSuffix(parsed.reasonText);
-            prevHoStateMap.delete(key);
+        const op = getOperatorInfo();
 
-            await persistHandoverAbnormalChange(parsed, false, restoredReason);
-            renderAbnormalLists();
+        try {
+            for (const tx of txList) {
+                const txId = Number(tx.id);
+                const curStatus = getTxCurrentAbnormalStatus(tx);
+                const curReason = String(tx.review_reason || '').trim();
+
+                if (targetStatus === '已覆核') {
+                    if (!prevTxStateMap.has(txId)) {
+                        prevTxStateMap.set(txId, {
+                            status: curStatus || '異常',
+                            reason: curReason
+                        });
+                    }
+                    const annotatedReason = buildAnnotatedReason(curReason, extraNote, '已覆核');
+                    await API.post('updateCtrlReviewStatus', {
+                        ids: [txId],
+                        review_status: '已覆核',
+                        review_reason: annotatedReason,
+                        station: getCurrentStationName(),
+                        operator_id: op.empId,
+                        operator_name: op.name
+                    });
+                } else {
+                    const prev = prevTxStateMap.get(txId);
+                    const restoredStatus = (prev && prev.status && prev.status !== '已覆核') ? prev.status : '異常';
+                    const restoredReason = prev
+                        ? stripAuditSuffix(prev.reason)
+                        : stripAuditSuffix(curReason);
+                    prevTxStateMap.delete(txId);
+
+                    await API.post('updateCtrlReviewStatus', {
+                        ids: [txId],
+                        review_status: restoredStatus,
+                        review_reason: restoredReason,
+                        station: getCurrentStationName(),
+                        operator_id: op.empId,
+                        operator_name: op.name
+                    });
+                }
+            }
+
+            selectedTxIds.clear();
+            await fetchAndRenderAbnormalList();
+            await window.refreshHandoverReviewBanner?.();
             await Swal.fire({
                 icon: 'success',
-                title: '已取消已完成並恢復前一個狀態',
+                title: targetStatus === '已覆核' ? '管制藥異常已標記為已覆核' : '已取消已覆核並恢復前一個狀態',
                 timer: 1200,
                 showConfirmButton: false
             });
         } catch (err) {
-            await Swal.fire('還原失敗', err.message || '無法恢復交接班異常狀態', 'error');
+            await Swal.fire('更新失敗', err.message || '無法更新管制藥異常狀態', 'error');
         } finally {
             isAbnormalActionBusy = false;
         }
+    }
+
+    window.approveAbnormalTx = async function (txId) {
+        const tx = cachedAbnormalTx.find(r => String(r.id) === String(txId));
+        if (!tx) return;
+        const extraNote = String(document.getElementById('abnBatchTxNoteInput')?.value || '').trim();
+        await applyTxReviewChange([tx], '已覆核', extraNote);
+    };
+
+    window.revertAbnormalTx = async function (txId) {
+        const tx = cachedAbnormalTx.find(r => String(r.id) === String(txId));
+        if (!tx) return;
+        await applyTxReviewChange([tx], '恢復前狀態', '');
     };
 
     async function fetchAndRenderAbnormalList() {
@@ -590,6 +584,7 @@
         if (sEl) sEl.value = '';
         if (eEl) eEl.value = '';
         if (stEl && !stEl.value) stEl.value = '全部';
+        selectedHoIds.clear();
         selectedTxIds.clear();
         await fetchAndRenderAbnormalList();
     };
@@ -609,12 +604,57 @@
         });
         document.getElementById('abnKeywordInput')?.addEventListener('input', renderAbnormalLists);
 
+        // 左半：交接班異常全選／全取／批次處理
+        document.getElementById('abnSelectAllHoBtn')?.addEventListener('click', () => {
+            document.querySelectorAll('#abnHandoverListBody .abn-ho-chk').forEach(chk => {
+                chk.checked = true;
+                const id = String(chk.getAttribute('data-id') || '');
+                if (id) selectedHoIds.add(id);
+            });
+            updateSelectedLabels();
+        });
+
+        document.getElementById('abnDeselectAllHoBtn')?.addEventListener('click', () => {
+            document.querySelectorAll('#abnHandoverListBody .abn-ho-chk').forEach(chk => {
+                chk.checked = false;
+            });
+            selectedHoIds.clear();
+            updateSelectedLabels();
+        });
+
+        document.getElementById('abnBatchDoneHoBtn')?.addEventListener('click', async () => {
+            if (!selectedHoIds.size) {
+                await Swal.fire('請先勾選紀錄', '請先勾選要標記「已完成」的交接班異常', 'warning');
+                return;
+            }
+            const targets = cachedHandovers
+                .filter(h => selectedHoIds.has(String(h.id)))
+                .map(extractHandoverReasonAndStatus)
+                .filter(Boolean);
+            const extraNote = String(document.getElementById('abnBatchHoNoteInput')?.value || '').trim();
+            await applyHandoverBatchChange(targets, '已完成', extraNote);
+        });
+
+        document.getElementById('abnBatchUndoHoBtn')?.addEventListener('click', async () => {
+            if (!selectedHoIds.size) {
+                await Swal.fire('請先勾選紀錄', '請先勾選要「取消已完成」的交接班異常', 'warning');
+                return;
+            }
+            const targets = cachedHandovers
+                .filter(h => selectedHoIds.has(String(h.id)))
+                .map(extractHandoverReasonAndStatus)
+                .filter(Boolean);
+            await applyHandoverBatchChange(targets, '恢復前狀態', '');
+        });
+
+        // 右半：管制藥異常全選／全取／批次處理
         document.getElementById('abnSelectAllTxBtn')?.addEventListener('click', () => {
             document.querySelectorAll('#abnTxListBody .abn-tx-chk').forEach(chk => {
                 chk.checked = true;
-                selectedTxIds.add(Number(chk.getAttribute('data-id')));
+                const id = Number(chk.getAttribute('data-id'));
+                if (id) selectedTxIds.add(id);
             });
-            updateSelectedTxLabel();
+            updateSelectedLabels();
         });
 
         document.getElementById('abnDeselectAllTxBtn')?.addEventListener('click', () => {
@@ -622,22 +662,22 @@
                 chk.checked = false;
             });
             selectedTxIds.clear();
-            updateSelectedTxLabel();
+            updateSelectedLabels();
         });
 
         document.getElementById('abnBatchApproveTxBtn')?.addEventListener('click', async () => {
             if (!selectedTxIds.size) {
-                await Swal.fire('請先勾選紀錄', '請先勾選要標記已覆核的 LOG 紀錄', 'warning');
+                await Swal.fire('請先勾選紀錄', '請先勾選要標記「已覆核」的管制藥異常', 'warning');
                 return;
             }
             const targets = cachedAbnormalTx.filter(tx => selectedTxIds.has(Number(tx.id)));
-            const extraNote = String(document.getElementById('abnBatchNoteInput')?.value || '').trim();
+            const extraNote = String(document.getElementById('abnBatchTxNoteInput')?.value || '').trim();
             await applyTxReviewChange(targets, '已覆核', extraNote);
         });
 
         document.getElementById('abnBatchRevertTxBtn')?.addEventListener('click', async () => {
             if (!selectedTxIds.size) {
-                await Swal.fire('請先勾選紀錄', '請先勾選要取消已覆核的 LOG 紀錄', 'warning');
+                await Swal.fire('請先勾選紀錄', '請先勾選要「取消已覆核」的管制藥異常', 'warning');
                 return;
             }
             const targets = cachedAbnormalTx.filter(tx => selectedTxIds.has(Number(tx.id)));
