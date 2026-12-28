@@ -280,70 +280,22 @@ window.syncCtrlWorkLockUI = function(
     overlayIds = ['ctrlSystemLockOverlay1', 'ctrlSystemLockOverlay2'],
     messageIds = ['ctrlLockMessage1', 'ctrlLockMessage2']
 ) {
-    const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
-    const isExemptStation = station === '急診藥局' || station === '調配藥局';
-
-    if (isExemptStation) {
-        window.keyCustodyLocked = false;
-        overlayIds.forEach((id) => {
-            const el = document.getElementById(id);
-            if (el) el.classList.add('hidden');
-        });
-        return true;
-    }
-
-    const isKeyLocked = typeof window.evaluateKeyLockForStation === 'function'
-        ? window.evaluateKeyLockForStation(station)
-        : false;
-
-    const status = window.ctrlSystemStatus || 'LOCKED_PRE';
-    const isLocked = isKeyLocked || (status !== 'OPEN');
-
-    let message = '⚠️ 目前尚未完成「開門班」交接確認，請先完成交接後再作業。';
-    if (isKeyLocked) {
-        message = '🔒 已完成保管鑰匙交接：調劑作業已鎖定／退藥作業已鎖定，需完成開門班作業才可啟用。';
-    } else if (status === 'LOCKED_POST') {
-        message = '⛔ 最新一筆交接為「關門班」，需先完成「開門班」交接確認始可作業。';
-    }
-
+    window.keyCustodyLocked = false;
     overlayIds.forEach((id) => {
         const el = document.getElementById(id);
-        if (el) el.classList.toggle('hidden', !isLocked);
+        if (el) el.classList.add('hidden');
     });
-
     messageIds.forEach((id) => {
         const el = document.getElementById(id);
-        if (el) el.innerText = message;
+        if (el) el.innerText = '';
     });
-
-    return !isLocked;
+    return true;
 };
 
-window.ensureCtrlOperationUnlocked = async function(actionLabel = '管制藥作業') {
-    const station = (window.currentUser?.station || document.getElementById('stationSelect')?.value || '').trim();
-    if (station === '急診藥局' || station === '調配藥局') {
-        return true;
-    }
-
-    const isUnlocked = window.syncCtrlWorkLockUI();
-    if (isUnlocked) return true;
-
-    const isKeyLocked = typeof window.evaluateKeyLockForStation === 'function'
-        ? window.evaluateKeyLockForStation(station)
-        : false;
-
-    const msg = isKeyLocked
-        ? '目前已完成保管鑰匙交接（調劑作業已鎖定／退藥作業已鎖定），需完成開門班作業才能執行' + actionLabel + '。'
-        : (window.ctrlSystemStatus === 'LOCKED_POST'
-            ? '目前最新一筆交接為「關門班」，需先完成「開門班」交接確認才能執行' + actionLabel + '。'
-            : '目前尚未完成「開門班」交接確認，請先完成交接才能執行' + actionLabel + '。');
-
-    if (typeof Swal !== 'undefined') {
-        await Swal.fire('作業已鎖定', msg, 'warning');
-    } else {
-        alert(msg);
-    }
-    return false;
+window.ensureCtrlOperationUnlocked = async function() {
+    window.keyCustodyLocked = false;
+    window.syncCtrlWorkLockUI();
+    return true;
 };
 
 async function handleLogin() {
