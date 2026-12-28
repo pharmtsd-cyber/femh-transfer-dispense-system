@@ -1821,7 +1821,7 @@
                     </div>
                 </div>
 
-                <!-- 異常清單（請放在 .content-area 裡面） -->
+                <!-- 異常清單 -->
                 <div id="content-abnormal-list" class="hidden">
                     <div class="card academic-card p-3 p-md-4 bg-white border-danger border-2">
                         <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
@@ -1831,11 +1831,19 @@
 
                         <div class="p-3 bg-light border rounded mb-3">
                             <div class="row g-2 align-items-end">
-                                <div class="col-md-3">
+                                <div class="col-md-2">
+                                    <label for="abnStatusFilter" class="small fw-bold">異常處理狀態</label>
+                                    <select class="form-select form-select-sm fw-bold" id="abnStatusFilter">
+                                        <option value="全部" selected>全部狀態</option>
+                                        <option value="異常">異常（待處理）</option>
+                                        <option value="已覆核">已覆核</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
                                     <label for="abnStartDateTime" class="small fw-bold">開始時間（留空不限）</label>
                                     <input type="datetime-local" step="1" class="form-control form-control-sm font-monospace" id="abnStartDateTime">
                                 </div>
-                                <div class="col-md-3">
+                                <div class="col-md-2">
                                     <label for="abnEndDateTime" class="small fw-bold">結束時間（留空不限）</label>
                                     <input type="datetime-local" step="1" class="form-control form-control-sm font-monospace" id="abnEndDateTime">
                                 </div>
@@ -1850,6 +1858,19 @@
                             </div>
                         </div>
 
+                        <div class="d-flex flex-wrap justify-content-between align-items-center p-2 mb-3 bg-white border border-danger rounded gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-dark" id="abnSelectAllTxBtn">☑️ 全選 LOG</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="abnDeselectAllTxBtn">⬜ 全取</button>
+                                <span class="small fw-bold text-danger" id="abnSelectedTxCountLabel">已選 0 筆 LOG</span>
+                            </div>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <input type="text" class="form-control form-control-sm" id="abnBatchNoteInput" placeholder="覆核補充原因／備註（選填）" style="width: 220px;">
+                                <button type="button" class="btn btn-sm btn-success fw-bold" id="abnBatchApproveTxBtn">✅ 批次標記已覆核</button>
+                                <button type="button" class="btn btn-sm btn-warning text-dark fw-bold" id="abnBatchRevertTxBtn">↩️ 取消已覆核（恢復前狀態）</button>
+                            </div>
+                        </div>
+
                         <div class="row g-3">
                             <div class="col-lg-6">
                                 <div class="card border-warning h-100">
@@ -1861,11 +1882,11 @@
                                         <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 small">
                                             <thead class="table-light sticky-top">
                                                 <tr>
-                                                    <th style="width:20%;">時間</th>
+                                                    <th style="width:18%;">時間</th>
                                                     <th style="width:14%;">班別／狀態</th>
-                                                    <th style="width:18%;">交／接班</th>
-                                                    <th class="text-start">異常理由</th>
-                                                    <th style="width:10%;">操作</th>
+                                                    <th style="width:16%;">交／接班</th>
+                                                    <th class="text-start">異常原因（含處理人／時間）</th>
+                                                    <th style="width:18%;">操作</th>
                                                 </tr>
                                             </thead>
                                             <tbody id="abnHandoverListBody">
@@ -1886,15 +1907,16 @@
                                         <table class="table table-bordered table-hover table-sm text-center align-middle mb-0 small">
                                             <thead class="table-light sticky-top">
                                                 <tr>
-                                                    <th style="width:20%;">時間</th>
-                                                    <th class="text-start" style="width:26%;">項目／藥品</th>
-                                                    <th style="width:10%;">數量</th>
-                                                    <th class="text-start">異常原因／覆核</th>
-                                                    <th style="width:11%;">操作</th>
+                                                    <th style="width:34px;">選</th>
+                                                    <th style="width:17%;">時間</th>
+                                                    <th class="text-start" style="width:23%;">項目／藥品</th>
+                                                    <th style="width:8%;">數量</th>
+                                                    <th class="text-start">異常原因（含處理人／時間）</th>
+                                                    <th style="width:18%;">操作</th>
                                                 </tr>
                                             </thead>
                                             <tbody id="abnTxListBody">
-                                                <tr><td colspan="5" class="text-muted py-4">載入中...</td></tr>
+                                                <tr><td colspan="6" class="text-muted py-4">載入中...</td></tr>
                                             </tbody>
                                         </table>
                                     </div>
