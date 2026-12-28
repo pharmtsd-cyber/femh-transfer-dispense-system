@@ -371,6 +371,7 @@ async function handleLogin() {
         document.getElementById('navCtrlListSetupTab')?.classList.toggle('hidden', !isAdmin);
         document.getElementById('navUnitSetupTab')?.classList.toggle('hidden', !isAdmin);
         document.getElementById('navWorkItemSetupTab')?.classList.toggle('hidden', !isAdmin);
+        document.getElementById('navAbnormalListTab')?.classList.toggle('hidden', hideForStoreOnly);
 
         document.getElementById('headerUserInfo').classList.remove('hidden');
         document.getElementById('headerRealtimeBalanceBtn')?.classList.remove('hidden');
@@ -513,5 +514,9 @@ window.switchTab = async function(tabName) {
 
     if (targetTab === 'transfer-stats') {
         await window.initTransferStatsView?.();
+    }
+
+    if (targetTab === 'abnormal-list') {
+    await window.initAbnormalListView?.();
     }
 };
