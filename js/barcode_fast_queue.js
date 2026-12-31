@@ -5,15 +5,15 @@
         '／': '/', '．': '.', '，': ',', '（': '(', '）': ')'
     };
 
-// 強制保留英數與條碼／批價符號（A-Z, 0-9, *, #, ;, +, -, /, ., :, _, (, )），剔除中文、注音、全形與空白
+// 強制保留英數與條碼／批價符號（A-Z, 0-9, *, +, ;, -, /, ., :, _, (, )），剔除中文、注音、全形與空白
     function sanitizeAlphanumericBarcode(raw) {
         let s = String(raw ?? '');
         s = s.replace(/[；：－＿＊＋／．，（）]/g, ch => FULL_TO_HALF_MAP[ch] || ch);
         s = s.replace(/[Ａ-Ｚａ-ｚ０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
         // 移除注音符號與聲調
         s = s.replace(/[\u3105-\u312F\u02CA\u02C7\u02CB\u02D9]/g, '');
-        // 轉大寫並保留英數、分號與合法條碼/批價符號（包含 * 與 #）
-        s = s.toUpperCase().replace(/[^A-Z0-9;*#+\-/.:_()]/g, '');
+        // 轉大寫並保留英數、分號與合法條碼/批價符號（包含 * 與 +）
+        s = s.toUpperCase().replace(/[^A-Z0-9;*+\-/.:_()]/g, '');
         // 依分號切段後移除每一段的空白，保留單一分號分隔
         const segments = s.split(';').map(seg => seg.replace(/\s+/g, '').trim());
         return segments.join(';').replace(/;{2,}/g, ';').trim();
