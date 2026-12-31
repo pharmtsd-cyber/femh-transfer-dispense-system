@@ -12,11 +12,11 @@
         s = s.replace(/[Ａ-Ｚａ-ｚ０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
         // 移除注音符號與聲調
         s = s.replace(/[\u3105-\u312F\u02CA\u02C7\u02CB\u02D9]/g, '');
-        // 轉大寫並只保留英數與合法條碼/批價符號
+        // 轉大寫並保留英數、分號與合法條碼/批價符號
         s = s.toUpperCase().replace(/[^A-Z0-9;*+\-/.:_()]/g, '');
-        // 依分號切段後移除每一段的空白，並去除多餘連續分號
+        // 依分號切段後移除每一段的空白，保留單一分號分隔
         const segments = s.split(';').map(seg => seg.replace(/\s+/g, '').trim());
-        return segments.join(';').replace(/;{2,}/g, ';').replace(/^;+|;+$/g, '').trim();
+        return segments.join(';').replace(/;{2,}/g, ';').trim();
     }
 
     // 處理「同時間刷到兩次」黏成同一字串的情況，拆出第一筆完整條碼與是否偵測到雙刷
