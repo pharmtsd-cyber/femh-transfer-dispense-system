@@ -1067,8 +1067,11 @@
                                         <input type="text" class="form-control form-control-sm" id="ctrlManualPrescribeNo" placeholder="輸入領藥號">
                                     </div>
                                     <div class="mb-2">
-                                        <label for="ctrlManualQtyInput" class="form-label small fw-bold text-danger mb-1">調劑數量（輸入後按 Enter 送出）</label>
-                                        <input type="number" class="form-control border-danger" id="ctrlManualQtyInput" placeholder="輸入數量按 Enter" min="1">
+                                        <label for="ctrlManualQtyInput" class="form-label small fw-bold text-danger mb-1">調劑數量（輸入後按 Enter 或點確認）</label>
+                                        <div class="input-group">
+                                            <input type="number" class="form-control border-danger" id="ctrlManualQtyInput" placeholder="輸入數量" min="1">
+                                            <button type="button" class="btn btn-danger fw-bold" id="ctrlManualQtySubmitBtn">✅ 確認調劑</button>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -1216,8 +1219,11 @@
                                         <input type="text" class="form-control form-control-sm" id="ctrlRetBarcodeReturnNo" placeholder="退藥單號">
                                     </div>
                                     <div class="mb-2">
-                                        <label for="ctrlRetBarcodeQty" class="form-label small fw-bold mb-1" style="color: #c2410c;">退藥數量（預設條碼數量，可修改後按 Enter 送出）</label>
-                                        <input type="number" class="form-control" style="border-color: #ea580c;" id="ctrlRetBarcodeQty" placeholder="退藥數量按 Enter" min="1">
+                                        <label for="ctrlRetBarcodeQty" class="form-label small fw-bold mb-1" style="color: #c2410c;">退藥數量（預設條碼數量，可修改後送出）</label>
+                                        <div class="input-group">
+                                            <input type="number" class="form-control" style="border-color: #ea580c;" id="ctrlRetBarcodeQty" placeholder="輸入退藥數量" min="1">
+                                            <button type="button" class="btn btn-warning text-dark fw-bold" id="ctrlRetBarcodeSubmitBtn">✅ 確認退藥</button>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -1246,8 +1252,11 @@
                                         <input type="text" class="form-control form-control-sm" id="ctrlRetManualReturnNo" placeholder="退藥單號">
                                     </div>
                                     <div class="mb-2">
-                                        <label for="ctrlRetManualQtyInput" class="form-label small fw-bold mb-1" style="color: #c2410c;">退藥數量（輸入後按 Enter 送出）</label>
-                                        <input type="number" class="form-control" style="border-color: #ea580c;" id="ctrlRetManualQtyInput" placeholder="退藥數量按 Enter" min="1">
+                                        <label for="ctrlRetManualQtyInput" class="form-label small fw-bold mb-1" style="color: #c2410c;">退藥數量（輸入後按 Enter 或點確認）</label>
+                                        <div class="input-group">
+                                            <input type="number" class="form-control" style="border-color: #ea580c;" id="ctrlRetManualQtyInput" placeholder="輸入退藥數量" min="1">
+                                            <button type="button" class="btn btn-warning text-dark fw-bold" id="ctrlRetManualQtySubmitBtn">✅ 確認退藥</button>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
