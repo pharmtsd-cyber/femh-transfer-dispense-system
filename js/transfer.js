@@ -1091,7 +1091,7 @@
         window.focusTransferInitialInput();
     };
 
-document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('DOMContentLoaded', () => {
         captureFullDeptSnapshotIfValid(document.getElementById('outDept'));
 
         syncAllowCtrlBarcodeUI(false);
@@ -1302,13 +1302,18 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        document.getElementById('manualQtyInput')?.addEventListener('keydown', async (e) => {
-            if (e.key !== 'Enter') return;
-            e.preventDefault();
+        async function handleManualTransferSubmit() {
             if (isTransferSubmitting) return;
-            const qty = parseInt(e.target.value, 10);
-            if (!selectedTransferDrug || isNaN(qty) || qty <= 0) return;
+            const qtyInp = document.getElementById('manualQtyInput');
+            const submitBtn = document.getElementById('manualQtySubmitBtn');
+            const qty = parseInt(qtyInp?.value, 10);
+            if (!selectedTransferDrug || isNaN(qty) || qty <= 0) {
+                await Swal.fire('數量無效', '請輸入大於 0 的調撥數量', 'warning');
+                qtyInp?.focus();
+                return;
+            }
             const wasPiReturn = transferWorkType === 'pi_return';
+            if (submitBtn) submitBtn.disabled = true;
             try {
                 const res = await submitTransferRecord({ drug: selectedTransferDrug, qty, inputMode: '手動' });
                 resetManualTransferFields();
@@ -1321,8 +1326,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             } catch (err) {
                 await Swal.fire('調撥失敗', err.message || '寫入失敗', 'error');
+            } finally {
+                if (submitBtn) submitBtn.disabled = false;
             }
+        }
+
+        document.getElementById('manualQtyInput')?.addEventListener('keydown', async (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            await handleManualTransferSubmit();
         });
+        document.getElementById('manualQtySubmitBtn')?.addEventListener('click', handleManualTransferSubmit);
 
         const barInp = document.getElementById('barcodeInput');
         const barHost = document.getElementById('barcodeSection');
@@ -1447,14 +1461,19 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        document.getElementById('transferBarcodeQty')?.addEventListener('keydown', async (e) => {
-            if (e.key !== 'Enter') return;
-            e.preventDefault();
+        async function handleBarcodeTransferQtySubmit() {
             if (isTransferSubmitting) return;
             if (!parsedTransferBarcodeData?.drug) return;
-            const qty = parseInt(e.target.value, 10);
-            if (isNaN(qty) || qty <= 0) return;
+            const qtyInp = document.getElementById('transferBarcodeQty');
+            const submitBtn = document.getElementById('transferBarcodeSubmitBtn');
+            const qty = parseInt(qtyInp?.value, 10);
+            if (isNaN(qty) || qty <= 0) {
+                await Swal.fire('數量無效', '請輸入大於 0 的調撥數量', 'warning');
+                qtyInp?.focus();
+                return;
+            }
 
+            if (submitBtn) submitBtn.disabled = true;
             transferScanLock?.lock('調撥紀錄寫入中...');
             try {
                 const res = await submitTransferRecord({
@@ -1473,9 +1492,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             } catch (err) {
                 transferScanLock?.unlock({ clearInput: false, focusInput: false });
-                setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
+                setTimeout(() => { qtyInp?.focus(); qtyInp?.select?.(); }, 0);
                 await Swal.fire('調撥失敗', err.message || '寫入失敗', 'error');
+            } finally {
+                if (submitBtn) submitBtn.disabled = false;
             }
+        }
+
+        document.getElementById('transferBarcodeQty')?.addEventListener('keydown', async (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            await handleBarcodeTransferQtySubmit();
         });
+        document.getElementById('transferBarcodeSubmitBtn')?.addEventListener('click', handleBarcodeTransferQtySubmit);
     });
 })();
