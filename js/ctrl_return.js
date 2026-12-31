@@ -196,21 +196,21 @@
             (pc && String(d?.price_code || '').trim().toUpperCase() === pc)
         );
     }
-    
+
     function resolveBothSidesBalanceHtml(r) {
         if (!r || r.record_status === '已作廢') return '-';
         if (!isCtrlDrugForBalance(r)) return '-';
-    
+
         const balMap =
             (typeof r.balances === 'object' && r.balances) ||
             (typeof r.balances_by_station === 'object' && r.balances_by_station) ||
             (typeof r.stationBalances === 'object' && r.stationBalances) ||
             null;
-    
+
         const outDept = String(r.out_dept || '').trim();
         const inDept = String(r.in_dept || '').trim();
         const stName = String(r.station || '').trim();
-    
+
         const pickBal = (dept) => {
             if (!dept || isStoreStation(dept)) return null;
             if (balMap) {
@@ -229,12 +229,11 @@
             }
             return null;
         };
-    
+
         if (outDept && inDept && outDept !== inDept) {
             const outIsStore = isStoreStation(outDept);
             const inIsStore = isStoreStation(inDept);
-    
-            // 遇到藥品管理組時，不顯示藥品管理組結存量，只顯示另一個單位
+
             if (outIsStore && !inIsStore) {
                 const inBal = pickBal(inDept);
                 const inText = inBal !== null ? String(inBal) : '-';
@@ -244,7 +243,7 @@
                     </div>
                 `;
             }
-    
+
             if (inIsStore && !outIsStore) {
                 const outBal = pickBal(outDept);
                 const outText = outBal !== null ? String(outBal) : '-';
@@ -254,7 +253,7 @@
                     </div>
                 `;
             }
-    
+
             if (!outIsStore && !inIsStore) {
                 const outBal = pickBal(outDept);
                 const inBal = pickBal(inDept);
@@ -267,16 +266,16 @@
                     </div>
                 `;
             }
-    
+
             return '-';
         }
-    
+
         const targetSingle = !isStoreStation(stName)
             ? stName
             : (!isStoreStation(inDept) ? inDept : (!isStoreStation(outDept) ? outDept : ''));
-    
+
         if (!targetSingle) return '-';
-    
+
         const singleBal = pickBal(targetSingle);
         if (singleBal !== null) {
             return API.escapeHtml(String(singleBal));
@@ -964,14 +963,19 @@
             }
         });
 
-        document.getElementById('ctrlRetBarcodeQty')?.addEventListener('keydown', async (e) => {
-            if (e.key !== 'Enter') return;
-            e.preventDefault();
+        async function handleBarcodeReturnQtySubmit() {
             if (isReturnSubmitting) return;
             if (!parsedRetBarcodeData?.drug) return;
-            const qty = parseInt(e.target.value, 10);
-            if (isNaN(qty) || qty <= 0) return;
+            const qtyInp = document.getElementById('ctrlRetBarcodeQty');
+            const submitBtn = document.getElementById('ctrlRetBarcodeSubmitBtn');
+            const qty = parseInt(qtyInp?.value, 10);
+            if (isNaN(qty) || qty <= 0) {
+                await Swal.fire('數量無效', '請輸入大於 0 的退藥數量', 'warning');
+                qtyInp?.focus();
+                return;
+            }
 
+            if (submitBtn) submitBtn.disabled = true;
             retScanLock?.lock('退藥紀錄寫入中...');
             try {
                 const res = await submitCtrlReturn({
@@ -991,10 +995,19 @@
                 }
             } catch (err) {
                 retScanLock?.unlock({ clearInput: false, focusInput: false });
-                setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
+                setTimeout(() => { qtyInp?.focus(); qtyInp?.select?.(); }, 0);
                 await Swal.fire('退藥失敗', err.message || '寫入失敗', 'error');
+            } finally {
+                if (submitBtn) submitBtn.disabled = false;
             }
+        }
+
+        document.getElementById('ctrlRetBarcodeQty')?.addEventListener('keydown', async (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            await handleBarcodeReturnQtySubmit();
         });
+        document.getElementById('ctrlRetBarcodeSubmitBtn')?.addEventListener('click', handleBarcodeReturnQtySubmit);
 
         const drugInp = document.getElementById('ctrlRetDrugSearchInput');
         const drugList = document.getElementById('ctrl-ret-autocomplete-list');
@@ -1058,12 +1071,17 @@
             }
         });
 
-        document.getElementById('ctrlRetManualQtyInput')?.addEventListener('keydown', async (e) => {
-            if (e.key !== 'Enter') return;
-            e.preventDefault();
+        async function handleManualReturnSubmit() {
             if (isReturnSubmitting) return;
-            const qty = parseInt(e.target.value, 10);
-            if (!selectedRetDrug || isNaN(qty) || qty <= 0) return;
+            const qtyInp = document.getElementById('ctrlRetManualQtyInput');
+            const submitBtn = document.getElementById('ctrlRetManualQtySubmitBtn');
+            const qty = parseInt(qtyInp?.value, 10);
+            if (!selectedRetDrug || isNaN(qty) || qty <= 0) {
+                await Swal.fire('數量無效', '請輸入大於 0 的退藥數量', 'warning');
+                qtyInp?.focus();
+                return;
+            }
+            if (submitBtn) submitBtn.disabled = true;
             try {
                 const res = await submitCtrlReturn({
                     drug: selectedRetDrug,
@@ -1080,7 +1098,16 @@
                 }
             } catch (err) {
                 await Swal.fire('退藥失敗', err.message || '寫入失敗', 'error');
+            } finally {
+                if (submitBtn) submitBtn.disabled = false;
             }
+        }
+
+        document.getElementById('ctrlRetManualQtyInput')?.addEventListener('keydown', async (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            await handleManualReturnSubmit();
         });
+        document.getElementById('ctrlRetManualQtySubmitBtn')?.addEventListener('click', handleManualReturnSubmit);
     });
 })();
