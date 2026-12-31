@@ -39,15 +39,27 @@
     }
 
     function sanitizeBarcodeText(raw) {
-        let s = String(raw || '');
-        const fullToHalfMap = {
-            '；': ';', '：': ':', '－': '-', '＿': '_', '＊': '*', '＋': '+',
-            '／': '/', '．': '.', '，': ',', '（': '(', '）': ')', ' ': ' '
+        if (window.BarcodeFastQueue?.sanitize) {
+            return window.BarcodeFastQueue.sanitize(raw);
+        }
+        return String(raw || '').toUpperCase().replace(/[^A-Z0-9;*+\-/.:_()]/g, '').trim();
+    }
+
+    function parseRetBarcodeSafe(rawBarcode) {
+        if (window.BarcodeFastQueue?.parseSegments) {
+            return window.BarcodeFastQueue.parseSegments(rawBarcode);
+        }
+        const clean = sanitizeBarcodeText(rawBarcode);
+        const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
+        return {
+            clean,
+            parts,
+            isBurstDuplicate: false,
+            patientNo: parts[0] || '',
+            codeCandidate: parts[1] || clean,
+            orderNo: parts[2] || '',
+            qtyCandidate: parts[3] || ''
         };
-        s = s.replace(/[；：－＿＊＋／．，（） ]/g, ch => fullToHalfMap[ch] || ch);
-        s = s.replace(/[Ａ-Ｚａ-ｚ０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
-        s = s.replace(/[\u3105-\u312F\u02CA\u02C7\u02CB\u02D9]/g, '');
-        return s.trim();
     }
 
     function isValidCalendarDate(yStr, mStr, dStr) {
@@ -60,9 +72,8 @@
     }
 
     function extractPrescribeDateFromBarcode(rawBarcode) {
-        const clean = sanitizeBarcodeText(rawBarcode);
+        const { clean, parts } = parseRetBarcodeSafe(rawBarcode);
         if (!clean) return '';
-        const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
 
         for (const seg of parts.slice(1)) {
             const mTs = seg.match(/^[A-Z](\d{4})(\d{2})(\d{2})\d{4,}$/i);
@@ -84,10 +95,9 @@
     }
 
     function findActiveCtrlDrugByCodeOrBarcode(rawBarcode) {
-        const clean = sanitizeBarcodeText(rawBarcode);
-        const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
+        const { clean, parts, codeCandidate } = parseRetBarcodeSafe(rawBarcode);
         const candidates = Array.from(new Set([
-            parts[1] || clean,
+            codeCandidate,
             clean,
             ...parts
         ].map(x => String(x || '').trim().toUpperCase()).filter(Boolean)));
@@ -96,7 +106,7 @@
 
         for (const cand of candidates) {
             const byBarcode = activeCtrlList.find(d =>
-                Array.isArray(d.barcodes) && d.barcodes.some(b => String(b.barcode || '').trim().toUpperCase() === cand)
+                Array.isArray(d.barcodes) && d.barcodes.some(b => sanitizeBarcodeText(b.barcode || '') === cand)
             );
             if (byBarcode) return byBarcode;
 
@@ -117,10 +127,9 @@
     }
 
     function isInAllMasterNonCtrl(rawBarcode) {
-        const clean = sanitizeBarcodeText(rawBarcode);
-        const parts = clean.split(';').map(p => p.trim()).filter(Boolean);
+        const { clean, parts, codeCandidate } = parseRetBarcodeSafe(rawBarcode);
         const candidates = Array.from(new Set([
-            parts[1] || clean,
+            codeCandidate,
             clean,
             ...parts
         ].map(x => String(x || '').trim().toUpperCase()).filter(Boolean)));
@@ -840,7 +849,21 @@
         });
 
         const barInp = document.getElementById('ctrlRetBarcodeInput');
+        const barHost = document.getElementById('ctrlRetBarcodeSection');
+        const retScanLock = window.BarcodeFastQueue?.createLock({
+            inputEl: barInp,
+            hostEl: barHost,
+            defaultText: '判讀條碼卡控中...'
+        });
+
+        if (barInp) {
+            barInp.setAttribute('inputmode', 'latin');
+            barInp.setAttribute('lang', 'en');
+            barInp.style.imeMode = 'disabled';
+        }
+
         barInp?.addEventListener('input', () => {
+            if (barInp.readOnly) return;
             const cleaned = sanitizeBarcodeText(barInp.value);
             if (barInp.value !== cleaned) {
                 barInp.value = cleaned;
@@ -850,62 +873,95 @@
         barInp?.addEventListener('keydown', async (e) => {
             if (e.key !== 'Enter') return;
             e.preventDefault();
-            if (isReturnSubmitting) return;
-            const raw = sanitizeBarcodeText(e.target.value);
+            if (isReturnSubmitting || barInp.readOnly) return;
+
+            const parsedBc = parseRetBarcodeSafe(e.target.value);
+            const raw = parsedBc.clean;
             if (!raw) return;
 
-            const found = findActiveCtrlDrugByCodeOrBarcode(raw);
-            if (!found) {
-                const msg = isInAllMasterNonCtrl(raw)
-                    ? `此品項非管制藥（「${API.escapeHtml(raw)}」），1-3 級管藥退藥僅限管制藥品項。`
-                    : `找不到管制藥條碼或代碼「${API.escapeHtml(raw)}」`;
-                await Swal.fire('非管制藥或查無品項', msg, 'warning');
-                setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
-                return;
-            }
+            let clearAfterUnlock = false;
+            let selectAfterUnlock = false;
+            let focusQtyAfterUnlock = false;
 
-            const canProceed = await window.checkDuplicateBarcodeBeforeProceed?.('ctrl-return', raw, {
-                inv_code: found.inv_code,
-                drug_name: found.drug_name || ''
-            });
-            if (canProceed === false) {
-                e.target.value = '';
-                setTimeout(() => { e.target.focus(); }, 0);
-                return;
-            }
+            const runParse = async () => {
+                if (parsedBc.isBurstDuplicate) {
+                    await Swal.fire({
+                        icon: 'info',
+                        title: '偵測到同時間刷入兩次相同條碼',
+                        html: `已自動拆出第一筆條碼進行判讀：<div class="font-monospace small mt-1">${API.escapeHtml(raw)}</div>`,
+                        timer: 1300,
+                        showConfirmButton: false
+                    });
+                }
 
-            const parts = raw.split(';').map(p => p.trim()).filter(Boolean);
-            const patientNo = parts[0] || '';
-            const prescribeNo = parts[2] || '';
-            const parsedQty = parseInt(parts[3] || '', 10);
-            const defaultQty = (!isNaN(parsedQty) && parsedQty > 0) ? parsedQty : 1;
-            const parsedPrescribeDate = extractPrescribeDateFromBarcode(raw) || getTaipeiDateStr(0);
+                const found = findActiveCtrlDrugByCodeOrBarcode(raw);
+                if (!found) {
+                    const msg = isInAllMasterNonCtrl(raw)
+                        ? `此品項非管制藥（「${API.escapeHtml(raw)}」），1-3 級管藥退藥僅限管制藥品項。`
+                        : `找不到管制藥條碼或代碼「${API.escapeHtml(raw)}」`;
+                    selectAfterUnlock = true;
+                    await Swal.fire('非管制藥或查無品項', msg, 'warning');
+                    return;
+                }
 
-            parsedRetBarcodeData = {
-                drug: found,
-                rawBarcode: raw,
-                patientNo,
-                prescribeNo,
-                prescribeDate: parsedPrescribeDate
+                const canProceed = await window.checkDuplicateBarcodeBeforeProceed?.('ctrl-return', raw, {
+                    inv_code: found.inv_code,
+                    drug_name: found.drug_name || ''
+                });
+                if (canProceed === false) {
+                    clearAfterUnlock = true;
+                    return;
+                }
+
+                const qtyNum = parseInt(parsedBc.qtyCandidate, 10);
+                const defaultQty = (!isNaN(qtyNum) && qtyNum > 0) ? qtyNum : 1;
+                const parsedPrescribeDate = extractPrescribeDateFromBarcode(raw) || getTaipeiDateStr(0);
+
+                parsedRetBarcodeData = {
+                    drug: found,
+                    rawBarcode: raw,
+                    patientNo: parsedBc.patientNo,
+                    prescribeNo: parsedBc.orderNo,
+                    prescribeDate: parsedPrescribeDate
+                };
+
+                const drugLbl = document.getElementById('ctrlRetParsedDrug');
+                const patLbl = document.getElementById('ctrlRetParsedPatient');
+                const preLbl = document.getElementById('ctrlRetParsedPrescribe');
+                const dateLbl = document.getElementById('ctrlRetParsedDate');
+                const qtyInp = document.getElementById('ctrlRetBarcodeQty');
+
+                if (drugLbl) drugLbl.textContent = `${found.inv_code} - ${found.drug_name}`;
+                if (patLbl) patLbl.textContent = parsedBc.patientNo || '-';
+                if (preLbl) preLbl.textContent = parsedBc.orderNo || '-';
+                if (dateLbl) dateLbl.textContent = parsedRetBarcodeData.prescribeDate;
+                if (qtyInp) qtyInp.value = String(defaultQty);
+
+                document.getElementById('ctrlRetBarcodeConfirmSection')?.classList.remove('hidden');
+                focusQtyAfterUnlock = true;
             };
 
-            const drugLbl = document.getElementById('ctrlRetParsedDrug');
-            const patLbl = document.getElementById('ctrlRetParsedPatient');
-            const preLbl = document.getElementById('ctrlRetParsedPrescribe');
-            const dateLbl = document.getElementById('ctrlRetParsedDate');
-            const qtyInp = document.getElementById('ctrlRetBarcodeQty');
+            if (retScanLock) {
+                await retScanLock.run(runParse, { text: '判讀條碼卡控中...' });
+            } else {
+                await runParse();
+            }
 
-            if (drugLbl) drugLbl.textContent = `${found.inv_code} - ${found.drug_name}`;
-            if (patLbl) patLbl.textContent = patientNo || '-';
-            if (preLbl) preLbl.textContent = prescribeNo || '-';
-            if (dateLbl) dateLbl.textContent = parsedRetBarcodeData.prescribeDate;
-            if (qtyInp) qtyInp.value = String(defaultQty);
-
-            document.getElementById('ctrlRetBarcodeConfirmSection')?.classList.remove('hidden');
-            setTimeout(() => {
-                qtyInp?.focus();
-                qtyInp?.select?.();
-            }, 0);
+            if (clearAfterUnlock && barInp) {
+                barInp.value = '';
+            }
+            if (focusQtyAfterUnlock) {
+                const qtyInp = document.getElementById('ctrlRetBarcodeQty');
+                setTimeout(() => {
+                    qtyInp?.focus();
+                    qtyInp?.select?.();
+                }, 0);
+            } else if (barInp) {
+                setTimeout(() => {
+                    barInp.focus();
+                    if (selectAfterUnlock) barInp.select?.();
+                }, 0);
+            }
         });
 
         document.getElementById('ctrlRetBarcodeQty')?.addEventListener('keydown', async (e) => {
@@ -916,6 +972,7 @@
             const qty = parseInt(e.target.value, 10);
             if (isNaN(qty) || qty <= 0) return;
 
+            retScanLock?.lock('退藥紀錄寫入中...');
             try {
                 const res = await submitCtrlReturn({
                     drug: parsedRetBarcodeData.drug,
@@ -928,11 +985,12 @@
                     returnNo: (document.getElementById('ctrlRetBarcodeReturnNo')?.value || '').trim()
                 });
                 resetRetBarcodeConfirm();
+                retScanLock?.unlock({ clearInput: Boolean(res?.succeeded), focusInput: false });
                 if (!res?.isPublicReset && barInp) {
-                    barInp.value = '';
                     setTimeout(() => { barInp.focus(); }, 0);
                 }
             } catch (err) {
+                retScanLock?.unlock({ clearInput: false, focusInput: false });
                 setTimeout(() => { e.target.focus(); e.target.select?.(); }, 0);
                 await Swal.fire('退藥失敗', err.message || '寫入失敗', 'error');
             }
