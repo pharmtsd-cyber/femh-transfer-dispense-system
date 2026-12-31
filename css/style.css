@@ -360,3 +360,31 @@ body.mode-public .academic-header { background-color: #fd7e14 !important; }
     background-color: #ffffff;
     padding: 2px;
 }
+
+/* 條碼判讀／寫入中：輸入框鎖定底色與局部等待小遮罩 */
+.barcode-scan-host {
+    position: relative;
+}
+
+.barcode-input-locking {
+    background-color: #fff3cd !important;
+    border-color: #ffc107 !important;
+    color: #664d03 !important;
+    cursor: not-allowed !important;
+}
+
+.barcode-waiting-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border-radius: 0.375rem;
+    background-color: rgba(255, 255, 255, 0.75);
+    backdrop-filter: blur(1px);
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: #212529;
+}
